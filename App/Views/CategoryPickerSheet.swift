@@ -51,16 +51,15 @@ struct CategoryPickerSheet: View {
                         dismiss()
                     } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: "tag.slash")
-                                .font(AppFont.body)
-                                .foregroundStyle(.secondary)
-                                .frame(width: 24)
-                                .accessibilityHidden(true)
-
-                            Text("Chưa phân loại")
-                                .font(AppFont.body)
-                                .foregroundStyle(.primary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                            CategoryIcon(
+                                categoryID: nil,
+                                caption: "Chưa phân loại",
+                                placement: .beside,
+                                size: 28,
+                                captionFont: AppFont.body,
+                                captionColor: .primary
+                            )
+                            .frame(maxWidth: .infinity, alignment: .leading)
 
                             if selectedID == nil {
                                 Image(systemName: "checkmark")
@@ -86,16 +85,16 @@ struct CategoryPickerSheet: View {
                             dismiss()
                         } label: {
                             HStack(spacing: 12) {
-                                Image(systemName: category.symbol)
-                                    .font(AppFont.body)
-                                    .foregroundStyle(LedgerColors.accent)
-                                    .frame(width: 24)
-                                    .accessibilityHidden(true)
-
-                                Text(verbatim: category.name)
-                                    .font(AppFont.body)
-                                    .foregroundStyle(.primary)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                CategoryIcon(
+                                    categoryID: category.id,
+                                    symbol: category.symbol,
+                                    caption: category.name,
+                                    placement: .beside,
+                                    size: 28,
+                                    captionFont: AppFont.body,
+                                    captionColor: .primary
+                                )
+                                .frame(maxWidth: .infinity, alignment: .leading)
 
                                 if isSelected {
                                     Image(systemName: "checkmark")

@@ -7,8 +7,11 @@ import UIKit
 struct TransactionsView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var snapshots: [NoticeSnapshot] = []
+    @State private var quickEntryRouter = QuickEntryRouter.shared
     @State private var navigationPath: [NoticeSnapshot] = []
     @State private var referenceNow = Date()
     @State private var selectedMonth: Date?
@@ -38,19 +41,22 @@ struct TransactionsView: View {
                 effectiveMonth: effectiveMonth
             )
             .overlay(alignment: .bottomTrailing) {
-                quickEntryFloatingButton
-                    .padding(.trailing, 20)
-                    .padding(.bottom, 16)
+                if !snapshots.isEmpty && quickEntryRouter.savedToast == nil {
+                    quickEntryFloatingButton
+                        .padding(.trailing, 16)
+                        .padding(.bottom, 16)
+                        .transition(.opacity)
+                }
             }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: quickEntryRouter.savedToast == nil)
             .navigationTitle("Giao dịch")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
+                    Button("Kết nối") {
                         showingGuide = true
-                    } label: {
-                        Image(systemName: "questionmark.circle")
                     }
+                    .font(AppFont.labelStrong)
                     .accessibilityLabel("Cách kết nối ngân hàng")
                 }
             }
@@ -134,12 +140,20 @@ struct TransactionsView: View {
                     Text("Kết nối thông báo ngân hàng một lần, các giao dịch sau đó sẽ tự xuất hiện ở đây.")
                 } actions: {
                     Button {
-                        showingGuide = true
+                        QuickEntryRouter.shared.openNew()
                     } label: {
-                        Text("Xem cách kết nối")
+                        Text("Nhập giao dịch")
                             .foregroundStyle(LedgerColors.onAccent)
                     }
                     .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+
+                    Button {
+                        showingGuide = true
+                    } label: {
+                        Text("Xem cách kết nối")
+                    }
+                    .buttonStyle(.bordered)
                     .controlSize(.large)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -258,7 +272,7 @@ struct TransactionsView: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(8)
-        .contentMargins(.bottom, 84, for: .scrollContent)
+        .contentMargins(.bottom, dynamicTypeSize.isAccessibilitySize ? 120 : 96, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
         .overlay {
@@ -272,13 +286,19 @@ struct TransactionsView: View {
         Button {
             QuickEntryRouter.shared.openNew()
         } label: {
-            Image(systemName: "plus")
-                .font(AppFont.heading)
-                .foregroundStyle(LedgerColors.onAccent)
-                .frame(width: 56, height: 56)
-                .background(LedgerColors.action, in: Circle())
-                .shadow(color: LedgerColors.pocketShadow, radius: 8, x: 0, y: 4)
-                .contentShape(Circle())
+            HStack(spacing: 6) {
+                Image(systemName: "plus")
+                    .font(AppFont.strong)
+                    .accessibilityHidden(true)
+                Text("Nhập")
+                    .font(AppFont.strong)
+            }
+            .foregroundStyle(LedgerColors.onAccent)
+            .padding(.horizontal, 18)
+            .frame(minHeight: 48)
+            .background(LedgerColors.action, in: Capsule())
+            .shadow(color: LedgerColors.pocketShadow, radius: 8, x: 0, y: 4)
+            .contentShape(Capsule())
         }
         .buttonStyle(TactilePressStyle(pressedScale: 0.94, pressedOpacity: 0.9))
         .accessibilityLabel("Nhập giao dịch")
@@ -368,6 +388,17 @@ struct TransactionsView: View {
             }
         case .quickEntry:
             QuickEntryRouter.shared.openDemoExample()
+        case .quickCalc:
+            QuickEntryRouter.shared.openDemoCalc()
+        case .entrySaved:
+            if let target = snapshots.first(where: { $0.isManual }) {
+                QuickEntryRouter.shared.showDemoSavedToast(
+                    noticeID: target.id,
+                    amount: target.amount ?? 85_000,
+                    direction: target.direction ?? .outgoing,
+                    categoryName: target.categoryName
+                )
+            }
         case .quickReview:
             if let target = snapshots.first(where: { $0.needsReview }) {
                 QuickEntryRouter.shared.openReview(target)

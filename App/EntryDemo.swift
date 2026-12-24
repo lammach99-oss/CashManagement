@@ -17,7 +17,7 @@ enum EntryDemo {
                 try context.save()
             }
         }
-        guard screen == .detailManual || screen == .reportCategory else { return }
+        guard screen == .detailManual || screen == .reportCategory || screen == .entrySaved else { return }
         let samples: [(String, Int64, String)] = [
             ("an-uong", 85_000, "Bữa trưa"), ("nha-o", 4_500_000, "Tiền nhà"),
             ("an-uong", 1_250_000, "Đi chợ"), ("di-lai", 720_000, "Đi lại"),
@@ -28,7 +28,7 @@ enum EntryDemo {
             draft.content = memo
             draft.categoryID = category
             try EntryStore.save(draft, editing: nil, accepting: [], in: context)
-            if screen == .detailManual { break }
+            if screen == .detailManual || screen == .entrySaved { break }
         }
     }
 

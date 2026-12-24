@@ -5,7 +5,7 @@ import SwiftData
 
 enum DemoScreen: String {
     case list, detail, review, duplicate, empty, guide
-    case quickEntry, quickReview, reportCategory, detailManual
+    case quickEntry, quickCalc, quickReview, entrySaved, reportCategory, detailManual
     case wallet, entry, walletEmpty, manyAssets, migrate
     case goldEntry, coinEntry, goldHistory, goldRing
     case goldTrades, goldTradeForm
@@ -82,12 +82,12 @@ enum DemoScreen: String {
             try add(0, 8, minute, "- VND 50,000", "7,450,000", "Cà phê sáng")
         }
         try add(0, 9, 5, "Thanh toán thành công", "", "Vé xe buýt 20.000 đ", source: .momo)
-        if [DemoScreen.quickEntry, .quickReview, .detailManual, .reportCategory].contains(self) {
+        if [DemoScreen.quickEntry, .quickCalc, .quickReview, .entrySaved, .detailManual, .reportCategory].contains(self) {
             try EntryDemo.populate(self, in: context)
         }
         try add(0, 9, 35, "- VND 350,000", "7,100,000",
                 "Mua rau củ, trái cây, bánh mì và nước uống cho buổi dã ngoại cuối tuần cùng gia đình tại công viên")
-        if [DemoScreen.wallet, .entry, .manyAssets, .goldEntry, .coinEntry, .goldHistory, .goldRing].contains(self) {
+        if [DemoScreen.wallet, .entry, .manyAssets, .goldEntry, .coinEntry, .goldHistory, .goldRing, .quickCalc].contains(self) {
             try populateAssets(in: context)
         }
         if self == .goldTrades || self == .goldTradeForm {

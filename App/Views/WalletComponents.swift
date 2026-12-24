@@ -1,3 +1,4 @@
+import CashCore
 import Foundation
 import SwiftUI
 
@@ -241,7 +242,7 @@ private struct KeypadKeyButton: View {
                 .font(AppFont.key)
                 .monospacedDigit()
                 .lineLimit(1)
-                .minimumScaleFactor(0.65)
+                .minimumScaleFactor(0.55)
                 .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
                 .background(
@@ -255,81 +256,129 @@ private struct KeypadKeyButton: View {
     }
 }
 
-struct WrappingFlowLayout: Layout {
-    var horizontalSpacing: CGFloat = 8
-    var verticalSpacing: CGFloat = 8
+struct CalculatorKeypad: View {
+    let keyHeight: CGFloat
+    let onKey: (String) -> Void
+    let onOperation: (AmountExpression.Operation) -> Void
+    let onDelete: () -> Void
+    let onClear: () -> Void
 
-    func sizeThatFits(
-        proposal: ProposedViewSize,
-        subviews: Subviews,
-        cache: inout ()
-    ) -> CGSize {
-        let layout = arrange(proposal: proposal, subviews: subviews)
-        return layout.size
-    }
+    @State private var clearFeedbackCount = 0
 
-    func placeSubviews(
-        in bounds: CGRect,
-        proposal: ProposedViewSize,
-        subviews: Subviews,
-        cache: inout ()
+    init(
+        keyHeight: CGFloat = 44,
+        onKey: @escaping (String) -> Void,
+        onOperation: @escaping (AmountExpression.Operation) -> Void,
+        onDelete: @escaping () -> Void,
+        onClear: @escaping () -> Void
     ) {
-        let layout = arrange(
-            proposal: ProposedViewSize(width: bounds.width, height: bounds.height),
-            subviews: subviews
-        )
-        for item in layout.placements {
-            subviews[item.index].place(
-                at: CGPoint(x: bounds.minX + item.origin.x, y: bounds.minY + item.origin.y),
-                anchor: .topLeading,
-                proposal: ProposedViewSize(item.size)
-            )
+        self.keyHeight = keyHeight
+        self.onKey = onKey
+        self.onOperation = onOperation
+        self.onDelete = onDelete
+        self.onClear = onClear
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            digitRow(["1", "2", "3"], operation: .divide)
+            digitRow(["4", "5", "6"], operation: .multiply)
+            digitRow(["7", "8", "9"], operation: .subtract)
+
+            HStack(spacing: 6) {
+                KeypadKeyButton(label: "000", voiceOverLabel: "Ba số không", height: keyHeight) {
+                    onKey("000")
+                }
+
+                KeypadKeyButton(label: "0", voiceOverLabel: "0", height: keyHeight) {
+                    onKey("0")
+                }
+
+                Button(action: onDelete) {
+                    Image(systemName: "delete.left")
+                        .font(AppFont.key)
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity, minHeight: keyHeight, maxHeight: keyHeight)
+                        .background(
+                            LedgerColors.surface,
+                            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                .buttonStyle(TactilePressStyle(pressedScale: 0.96, pressedOpacity: 0.85))
+                .simultaneousGesture(
+                    LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+                        clearFeedbackCount += 1
+                        onClear()
+                    }
+                )
+                .accessibilityLabel("Xóa chữ số")
+                .accessibilityHint("Giữ để xóa tất cả")
+                .accessibilityAction(named: "Xóa tất cả") {
+                    clearFeedbackCount += 1
+                    onClear()
+                }
+
+                CalculatorOperationButton(operation: .add, height: keyHeight) {
+                    onOperation(.add)
+                }
+            }
+        }
+        .sensoryFeedback(.impact(weight: .medium), trigger: clearFeedbackCount)
+    }
+
+    private func digitRow(_ keys: [String], operation: AmountExpression.Operation) -> some View {
+        HStack(spacing: 6) {
+            ForEach(keys, id: \.self) { key in
+                KeypadKeyButton(label: key, voiceOverLabel: key, height: keyHeight) {
+                    onKey(key)
+                }
+            }
+            CalculatorOperationButton(operation: operation, height: keyHeight) {
+                onOperation(operation)
+            }
+        }
+    }
+}
+
+private struct CalculatorOperationButton: View {
+    let operation: AmountExpression.Operation
+    let height: CGFloat
+    let action: () -> Void
+
+    private var symbol: String {
+        switch operation {
+        case .add: return "+"
+        case .subtract: return "\u{2212}"
+        case .multiply: return "×"
+        case .divide: return "÷"
         }
     }
 
-    private struct Placement {
-        let index: Int
-        let origin: CGPoint
-        let size: CGSize
+    private var voiceOverLabel: String {
+        switch operation {
+        case .add: return "cộng"
+        case .subtract: return "trừ"
+        case .multiply: return "nhân"
+        case .divide: return "chia"
+        }
     }
 
-    private func arrange(
-        proposal: ProposedViewSize,
-        subviews: Subviews
-    ) -> (size: CGSize, placements: [Placement]) {
-        guard !subviews.isEmpty else { return (.zero, []) }
-        let maxWidth = proposal.width ?? .infinity
-        var placements: [Placement] = []
-        placements.reserveCapacity(subviews.count)
-
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        var rowHeight: CGFloat = 0
-        var usedWidth: CGFloat = 0
-
-        for (index, subview) in subviews.enumerated() {
-            let childProposal = maxWidth.isFinite
-                ? ProposedViewSize(width: maxWidth, height: nil)
-                : .unspecified
-            var size = subview.sizeThatFits(childProposal)
-            if maxWidth.isFinite, size.width > maxWidth {
-                size.width = maxWidth
-            }
-
-            if x > 0 && maxWidth.isFinite && x + size.width > maxWidth {
-                x = 0
-                y += rowHeight + verticalSpacing
-                rowHeight = 0
-            }
-
-            placements.append(Placement(index: index, origin: CGPoint(x: x, y: y), size: size))
-            rowHeight = max(rowHeight, size.height)
-            usedWidth = max(usedWidth, x + size.width)
-            x += size.width + horizontalSpacing
+    var body: some View {
+        Button(action: action) {
+            Text(verbatim: symbol)
+                .font(AppFont.heading)
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
+                .foregroundStyle(LedgerColors.accent)
+                .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
+                .background(
+                    LedgerColors.accent.opacity(0.14),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
-
-        let totalHeight = y + rowHeight
-        let finalWidth = maxWidth.isFinite ? maxWidth : usedWidth
-        return (CGSize(width: finalWidth, height: totalHeight), placements)
+        .buttonStyle(TactilePressStyle(pressedScale: 0.96, pressedOpacity: 0.85))
+        .accessibilityLabel(voiceOverLabel)
     }
 }

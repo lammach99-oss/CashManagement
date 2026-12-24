@@ -30,6 +30,8 @@ enum LedgerColors {
     static let noteShadow = Color.black.opacity(0.22)
     static let pocketShadow = Color.black.opacity(0.35)
     static let destructive = Color(uiColor: .systemRed)
+    /// Neutral grey for uncategorised badges (#6E6E73, 5.07:1 contrast against white in both modes).
+    static let categoryNeutral = Color(red: 0x6E / 255.0, green: 0x6E / 255.0, blue: 0x73 / 255.0)
 
     static let noteCount = 8
 
@@ -41,30 +43,37 @@ enum LedgerColors {
 
 enum WalletTypography {
     static func amount(_ style: Font.TextStyle) -> Font {
-        Font.system(style, design: .serif).weight(.semibold)
+        Font.system(style, design: .rounded).weight(.semibold)
     }
 }
 
 /// The only text sizes in the app (points at the default setting; all follow Dynamic Type).
 enum AppFont {
-    static let hero = WalletTypography.amount(.title)          // 28, one per screen
-    static let subtotal = WalletTypography.amount(.title2)     // 22
-    static let heading = Font.title3.weight(.semibold)         // 20
-    static let key = Font.title3.weight(.medium)               // 20, number pad
-    static let cardAmount = WalletTypography.amount(.headline) // 17
-    static let strong = Font.callout.weight(.semibold)         // 16
-    static let body = Font.callout                             // 16
-    static let table = Font.subheadline                        // 15
-    static let tableStrong = Font.subheadline.weight(.medium)  // 15
-    static let label = Font.footnote                           // 13
-    static let labelMedium = Font.footnote.weight(.medium)     // 13
-    static let labelStrong = Font.footnote.weight(.semibold)   // 13
-    static let caption = Font.caption.weight(.medium)          // 12
-    static let axis = Font.caption2                            // 11
+    static let hero = WalletTypography.amount(.title)                                   // 28, one per screen
+    static let subtotal = WalletTypography.amount(.title2)                              // 22
+    static let heading = Font.system(.title3, design: .rounded).weight(.semibold)       // 20
+    static let key = Font.system(.title3, design: .rounded).weight(.medium)             // 20, number pad
+    static let cardAmount = WalletTypography.amount(.headline)                          // 17
+    static let strong = Font.system(.callout, design: .rounded).weight(.semibold)       // 16
+    static let body = Font.callout                                                      // 16
+    static let table = Font.subheadline                                                 // 15
+    static let tableStrong = Font.subheadline.weight(.medium)                           // 15
+    static let label = Font.footnote                                                    // 13
+    static let labelMedium = Font.footnote.weight(.medium)                              // 13
+    static let labelStrong = Font.system(.footnote, design: .rounded).weight(.semibold) // 13
+    static let caption = Font.caption.weight(.medium)                                   // 12
+    static let captionStrong = Font.caption.weight(.semibold)                           // 12
+    static let axis = Font.caption2                                                     // 11
 
     /// Large navigation titles: 26 instead of 34, so the amount stays the largest text.
     @MainActor static func applyNavigationTitle() {
-        let title = UIFont.systemFont(ofSize: 26, weight: .bold)
+        let base = UIFont.systemFont(ofSize: 26, weight: .bold)
+        let title: UIFont
+        if let rounded = base.fontDescriptor.withDesign(.rounded) {
+            title = UIFont(descriptor: rounded, size: 26)
+        } else {
+            title = base
+        }
         UINavigationBar.appearance().largeTitleTextAttributes = [
             .font: UIFontMetrics(forTextStyle: .title1).scaledFont(for: title)
         ]
