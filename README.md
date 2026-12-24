@@ -4,7 +4,18 @@
 
 ## Tài sản
 
-Chọn từng loại tài sản để nhập số tiền hiện có, cộng thêm hoặc trừ đi một khoản. Ứng dụng không tra giá thị trường. Số dư Techcombank tự cập nhật theo thông báo mới nhất của từng tài khoản. Nếu bạn nhập số dư bằng tay, ứng dụng dùng số đó cho đến khi nhận được thông báo mới có số dư. Kho dữ liệu trên iPhone không nằm trong bản sao lưu hệ thống. Bạn có thể bật đồng bộ một chiều sang Google Sheet.
+Chọn từng loại tài sản để nhập số tiền hiện có, cộng thêm hoặc trừ đi một khoản. Số dư Techcombank tự cập nhật theo thông báo mới nhất của từng tài khoản. Nếu bạn nhập số dư bằng tay, ứng dụng dùng số đó cho đến khi nhận được thông báo mới có số dư. Kho dữ liệu trên iPhone không nằm trong bản sao lưu hệ thống. Bạn có thể bật đồng bộ một chiều sang Google Sheet.
+
+### Giá vàng và tiền mã hóa
+
+Trên thẻ **Vàng** hoặc **Crypto**, chọn **Số lượng** để nhập số chỉ hoặc số coin đang giữ. Dùng dấu phẩy cho phần thập phân, ví dụ `0,02` BTC. `1.000` là một nghìn. Khi chuyển về nhập tiền, ứng dụng giữ giá trị gần nhất. Nhập số tiền mới, cộng hoặc trừ sẽ bỏ số lượng đã lưu.
+
+- **Vàng** dùng giá mua vào theo lượng từ [vang.today](https://www.vang.today/). Một lượng bằng 10 chỉ. Ứng dụng ưu tiên vàng miếng SJC. Nếu hôm nay và hai ngày trước theo giờ Việt Nam đều thiếu giá SJC hợp lệ, ứng dụng dùng giá nhẫn 9999 khi có giá mới hơn. Mỗi lần cập nhật lấy 30 ngày gần nhất của cả hai loại. Lịch sử cũ hơn vẫn nằm trên iPhone.
+- **Crypto** dùng giá VND từ [CoinGecko](https://www.coingecko.com/vi). Ứng dụng chỉ hỏi giá các mã đang giữ. Nếu chưa từng có giá cho một mã, thẻ chưa tính vào tổng tài sản. Ngày cập nhật của thẻ là thời điểm cũ nhất trong các giá dùng để tính tiền.
+
+Ứng dụng cập nhật khi trở lại màn hình nếu lần tải thành công gần nhất đã quá 10 phút. Bạn cũng có thể tự làm mới. Khi mất mạng, ứng dụng giữ giá cũ và ngày báo giá. Tổng trên mỗi thẻ được làm tròn xuống đến đồng. **Giá chỉ để tham khảo**, giá giao dịch thực tế có thể khác.
+
+Ứng dụng chỉ gửi mã loại vàng và mã coin cho nguồn giá. Số lượng, số tiền và mã định danh cá nhân không được gửi cho các nguồn này. Nếu bật Google Sheet, thẻ nhập theo số lượng cũng chỉ đồng bộ như các tài sản khác, không gửi danh sách coin hoặc số lượng.
 
 ## Báo cáo và Google Sheet
 
@@ -27,7 +38,7 @@ iPhone lưu và gửi lại mã các giao dịch đã xóa mỗi lần đồng b
 
 1. Trong kho GitHub, mở **Actions → Cash Management → Run workflow**. Chọn nhánh và chọn `target` rồi chạy. Mặc định `both` tạo cả IPA và ảnh chụp màn hình. Chọn `screenshots` để chỉ chụp ảnh hoặc `ipa` để chỉ tạo IPA. Mỗi lần push hoặc mở pull request chỉ chạy kiểm thử CashCore và Google Sheet trên Linux.
 2. Sau khi cả hai bộ kiểm thử đều đạt, các job đã chọn chạy trên macOS với Xcode 27.2. Tải kết quả trong mục **Artifacts** của lần chạy (lưu 14 ngày).
-   - **CashManagement-screenshots** gồm 28 ảnh PNG tiếng Việt với dữ liệu giả trên trình mô phỏng iPhone, ở chế độ sáng, tối và cỡ chữ lớn trợ năng. Nếu job bị lỗi, bạn vẫn có thể tải những ảnh đã chụp được.
+   - **CashManagement-screenshots** gồm 35 ảnh PNG tiếng Việt với dữ liệu giả trên trình mô phỏng iPhone, ở chế độ sáng, tối và cỡ chữ lớn trợ năng. Nếu job bị lỗi, bạn vẫn có thể tải những ảnh đã chụp được.
    - **CashManagement-unsigned** chứa bản Release chưa ký. Giải nén ZIP để lấy `CashManagement-unsigned.ipa`.
 3. Kết nối iPhone với Windows, tin cậy máy tính, rồi mở Sideloadly. Chọn iPhone, kéo IPA vào, nhập Apple ID của bạn và chọn **Start**. IPA cần được ký trước khi chạy.
 4. Nếu iOS yêu cầu, tin cậy hồ sơ nhà phát triển trong **Cài đặt → Cài đặt chung → VPN & Quản lý thiết bị** và bật **Chế độ nhà phát triển**. Mở **Sổ giao dịch** một lần.

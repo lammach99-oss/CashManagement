@@ -13,6 +13,7 @@ struct CashManagementApp: App {
 }
 
 private struct StoreRoot: View {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var container: ModelContainer?
     @State private var errorMessage: String?
 
@@ -21,6 +22,9 @@ private struct StoreRoot: View {
             if let container {
                 RootTabView()
                     .modelContainer(container)
+                    .task(id: scenePhase) {
+                        if scenePhase == .active { await PriceStore.shared.refresh(force: false) }
+                    }
             } else if let errorMessage {
                 ContentUnavailableView {
                     Label {
