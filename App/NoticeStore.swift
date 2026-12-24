@@ -49,17 +49,21 @@ enum NoticeStore {
                 }
             }
             try protectStoreFiles()
-            let schema = Schema([StoredNotice.self])
-            let config = ModelConfiguration(schema: schema, url: folder.appendingPathComponent("notices.store"),
-                                            cloudKitDatabase: .none)
-            let container = try ModelContainer(for: schema, configurations: [config])
+            let container = try openStore(at: folder.appendingPathComponent("notices.store"))
             try protectStoreFiles()
-            container.mainContext.autosaveEnabled = false
             cached = container
             return container
         } catch {
             throw NoticeError.openStore
         }
+    }
+
+    static func openStore(at url: URL) throws -> ModelContainer {
+        let schema = Schema([StoredNotice.self, StoredAsset.self])
+        let config = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        container.mainContext.autosaveEnabled = false
+        return container
     }
 
     // All writes run synchronously on the main actor, including concurrent intent invocations.

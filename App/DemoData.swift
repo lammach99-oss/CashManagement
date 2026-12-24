@@ -5,6 +5,7 @@ import SwiftData
 
 enum DemoScreen: String {
     case list, detail, review, duplicate, empty, guide
+    case wallet, entry, walletEmpty, manyAssets, migrate
 
     static var current: DemoScreen? {
         let arguments = ProcessInfo.processInfo.arguments
@@ -15,11 +16,17 @@ enum DemoScreen: String {
 
     @MainActor
     func makeContainer() throws -> ModelContainer {
+        if self == .migrate { return Self.migratedContainer() }
+
         let config = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
-        let container = try ModelContainer(for: StoredNotice.self, configurations: config)
+        let container = try ModelContainer(for: StoredNotice.self, StoredAsset.self, configurations: config)
         let context = container.mainContext
         context.autosaveEnabled = false
         guard self != .empty else { return container }
+        if self == .walletEmpty {
+            _ = try AssetStore.load(in: context)
+            return container
+        }
 
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: Date())
@@ -51,7 +58,69 @@ enum DemoScreen: String {
         try add(0, 9, 5, "Thanh toán thành công", "", "Vé xe buýt 20.000 đ", source: .momo)
         try add(0, 9, 35, "- VND 350,000", "7,100,000",
                 "Mua rau củ, trái cây, bánh mì và nước uống cho buổi dã ngoại cuối tuần cùng gia đình tại công viên")
+        if self == .wallet || self == .entry || self == .manyAssets {
+            try populateAssets(in: context)
+        }
         return container
+    }
+
+    @MainActor
+    private func populateAssets(in context: ModelContext) throws {
+        let amounts: [String: Int64] = [
+            "Tiết kiệm": 150_000_000, "Chứng khoán": 118_500_000, "Vàng": 96_000_000,
+            "Tiền mặt, MoMo": 12_000_000, "Quỹ mở": 40_000_000, "Crypto": 20_000_000
+        ]
+        for asset in try AssetStore.load(in: context) where !asset.isAutomatic {
+            guard let amount = amounts[asset.name] else { throw AssetError.missing }
+            try AssetStore.setAmount(amount, id: asset.id, in: context)
+        }
+        guard self == .manyAssets else { return }
+        let extras: [(String, Int64)] = [
+            ("Nhà đất", 98_765_432_100), ("Góp vốn mở quán cà phê cùng bạn", 250_000_000),
+            ("Trái phiếu", 80_000_000), ("Tiền lẻ", 250_000)
+        ]
+        for (name, amount) in extras {
+            let id = try AssetStore.add(name: name, in: context)
+            try AssetStore.setAmount(amount, id: id, in: context)
+        }
+    }
+
+    @MainActor
+    private static func migratedContainer() -> ModelContainer {
+        do {
+            let files = FileManager.default
+            let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = folder.appendingPathComponent("notices.store")
+            let input = BankNotice(source: .techcombank, title: "+ VND 5,000", subtitle: "",
+                                   body: "Số dư: VND 15,000\nGiao dịch mẫu", receivedAt: Date())
+
+            // Release the 1.1 store before opening the same SQLite file with the production schema.
+            try autoreleasepool {
+                let schema = Schema([StoredNotice.self])
+                let config = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
+                let legacy = try ModelContainer(for: schema, configurations: [config])
+                let context = ModelContext(legacy)
+                let record = StoredNotice(input)
+                context.insert(record)
+                try context.save()
+                try NoticeStore.process(record, in: context)
+            }
+
+            let container = try NoticeStore.openStore(at: url)
+            let context = container.mainContext
+            let notices = try context.fetch(FetchDescriptor<StoredNotice>())
+            guard notices.count == 1, notices.first?.body == input.body, notices.first?.title == input.title else {
+                fatalError("Migration lost the 1.1 notice")
+            }
+            let assets = try AssetStore.load(in: context)
+            guard assets.count == 7, assets.first(where: { $0.isAutomatic })?.amount == 15_000 else {
+                fatalError("Migration failed to load assets or recover the Techcombank balance")
+            }
+            return container
+        } catch {
+            fatalError("Migration check failed: \(error)")
+        }
     }
 }
 #endif

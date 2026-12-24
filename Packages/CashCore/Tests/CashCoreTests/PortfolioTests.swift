@@ -1,0 +1,120 @@
+import CashCore
+import Foundation
+import XCTest
+
+final class PortfolioTests: XCTestCase {
+    func testTotalSaturatesAtBothLimits() {
+        XCTAssertEqual(Portfolio.total([]), 0)
+        XCTAssertEqual(Portfolio.total([12, -3, 4]), 13)
+        XCTAssertEqual(Portfolio.total([.max, 1]), .max)
+        XCTAssertEqual(Portfolio.total([.min, -1]), .min)
+    }
+
+    func testPercentsIgnoreNegativeAmountsAndHandleZeroTotal() {
+        XCTAssertEqual(Portfolio.percents([]), [])
+        XCTAssertEqual(Portfolio.percents([0, .min, 0]), [0, 0, 0])
+        XCTAssertEqual(Portfolio.percents([0, -3, 2, 1]), [0, 0, 67, 33])
+    }
+
+    func testLargestRemaindersWinThenEarlierIndices() {
+        XCTAssertEqual(Portfolio.percents([1, 2, 3]), [17, 33, 50])
+        XCTAssertEqual(Portfolio.percents([1, 1, 1]), [34, 33, 33])
+        XCTAssertEqual(Portfolio.percents([1, 1, 1, 1, 1, 1]), [17, 17, 17, 17, 16, 16])
+        let tinyShares = Portfolio.percents(Array(repeating: 1, count: 101))
+        XCTAssertEqual(tinyShares.reduce(0, +), 100)
+        XCTAssertEqual(tinyShares.last, 0)
+    }
+
+    func testPercentsStayExactBeyondInt64EvenOneDongApart() {
+        XCTAssertEqual(Portfolio.percents([.max]), [100])
+        XCTAssertEqual(Portfolio.percents([.max, .max, 1]), [50, 50, 0])
+        XCTAssertEqual(Portfolio.percents([.max - 1, .max - 1, .max]), [33, 33, 34])
+    }
+
+    func testBankUsesNewestPerAccountAndIgnoresNewerAnonymousReading() {
+        let older = BalanceReading(account: "1234", balance: 200, date: Date(timeIntervalSince1970: 1))
+        let other = BalanceReading(account: "5678", balance: 300, date: Date(timeIntervalSince1970: 2))
+        let latest = BalanceReading(account: "1234", balance: 0, date: Date(timeIntervalSince1970: 3))
+        let unknown = BalanceReading(account: nil, balance: 900, date: Date(timeIntervalSince1970: 4))
+
+        let balance = Portfolio.bankBalance([unknown, latest, other, older])
+        XCTAssertEqual(balance?.amount, 300)
+        XCTAssertEqual(balance?.date, latest.date)
+        XCTAssertEqual(Portfolio.bankBalance([older, other, latest, unknown]), balance)
+        let afterDeletion = Portfolio.bankBalance([unknown, other, older])
+        XCTAssertEqual(afterDeletion?.amount, 500)
+        XCTAssertEqual(afterDeletion?.date, other.date)
+    }
+
+    func testBankFallsBackToJustTheNewestAnonymousReading() {
+        XCTAssertNil(Portfolio.bankBalance([]))
+        let first = BalanceReading(account: nil, balance: 8, date: .distantPast)
+        let last = BalanceReading(account: nil, balance: 0, date: .distantFuture)
+        let balance = Portfolio.bankBalance([last, first])
+        XCTAssertEqual(balance?.amount, 0)
+        XCTAssertEqual(balance?.date, last.date)
+    }
+
+    func testBankSaturatesAcrossAccounts() {
+        let a = BalanceReading(account: "1234", balance: .max, date: .distantPast)
+        let b = BalanceReading(account: "5678", balance: 1, date: .distantFuture)
+        XCTAssertEqual(Portfolio.bankBalance([a, b])?.amount, Int64.max)
+    }
+
+    func testSetAddAndSubtractCheckTheResultInclusively() {
+        let limit = Portfolio.maximumAmount
+        XCTAssertEqual(limit, 999_999_999_999)
+        XCTAssertEqual(Portfolio.result(current: .max, entry: limit, mode: .set), limit)
+        XCTAssertEqual(Portfolio.result(current: 42, entry: 0, mode: .set), 0)
+        XCTAssertEqual(Portfolio.result(current: limit - 1, entry: 1, mode: .add), limit)
+        XCTAssertEqual(Portfolio.result(current: 42, entry: 42, mode: .subtract), 0)
+        XCTAssertEqual(Portfolio.result(current: .max, entry: .max, mode: .subtract), 0)
+        XCTAssertEqual(Portfolio.result(current: 42, entry: 2, mode: .subtract), 40)
+        XCTAssertNil(Portfolio.result(current: 0, entry: limit + 1, mode: .set))
+        XCTAssertNil(Portfolio.result(current: limit, entry: 1, mode: .add))
+        XCTAssertNil(Portfolio.result(current: 0, entry: 1, mode: .subtract))
+        XCTAssertNil(Portfolio.result(current: .max, entry: 1, mode: .add))
+        XCTAssertNil(Portfolio.result(current: .min, entry: 1, mode: .subtract))
+        for mode in EntryMode.allCases {
+            XCTAssertNil(Portfolio.result(current: 10, entry: -1, mode: mode))
+        }
+    }
+
+    func testEmptyZeroAndDeletingOneDigitAtATime() {
+        var entry = AmountEntry()
+        XCTAssertNil(entry.value)
+        entry.deleteLast()
+        XCTAssertNil(entry.value)
+        entry.append("000")
+        XCTAssertEqual(entry.value, 0)
+        entry.deleteLast()
+        XCTAssertNil(entry.value)
+        entry.append("0")
+        XCTAssertEqual(entry.value, 0)
+        entry.append("7")
+        entry.append("000")
+        XCTAssertEqual(entry.value, 7_000)
+        entry.deleteLast()
+        XCTAssertEqual(entry.value, 700)
+        entry.deleteLast()
+        entry.deleteLast()
+        XCTAssertEqual(entry.value, 7)
+        entry.deleteLast()
+        XCTAssertNil(entry.value)
+    }
+
+    func testKeypadIgnoresInvalidAndOversizedPressesInFull() {
+        var entry = AmountEntry()
+        for key in ["", "12", "00", "-1", "a"] { entry.append(key) }
+        XCTAssertNil(entry.value)
+        for _ in 0..<10 { entry.append("9") }
+        entry.append("000")
+        XCTAssertEqual(entry.value, 9_999_999_999)
+        entry.append("9")
+        entry.append("9")
+        XCTAssertEqual(entry.value, Portfolio.maximumAmount)
+        entry.append("1")
+        entry.append("000")
+        XCTAssertEqual(entry.value, Portfolio.maximumAmount)
+    }
+}
