@@ -293,6 +293,7 @@ enum DemoScreen: String {
     private static func migratedContainer() -> ModelContainer {
         do {
             try BeforeCredits.checkMigration()
+            try EntryDemo.checkCardHistory()
             _ = try migrate(from: .v11)
             _ = try migrate(from: .v12)
             return try migrate(from: .v13)
@@ -381,6 +382,82 @@ enum DemoScreen: String {
         }
         try EntryDemo.checkMigration(in: context, backupFixture: version == .v13 ? url : nil)
         return container
+    }
+}
+
+extension EntryDemo {
+    static func checkCardHistory() throws {
+        let schema = NoticeStore.schema
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let context = ModelContext(container)
+        let calendar = LedgerFormat.vietnamCalendar
+        let now = Date()
+        let start = Ledger.month(of: now, calendar: calendar)
+        let bank = StoredAsset(name: "Bank", isAutomatic: true, colorIndex: 0, sortOrder: 0)
+        let cash = StoredAsset(name: "Cash", colorIndex: 1, sortOrder: 1)
+        let credit = StoredCredit(kind: .card, name: "Credit", colorIndex: 2, now: now)
+        context.insert(bank)
+        context.insert(cash)
+        context.insert(credit)
+
+        let input = BankNotice(source: .techcombank, title: "", subtitle: "", body: "", receivedAt: start)
+        let manual = StoredNotice(manualAt: start)
+        let repeatRow = StoredNotice(input)
+        let review = StoredNotice(input)
+        let payment = StoredNotice(input)
+        let purchase = StoredNotice(input)
+        for row in [manual, repeatRow, review, payment, purchase] {
+            context.insert(row)
+            row.amount = 50
+            row.direction = Direction.outgoing.rawValue
+            row.processed = true
+        }
+        manual.card = bank
+        repeatRow.possibleDuplicate = true
+        repeatRow.matchesEntry = true
+        review.reviewReason = "Check"
+        review.receivedAt = start.addingTimeInterval(1)
+        payment.card = bank
+        payment.credit = credit
+        payment.transferKind = Transfer.payDebt.rawValue
+        purchase.isManual = true
+        purchase.credit = credit
+        for _ in 0..<101 {
+            let row = StoredNotice(manualAt: start.addingTimeInterval(-1))
+            context.insert(row)
+            row.card = cash
+        }
+        let older = StoredNotice(manualAt: start.addingTimeInterval(-2))
+        context.insert(older)
+        older.card = bank
+        try context.save()
+
+        let first = try CardHistory.load(bank.persistentModelID, limit: 1, now: now, calendar: calendar, in: context)
+        let all = try CardHistory.load(bank.persistentModelID, limit: 5, now: now, calendar: calendar, in: context)
+        guard first.entries.count == 1, first.entries.first === review, first.hasMore,
+              first.month == all.month, first.month.outgoing == 50,
+              first.month.reviewCount == 1, first.month.duplicateCount == 1,
+              all.entries.count == 5, all.entries.last === older, !all.hasMore,
+              all.entries.contains(where: { $0 === manual }),
+              all.entries.contains(where: { $0 === repeatRow && $0.possibleDuplicate }),
+              let linked = all.entries.first(where: { $0 === payment }),
+              NoticeSnapshot(linked).creditName == "Credit", NoticeSnapshot(linked).transfer == .payDebt
+        else { fatalError("Wrong automatic card history or month") }
+
+        let id = cash.persistentModelID
+        let page = try CardHistory.load(id, limit: 50, now: now, calendar: calendar, in: context)
+        let full = try CardHistory.load(id, limit: 101, now: now, calendar: calendar, in: context)
+        let ids = full.entries.map(\.persistentModelID)
+        guard page.hasMore, !full.hasMore, ids.count == 101, Set(ids).count == 101,
+              page.entries.map(\.persistentModelID) == Array(ids.prefix(50)), !context.hasChanges
+        else { fatalError("Card history changed the store or lost tied entries") }
+        context.delete(cash)
+        try context.save()
+        do {
+            _ = try CardHistory.load(id, limit: 50, now: now, calendar: calendar, in: context)
+            fatalError("Deleted card still has a history")
+        } catch AssetError.missing {}
     }
 }
 
