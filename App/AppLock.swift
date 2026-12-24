@@ -29,12 +29,26 @@ import UIKit
     private var background: ContinuousClock.Instant?
     private var prompt: LAContext?
     @ObservationIgnored private var cover: UIWindow?
+    @ObservationIgnored private weak var previousKey: UIWindow?
+    private(set) var coveredScene: ObjectIdentifier?
+
+    var mayAnnounce: Bool { !isLocked && !isCovered && phase == .active }
+    var maySpeakAmounts: Bool { !isLocked && !isCovered && !LedgerFormat.hidesAmounts }
 
     private init() {
         let enabled = !BackupEnvironment.demo && UserDefaults.standard.bool(forKey: "lock.enabled")
         isEnabled = enabled
         isLocked = enabled
         wasUnlocked = !enabled
+        for name in [UIScene.didActivateNotification, UIScene.didEnterBackgroundNotification,
+                     UIScene.willEnterForegroundNotification, UIScene.didDisconnectNotification] {
+            _ = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                MainActor.assumeIsolated {
+                    let gone = note.name == UIScene.didDisconnectNotification ? note.object as? UIWindowScene : nil
+                    self?.updateCover(excluding: gone)
+                }
+            }
+        }
     }
 
     func setEnabled(_ on: Bool) async -> String? {
@@ -93,24 +107,56 @@ import UIKit
     }
 
     /// A window of its own covers sheets and dialogs too, and keeps what was being typed.
-    private func updateCover() {
+    func updateCover(excluding disconnected: UIWindowScene? = nil) {
         isCovered = isEnabled && phase != .active && prompt == nil
         guard isLocked || isCovered else {
-            cover?.isHidden = true
-            cover = nil
+            removeCover()
             return
         }
-        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
-        // The keyboard has a window above every other one.
-        if isLocked { scene.windows.forEach { $0.endEditing(true) } }
-        guard cover == nil else { return }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .filter { $0 !== disconnected }
+        let states: [CoverScene] = scenes.map {
+            switch $0.activationState {
+            case .foregroundActive: return .active
+            case .foregroundInactive: return .inactive
+            case .background: return .background
+            default: return .disconnected
+            }
+        }
+        let current = scenes.firstIndex { $0 === cover?.windowScene }
+        guard let index = CoverScene.preferred(states, current: current) else {
+            removeCover()
+            return
+        }
+        let scene = scenes[index]
+        if cover?.windowScene !== scene { removeCover() }
+        scene.windows.forEach { $0.endEditing(true) }
+        if let cover {
+            if !cover.isKeyWindow { cover.makeKeyAndVisible() }
+            return
+        }
+        previousKey = scene.windows.first(where: \.isKeyWindow)
         let window = UIWindow(windowScene: scene)
         window.windowLevel = .alert + 1
         let host = UIHostingController(rootView: LockGate())
         host.view.accessibilityViewIsModal = true
         window.rootViewController = host
-        window.isHidden = false
         cover = window
+        window.makeKeyAndVisible()
+        coveredScene = ObjectIdentifier(scene)
+    }
+
+    private func removeCover() {
+        guard let window = cover else { return }
+        let scene = window.windowScene
+        let key = previousKey.flatMap { !$0.isHidden && $0.windowScene === scene ? $0 : nil }
+            ?? scene?.windows.first { $0 !== window && !$0.isHidden && $0.windowLevel == .normal }
+        coveredScene = nil
+        cover = nil
+        previousKey = nil
+        window.isHidden = true
+        window.windowScene = nil
+        if let scene, let key, key.windowScene === scene, !key.isHidden { key.makeKey() }
     }
 }
 

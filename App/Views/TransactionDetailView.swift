@@ -466,6 +466,7 @@ private struct DetailInfoSection: View {
                         .font(AppFont.label)
                         .foregroundStyle(.secondary)
                     Text(verbatim: memo)
+                        .accessibilityLabel(LedgerFormat.spoken(memo))
                         .font(AppFont.body)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)

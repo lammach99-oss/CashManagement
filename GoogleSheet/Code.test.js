@@ -956,7 +956,7 @@ test('bad credit data or a changed layout blocks all writes', () => {
   assert.equal(tab.rows[1][0], 'Minh');
 });
 
-function part(id, bytes = 3, index = 0, chunk = 'YWJj') {
+function part(id, bytes = 63, index = 0, chunk = index ? 'YWJj' : 'a'.repeat(84)) {
   return { action: 'save', id, bytes, appVersion: '1.4', index, chunk };
 }
 
@@ -988,7 +988,7 @@ test('backup parts stay hidden until complete and sync leaves the owned tab alon
   assert.deepEqual(personal.rows, []);
 });
 
-test('backup retention prunes incomplete copies only on completion and keeps seven newest', () => {
+test('backup retention protects active uploads and keeps seven newest', () => {
   const { post, sheet } = setup();
   const ids = Array.from({ length: 9 }, () => randomUUID());
   for (const id of ids.slice(0, 8)) assert.ok(post(part(id)).ok);
@@ -999,7 +999,8 @@ test('backup retention prunes incomplete copies only on completion and keeps sev
   assert.equal(post(part(ids[8], 3, 1)).code, 'data');
   assert.ok(post(part(ids[8])).ok);
   assert.deepEqual(list(), ids.slice(2).reverse());
-  assert.equal(sheet('Sao lưu').rows.length, 8);
+  assert.equal(sheet('Sao lưu').rows.length, 9);
+  assert.ok(post(part(abandoned.id, abandoned.bytes, 1)).ok);
   assert.equal(post({ action: 'read', id: ids[1], index: 0 }).ok, false);
   assert.equal(post({ action: 'list', token: 'wrong' }).code, 'token');
 });
@@ -1027,4 +1028,60 @@ test('backup uses the sync lock, validates metadata and never trims on a failed 
   assert.equal(post(part(randomUUID())).code, 'full');
   assert.equal(JSON.stringify(tab.rows), before);
   assert.deepEqual(post({ action: 'list' }).copies.map(copy => copy.id), [first.id]);
+});
+
+test('read-only connection lists valid copies without touching the workbook', () => {
+  const { post, sheets } = setup();
+  const before = JSON.stringify(sheets);
+  assert.deepEqual(post({ action: 'list' }), {
+    ok: true, version: 3, spreadsheetName: 'Sổ của tôi', copies: [], hasBackups: false
+  });
+  assert.equal(JSON.stringify(sheets), before);
+  assert.equal(post(part(randomUUID(), 61, 0, 'a'.repeat(82) + '==')).code, 'data');
+  assert.ok(post(part(randomUUID(), 62, 0, 'a'.repeat(83) + '=')).ok);
+  assert.equal(post({ action: 'list' }).hasBackups, true);
+});
+
+test('bad parts and malformed metadata never displace usable backups', () => {
+  const { post, sheet } = setup();
+  const ids = Array.from({ length: 7 }, () => randomUUID());
+  for (const id of ids) assert.ok(post(part(id)).ok);
+  const rows = sheet('Sao lưu').rows;
+  const damaged = rows.at(-1);
+  damaged[5] = '';
+  const bad = randomUUID();
+  for (const [column, value] of [[0, '-'.repeat(36)], [1, -1], [1, 1e14], [2, 61], [3, 'bad'],
+    [4, 2], [5, 'a'.repeat(80)], [5, '@'.repeat(84)], [5, 'a'.repeat(83) + '=']]) {
+    const row = [...damaged];
+    row[0] = randomUUID();
+    row[5] = 'a'.repeat(84);
+    row[column] = value;
+    rows.push(row);
+  }
+  rows.push([bad, Date.now(), 33753, '1.4', 0, 'a'.repeat(45000)]);
+  rows.push([bad, Date.now(), 33753, '1.4', 1, 'aaaaaaa=']);
+  rows.at(-1)[1] = rows.at(-2)[1];
+  assert.deepEqual(post({ action: 'list' }).copies.map(c => c.id), ids.slice(0, 6).reverse());
+  assert.equal(post({ action: 'read', id: bad, index: 1 }).code, 'data');
+  const newest = randomUUID();
+  assert.ok(post(part(newest)).ok);
+  assert.deepEqual(post({ action: 'list' }).copies.map(c => c.id), [newest, ...ids.slice(0, 6).reverse()]);
+});
+
+test('reclaim stale unfinished uploads before a new first part, preserving complete and active rows', () => {
+  const { post, sheet } = setup();
+  const complete = part(randomUUID());
+  const start = () => part(randomUUID(), 33753, 0, 'a'.repeat(45000));
+  const stale = start(), active = start();
+  for (const row of [complete, stale, active]) assert.ok(post(row).ok);
+  const tab = sheet('Sao lưu');
+  tab.rows[1][1] = tab.rows[2][1] = Date.now() - 48 * 3600000;
+  const next = start();
+  tab.capacity = tab.rows.length;
+  tab.insertRowsAfter = function(_, count) {
+    if (this.rows.some(row => row[0] === stale.id)) throw Error('full');
+    this.capacity += count;
+  };
+  assert.ok(post(next).ok);
+  assert.deepEqual(tab.rows.slice(1).map(row => row[0]), [complete.id, active.id, next.id]);
 });

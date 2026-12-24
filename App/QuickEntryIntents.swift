@@ -9,6 +9,7 @@ struct OpenQuickEntryIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        if try BackupStore.shared.captureBlocked { throw BackupStore.shared.writeError ?? NoticeError.restorePending }
         QuickEntryRouter.shared.openNew()
         return .result()
     }
@@ -50,7 +51,7 @@ struct QuickCategoryQuery: EntityQuery {
 
     @MainActor
     private func options(_ direction: QuickDirection?) throws -> [QuickCategory] {
-        if BackupStore.shared.captureBlocked { return [] }
+        if try BackupStore.shared.captureBlocked { return [] }
         let context = try NoticeStore.container().mainContext
         var rows = [QuickCategory(id: "none", name: "Chưa phân loại", kind: "")]
         for kind in [QuickDirection.outgoing, .incoming] where direction == nil || kind == direction {
@@ -86,7 +87,7 @@ struct QuickCardQuery: EntityQuery {
 
     @MainActor
     func suggestedEntities() async throws -> [QuickCard] {
-        if BackupStore.shared.captureBlocked { return [] }
+        if try BackupStore.shared.captureBlocked { return [] }
         let context = try NoticeStore.container().mainContext
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
@@ -114,9 +115,17 @@ struct RecordQuickEntryIntent: AppIntent {
     @Parameter(title: "Ví") var card: QuickCard?
 
     @MainActor
+    private var restoreDialog: IntentDialog {
+        if BackupStore.shared.restoreState == .preparing {
+            return "Đang khôi phục dữ liệu. Hãy đợi khôi phục xong rồi ghi lại."
+        }
+        return "Hãy đóng hẳn và mở lại ứng dụng để khôi phục dữ liệu rồi ghi lại."
+    }
+
+    @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        if BackupStore.shared.captureBlocked {
-            return .result(dialog: "Hãy đóng hẳn và mở lại ứng dụng để khôi phục dữ liệu rồi ghi lại.")
+        if try BackupStore.shared.captureBlocked {
+            return .result(dialog: restoreDialog)
         }
         if direction == nil { direction = try await $direction.requestValue("Chi hay thu?") }
         if amount == nil { amount = try await $amount.requestValue("Bao nhiêu đồng?") }
@@ -127,8 +136,8 @@ struct RecordQuickEntryIntent: AppIntent {
             content = answer.caseInsensitiveCompare("Bỏ qua") == .orderedSame ? "" : answer
         }
         if card == nil { card = try await $card.requestValue("Dùng ví nào?") }
-        if BackupStore.shared.captureBlocked {
-            return .result(dialog: "Hãy đóng hẳn và mở lại ứng dụng để khôi phục dữ liệu rồi ghi lại.")
+        if try BackupStore.shared.captureBlocked {
+            return .result(dialog: restoreDialog)
         }
         guard let direction, let amount, let category, let card else { throw EntryError.unavailable }
 
@@ -145,13 +154,21 @@ struct RecordQuickEntryIntent: AppIntent {
             guard let next = warnings.first(where: { !accepted.contains($0) }) else { break }
             switch next {
             case .possibleDuplicate(let existing):
+                if !AppLock.shared.maySpeakAmounts {
+                    try await requestConfirmation(dialog: "Có thể trùng với giao dịch đã ghi. Vẫn lưu?")
+                    break
+                }
                 try await requestConfirmation(dialog: "Có thể trùng với giao dịch \(money) từ \(existing.sourceName). Vẫn lưu?")
             case .notEnough(let name, let balance):
+                if !AppLock.shared.maySpeakAmounts {
+                    try await requestConfirmation(dialog: "Ví không đủ tiền. Vẫn lưu và dùng hết số dư?")
+                    break
+                }
                 let available = LedgerFormat.unsignedAmount(balance)
                 try await requestConfirmation(dialog: "\(name) chỉ còn \(available). Vẫn lưu và đưa số dư về 0 đồng?")
             }
-            if BackupStore.shared.captureBlocked {
-                return .result(dialog: "Hãy đóng hẳn và mở lại ứng dụng để khôi phục dữ liệu rồi ghi lại.")
+            if try BackupStore.shared.captureBlocked {
+                return .result(dialog: restoreDialog)
             }
             accepted.append(next)
         }
@@ -182,6 +199,7 @@ struct RecordQuickEntryIntent: AppIntent {
         }
         await CreditReminders.shared.refresh()
         await SheetSync.shared.syncAfterCapture()
+        guard AppLock.shared.maySpeakAmounts else { return .result(dialog: "Đã ghi giao dịch.") }
         return .result(dialog: "Đã ghi \(verb) \(money). \(summary).")
     }
 }

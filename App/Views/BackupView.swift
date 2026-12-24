@@ -1,3 +1,4 @@
+import CashCore
 import Combine
 import SwiftUI
 import UIKit
@@ -99,6 +100,9 @@ struct BackupView: View {
         let calendar = LedgerFormat.calendar
 
         List {
+            if sheetSync.waitingForRestore {
+                WaitingForRestoreSection { showingRestoreSheet = true }
+            }
             statusSection(calendar: calendar)
 
             if !isSheetConnected {
@@ -109,7 +113,7 @@ struct BackupView: View {
                 actionsSection
             }
 
-            restoreSection(calendar: calendar)
+            if !sheetSync.waitingForRestore { restoreSection(calendar: calendar) }
 
             if effectiveIsOn {
                 turnOffSection
@@ -142,6 +146,7 @@ struct BackupView: View {
                 .interactiveDismissDisabled(true)
         }
         .onAppear {
+            BackupStore.shared.refreshPreviousDate()
             syncRestorePending()
         }
         .onChange(of: effectiveRestorePending) { _, _ in
@@ -169,7 +174,7 @@ struct BackupView: View {
             }
             Button("Hủy", role: .cancel) {}
         } message: {
-            Text("Dữ liệu hiện có trên iPhone sẽ được thay bằng dữ liệu lưu trước lần khôi phục gần nhất. Sau đó bạn cần mở lại ứng dụng để hoàn tất.")
+            Text("Dữ liệu hiện có trên iPhone sẽ được thay bằng dữ liệu lưu trước lần khôi phục gần nhất. Các giao dịch và lần mua bán vàng mới hơn cũng sẽ bị xóa khỏi Google Sheet. Sau đó bạn cần mở lại ứng dụng để hoàn tất.")
         }
         .onReceive(Publishers.Merge3(
             NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange),
@@ -207,7 +212,7 @@ struct BackupView: View {
                     }
                     .accessibilityElement(children: .combine)
 
-                    if effectiveIsOn && isSheetConnected {
+                    if effectiveIsOn && isSheetConnected && !sheetSync.waitingForRestore {
                         Button {
                             handleBackUpNow()
                         } label: {
@@ -239,7 +244,7 @@ struct BackupView: View {
                             Text("Đã bật sao lưu")
                                 .font(AppFont.strong)
                                 .foregroundStyle(.primary)
-                            Text("Chưa có bản sao lưu nào.")
+                            Text("Đang chờ bản sao lưu đầu tiên.")
                                 .font(AppFont.label)
                                 .foregroundStyle(.secondary)
                         }
@@ -327,7 +332,7 @@ struct BackupView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(isBusy || !isSheetConnected)
+            .disabled(isBusy || !isSheetConnected || sheetSync.waitingForRestore)
 
             Button {
                 handleExportFile()
@@ -739,7 +744,7 @@ private enum RestoreSource: Hashable {
     case file(URL)
 }
 
-private struct BackupRestoreSheet: View {
+struct BackupRestoreSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let isSheetConnected: Bool
@@ -1110,37 +1115,33 @@ private struct BackupRestoreConfirmView: View {
             }
             Button("Hủy", role: .cancel) {}
         } message: {
-            Text("Toàn bộ dữ liệu trên iPhone này sẽ bị thay thế. Dữ liệu hiện tại vẫn được giữ lại để bạn quay về nếu cần.")
+            Text("Toàn bộ dữ liệu trên iPhone này sẽ bị thay thế. Các giao dịch và lần mua bán vàng mới hơn cũng sẽ bị xóa khỏi Google Sheet. Dữ liệu hiện tại vẫn được giữ lại để bạn quay về nếu cần.")
         }
     }
 
     @MainActor
     private func performRestore() {
         guard !isBusy, !isDemo, !password.isEmpty else { return }
-        isRestoring = true
-        restoreError = nil
-        let enteredPassword = password
-        Task { @MainActor in
-            defer { isRestoring = false }
-            do {
-                switch source {
-                case .sheetCopy(let item):
-                    guard let copy = item.copy else { return }
-                    try await BackupStore.shared.stageRestore(copy: copy, password: enteredPassword)
-                case .file(let url):
-                    let accessed = url.startAccessingSecurityScopedResource()
-                    defer {
-                        if accessed {
-                            url.stopAccessingSecurityScopedResource()
-                        }
-                    }
-                    try await BackupStore.shared.stageRestore(file: url, password: enteredPassword)
-                }
-                onStaged()
-            } catch {
-                restoreError = error.localizedDescription
-            }
+        let selected: BackupStore.Source
+        switch source {
+        case .sheetCopy(let item):
+            guard let copy = item.copy else { return }
+            selected = .copy(copy)
+        case .file(let url):
+            selected = .file(url)
         }
+        do {
+            let restore = try BackupStore.shared.startRestore(selected, password: password)
+            isRestoring = true
+            restoreError = nil
+            Task { @MainActor in
+                defer { isRestoring = false }
+                do {
+                    try await restore.value
+                    onStaged()
+                } catch { restoreError = error.localizedDescription }
+            }
+        } catch { restoreError = error.localizedDescription }
     }
 }
 

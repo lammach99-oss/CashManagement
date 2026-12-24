@@ -310,14 +310,15 @@ final class QuickEntryRouter {
 
         if UIAccessibility.isVoiceOverRunning {
             let toastID = toast.id
-            let announcement = "\(LedgerFormat.spoken(toast.displayMessage)). Có thể hoàn tác."
             announcementTask = Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(200))
                 guard !Task.isCancelled,
                       self.savedToast?.id == toastID,
-                      UIAccessibility.isVoiceOverRunning else {
+                      UIAccessibility.isVoiceOverRunning, AppLock.shared.mayAnnounce else {
                     return
                 }
+                // Built after the wait, so amounts hidden meanwhile are not spoken.
+                let announcement = "\(LedgerFormat.spoken(toast.displayMessage)). Có thể hoàn tác."
                 UIAccessibility.post(notification: .announcement, argument: announcement)
             }
             return

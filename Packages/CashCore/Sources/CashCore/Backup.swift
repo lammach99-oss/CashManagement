@@ -57,6 +57,10 @@ public struct BackupHeader: Equatable, Sendable {
 }
 
 public enum BackupSchedule {
+    public static func due(last: Date?, revision: String?, uploaded: String?, now: Date, calendar: Calendar) -> Bool {
+        due(last: last, changed: last == nil || revision != uploaded, now: now, calendar: calendar)
+    }
+
     public static func due(last: Date?, changed: Bool, now: Date, calendar: Calendar) -> Bool {
         guard changed else { return false }
         guard let last else { return true }
@@ -66,4 +70,45 @@ public enum BackupSchedule {
 
 public enum LockTiming {
     public static func expired(after elapsed: Duration) -> Bool { elapsed >= .seconds(60) }
+}
+
+public struct BackupCopy: Identifiable, Hashable, Decodable {
+    public let id: String
+    public let date: Date
+    public let bytes: Int
+    public let appVersion: String
+
+    private enum CodingKeys: String, CodingKey { case id, date, bytes, appVersion }
+
+    public init(from decoder: Decoder) throws {
+        let row = try decoder.container(keyedBy: CodingKeys.self)
+        id = try row.decode(String.self, forKey: .id)
+        let milliseconds = try row.decode(Int64.self, forKey: .date)
+        date = Date(timeIntervalSince1970: Double(milliseconds) / 1000)
+        bytes = try row.decode(Int.self, forKey: .bytes)
+        appVersion = try row.decode(String.self, forKey: .appVersion)
+        guard id.utf8.count == 36, UUID(uuidString: id) != nil,
+              milliseconds > 0, date <= Date().addingTimeInterval(86400),
+              BackupHeader.partCount(bytes: bytes) != nil, appVersion.utf8.count <= 20,
+              appVersion.range(of: #"^[0-9]+(?:\.[0-9]+)*\z"#, options: .regularExpression) != nil
+        else { throw CocoaError(.fileReadCorruptFile) }
+    }
+}
+
+public struct BackupCopies: Decodable {
+    public let copies: [BackupCopy]
+    public let hasEntries: Bool
+
+    public init(from decoder: Decoder) throws {
+        var rows = try decoder.unkeyedContainer()
+        hasEntries = !rows.isAtEnd
+        var valid: [BackupCopy] = []
+        while !rows.isAtEnd {
+            let row = try rows.superDecoder()
+            if let copy = try? BackupCopy(from: row) { valid.append(copy) }
+        }
+        var ids = Set<String>()
+        copies = Array(valid.sorted { $0.date > $1.date }
+            .filter { ids.insert($0.id.lowercased()).inserted }.prefix(7))
+    }
 }

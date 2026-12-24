@@ -175,6 +175,12 @@ enum EntryDemo {
             do {
                 let password = UUID().uuidString
                 let key = try BackupKey.derive(password)
+                let empty = folder.appendingPathComponent("empty.sqlite")
+                try Data().write(to: empty)
+                do {
+                    _ = try BackupArchive.seal(store: empty, key: key)
+                    fatalError("Sealed SQLite without store metadata")
+                } catch BackupError.damaged {}
                 let data = try BackupArchive.seal(store: fixture, key: key)
                 let raw = try BackupArchive.open(data, password: password)
                 try raw.write(to: restored, options: .completeFileProtection)
@@ -210,6 +216,33 @@ enum EntryDemo {
                   try context.fetch(assets).map(\.amount) == other.fetch(assets).map(\.amount),
                   try context.fetch(deleted).map(\.syncID).sorted() == other.fetch(deleted).map(\.syncID).sorted()
             else { fatalError("Backup changed records") }
+            guard try SheetSync.hasLocalData(in: other) else { fatalError("Missed migrated rows") }
+            let fresh = try NoticeStore.openStore(at: folder.appendingPathComponent("fresh.store"))
+            let test = fresh.mainContext
+            _ = try AssetStore.load(in: test)
+            guard try !SheetSync.hasLocalData(in: test) else { fatalError("Counted untouched cards") }
+            guard let first = try test.fetch(assets).first else { fatalError("Missing starter card") }
+            first.updatedAt = Date()
+            try NoticeStore.save(test)
+            guard try SheetSync.hasLocalData(in: test) else { fatalError("Ignored entered zero balance") }
+            first.updatedAt = nil
+            try NoticeStore.save(test)
+            let notice = BankNotice(source: .momo, title: "Đã nhận 200.000đ", subtitle: "", body: "",
+                                    receivedAt: Date())
+            let raw = StoredNotice(notice)
+            let id = UUID().uuidString
+            raw.syncID = id
+            test.insert(raw)
+            try NoticeStore.save(test)
+            // A crash after the raw save and one after processing must both be safe.
+            try NoticeStore.record(notice, id: id, in: test)
+            try NoticeStore.record(notice, id: id, in: test)
+            let replayed = try test.fetch(notices)
+            guard replayed.count == 1, replayed.first?.processed == true, replayed.first?.syncID == id,
+                  try SheetSync.hasLocalData(in: test) else { fatalError("Inbox replay lost or duplicated a notice") }
+            let unknown = NoticeSnapshot(raw)
+            guard NoticePrivacy.text(unknown.title, hidden: true, typed: false, understood: !unknown.needsReview)
+                    == "Thông báo chưa đọc được" else { fatalError("Exposed bank title") }
         }
     }
 

@@ -3,13 +3,6 @@ import Foundation
 import Observation
 import SwiftData
 
-struct BackupCopy: Identifiable, Hashable, Decodable {
-    let id: String
-    let date: Date
-    let bytes: Int
-    let appVersion: String
-}
-
 enum BackupError: LocalizedError {
     case password, weakPassword, damaged, newerVersion, notConnected, network, sheetFull, storage
 
@@ -34,9 +27,27 @@ enum BackupError: LocalizedError {
     private(set) var lastBackup: Date?
     private(set) var isWorking = false
     private(set) var lastError: String?
-    private(set) var restorePending = false
-    var captureBlocked: Bool { restorePending || RestoreFiles.pending }
-    var previousDataDate: Date? { RestoreFiles.previousDate }
+    private(set) var restoreState = RestoreState.idle
+    var restorePending: Bool { restoreState == .staged }
+    var writeError: NoticeError? {
+        switch restoreState {
+        case .idle: return nil
+        case .preparing: return .restoring
+        case .staged: return .restorePending
+        }
+    }
+    var captureBlocked: Bool {
+        get throws {
+            do { return try restoreState.blocksWrites || RestoreFiles.pending() }
+            catch { throw NoticeError.openStore }
+        }
+    }
+    private(set) var previousDataDate: Date?
+
+    func refreshPreviousDate() {
+        do { previousDataDate = try RestoreFiles.previousDate() }
+        catch { lastError = BackupError.storage.localizedDescription }
+    }
 
     private static let revisionKey = "backup.revision"
     private static let uploadedKey = "backup.uploaded"
@@ -47,6 +58,13 @@ enum BackupError: LocalizedError {
         lastBackup = UserDefaults.standard.object(forKey: Self.dateKey) as? Date
         do { isOn = try BackupKey.read() != nil }
         catch { lastError = BackupError.storage.localizedDescription }
+    }
+
+    func resetHistory() {
+        UserDefaults.standard.removeObject(forKey: Self.uploadedKey)
+        UserDefaults.standard.removeObject(forKey: Self.dateKey)
+        lastBackup = nil
+        lastError = nil
     }
 
     static func changed() {
@@ -84,8 +102,10 @@ enum BackupError: LocalizedError {
             guard password.count >= 8 else { throw BackupError.weakPassword }
             let key = try await Task.detached { try BackupKey.derive(password) }.value
             try BackupKey.store(key)
+            resetHistory()
             isOn = true
         }
+        Task { await backUpIfNeeded() }
     }
 
     func turnOff() throws {
@@ -93,6 +113,7 @@ enum BackupError: LocalizedError {
         defer { isWorking = false }
         do {
             try BackupKey.store(nil)
+            resetHistory()
             isOn = false
         } catch { throw failure(error) }
     }
@@ -103,18 +124,14 @@ enum BackupError: LocalizedError {
     }
 
     func backUpIfNeeded() async {
-        guard !BackupEnvironment.demo, !restorePending, !isWorking,
-              SheetSync.shared.backupConnection != nil else { return }
+        guard !BackupEnvironment.demo, !restoreState.blocksWrites, !isWorking,
+              !SheetSync.shared.waitingForRestore, SheetSync.shared.backupConnection != nil else { return }
         if !isOn { isOn = (try? BackupKey.read()) != nil }
         guard isOn else { return }
         let defaults = UserDefaults.standard
-        var changed = defaults.string(forKey: Self.revisionKey) != defaults.string(forKey: Self.uploadedKey)
-        // A populated store upgraded from an earlier release has no revision yet.
-        if !changed, lastBackup == nil, let context = try? NoticeStore.container().mainContext {
-            changed = ((try? context.fetchCount(FetchDescriptor<StoredNotice>())) ?? 0) > 0 ||
-                ((try? context.fetchCount(FetchDescriptor<StoredAsset>())) ?? 0) > 0
-        }
-        guard BackupSchedule.due(last: lastBackup, changed: changed, now: Date(), calendar: .current) else { return }
+        guard BackupSchedule.due(last: lastBackup, revision: defaults.string(forKey: Self.revisionKey),
+                                 uploaded: defaults.string(forKey: Self.uploadedKey),
+                                 now: Date(), calendar: .current) else { return }
         try? await backUpNow()
     }
 
@@ -137,6 +154,7 @@ enum BackupError: LocalizedError {
     func backUpNow() async throws {
         try await perform {
             let target = try connection()
+            guard !SheetSync.shared.waitingForRestore else { throw SheetSyncError.waiting }
             let (data, revision) = try await archive()
             guard let parts = BackupHeader.parts(data) else { throw BackupError.storage }
             let id = UUID().uuidString
@@ -146,6 +164,9 @@ enum BackupError: LocalizedError {
                                                      appVersion: version, chunk: chunk)
                 _ = try await SheetSync.shared.backup(request, on: target)
             }
+            guard let active = SheetSync.shared.backupConnection,
+                  active.url == target.url, active.token == target.token, !SheetSync.shared.waitingForRestore
+            else { throw BackupError.notConnected }
             // Changes committed during upload belong to the next backup.
             let date = Date()
             UserDefaults.standard.set(revision, forKey: Self.uploadedKey)
@@ -157,11 +178,8 @@ enum BackupError: LocalizedError {
     func copies() async throws -> [BackupCopy] {
         try await perform {
             let reply = try await SheetSync.shared.backup(.init(action: "list"), on: connection())
-            guard let copies = reply.copies, copies.count <= 7,
-                  copies.allSatisfy({ BackupHeader.partCount(bytes: $0.bytes) != nil }) else {
-                throw BackupError.damaged
-            }
-            return copies.sorted { $0.date > $1.date }
+            guard let list = reply.copies else { throw BackupError.damaged }
+            return list.copies
         }
     }
 
@@ -180,40 +198,56 @@ enum BackupError: LocalizedError {
         }
     }
 
-    func stageRestore(copy: BackupCopy, password: String) async throws {
-        try await perform {
+    enum Source {
+        case copy(BackupCopy)
+        case file(URL)
+    }
+
+    // Called synchronously by the confirmation button, before creating the download task.
+    func startRestore(_ source: Source, password: String) throws -> Task<Void, Error> {
+        let context = try NoticeStore.container().mainContext
+        try begin()
+        restoreState = .preparing
+        return Task { @MainActor in
+            defer { isWorking = false }
+            do {
+                let data = try await download(source)
+                let raw = try await Task.detached { try BackupArchive.open(data, password: password) }.value
+                try Task.checkCancellation()
+                try RestoreFiles.stage(raw, replacing: context)
+                restoreState = .staged
+            } catch {
+                restoreState = .idle
+                do { try RestoreFiles.replay(in: context) }
+                catch { throw failure(BackupError.storage) }
+                throw failure(error)
+            }
+        }
+    }
+
+    private func download(_ source: Source) async throws -> Data {
+        switch source {
+        case .copy(let copy):
             let target = try connection()
             guard let count = BackupHeader.partCount(bytes: copy.bytes) else { throw BackupError.damaged }
             var data = Data()
             for index in 0..<count {
                 let request = SheetSync.BackupRequest(action: "read", id: copy.id, index: index)
                 let reply = try await SheetSync.shared.backup(request, on: target)
-                guard let chunk = reply.chunk, chunk.utf8.count <= BackupHeader.partSize,
-                      let part = Data(base64Encoded: chunk),
-                      part.count == min(BackupHeader.partSize / 4 * 3, copy.bytes - data.count)
+                let length = min(BackupHeader.partSize / 4 * 3, copy.bytes - data.count)
+                guard let chunk = reply.chunk, chunk.utf8.count == (length + 2) / 3 * 4,
+                      let part = Data(base64Encoded: chunk), part.count == length
                 else { throw BackupError.damaged }
                 data.append(part)
             }
-            guard data.count == copy.bytes else { throw BackupError.damaged }
-            try await restore(data, password: password)
-        }
-    }
-
-    func stageRestore(file: URL, password: String) async throws {
-        try await perform {
-            let data = try await Task.detached {
+            return data
+        case .file(let file):
+            return try await Task.detached {
                 let scoped = file.startAccessingSecurityScopedResource()
                 defer { if scoped { file.stopAccessingSecurityScopedResource() } }
                 return try BackupArchive.read(file, limit: BackupHeader.maxBytes)
             }.value
-            try await restore(data, password: password)
         }
-    }
-
-    private func restore(_ data: Data, password: String) async throws {
-        let raw = try await Task.detached { try BackupArchive.open(data, password: password) }.value
-        try RestoreFiles.stage(raw, replacing: NoticeStore.container().mainContext)
-        restorePending = true
     }
 
     func stagePreviousData() throws {
@@ -221,7 +255,7 @@ enum BackupError: LocalizedError {
         defer { isWorking = false }
         do {
             try RestoreFiles.stage(nil, replacing: NoticeStore.container().mainContext)
-            restorePending = true
+            restoreState = .staged
         } catch { throw failure(error) }
     }
 }

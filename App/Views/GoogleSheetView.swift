@@ -11,6 +11,7 @@ struct GoogleSheetView: View {
     @State private var connectionCode = ""
     @State private var isConnecting = false
     @State private var connectError: String?
+    @State private var showingRestore = false
     @State private var confirmingDisconnect = false
     @State private var disconnectError: String?
     @State private var referenceNow = Date()
@@ -68,6 +69,9 @@ struct GoogleSheetView: View {
         .background(LedgerColors.canvas)
         .navigationTitle("Google Sheet")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showingRestore) {
+            BackupRestoreSheet(isSheetConnected: true)
+        }
         .confirmationDialog(
             "Ngắt kết nối Google Sheet?",
             isPresented: $confirmingDisconnect,
@@ -247,30 +251,34 @@ struct GoogleSheetView: View {
             .padding(.vertical, 2)
             .accessibilityElement(children: .combine)
 
-            statusRow
+            if !sheetSync.waitingForRestore { statusRow }
         }
         .listRowBackground(LedgerColors.surface)
 
-        Section {
-            Button {
-                Task { @MainActor in
-                    await sheetSync.sync()
-                    referenceNow = Date()
+        if sheetSync.waitingForRestore {
+            WaitingForRestoreSection { showingRestore = true }
+        } else {
+            Section {
+                Button {
+                    Task { @MainActor in
+                        await sheetSync.sync()
+                        referenceNow = Date()
+                    }
+                } label: {
+                    HStack {
+                        Text("Đồng bộ ngay")
+                            .font(AppFont.strong)
+                        Spacer()
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(AppFont.labelStrong)
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(Rectangle())
                 }
-            } label: {
-                HStack {
-                    Text("Đồng bộ ngay")
-                        .font(AppFont.strong)
-                    Spacer()
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(AppFont.labelStrong)
-                        .accessibilityHidden(true)
-                }
-                .contentShape(Rectangle())
+                .disabled(sheetSync.status == .syncing)
             }
-            .disabled(sheetSync.status == .syncing)
+            .listRowBackground(LedgerColors.surface)
         }
-        .listRowBackground(LedgerColors.surface)
 
         Section {
             Button(role: .destructive) {
@@ -355,5 +363,34 @@ struct GoogleSheetView: View {
         } catch {
             disconnectError = error.localizedDescription
         }
+    }
+}
+
+struct WaitingForRestoreSection: View {
+    let restore: () -> Void
+    @State private var confirming = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        Section {
+            Text("Google Sheet có dữ liệu sao lưu. Ứng dụng chỉ đọc và chưa ghi gì lên Google Sheet.")
+            Button("Khôi phục bản sao lưu", action: restore)
+            Button("Bắt đầu mới, không khôi phục", role: .destructive) {
+                confirming = true
+            }
+            .confirmationDialog("Bắt đầu mới, không khôi phục?", isPresented: $confirming, titleVisibility: .visible) {
+                Button("Bắt đầu mới, không khôi phục", role: .destructive) {
+                    Task { @MainActor in
+                        do { try await SheetSync.shared.startFresh() }
+                        catch { errorMessage = error.localizedDescription }
+                    }
+                }
+                Button("Hủy", role: .cancel) {}
+            } message: {
+                Text("Các khoản cho vay, khoản nợ và tài sản trên Google Sheet sẽ bị thay thế bằng dữ liệu trên iPhone này.")
+            }
+            if let errorMessage { Text(errorMessage) }
+        }
+        .disabled(BackupStore.shared.isWorking)
     }
 }

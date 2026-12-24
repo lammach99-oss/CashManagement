@@ -1,3 +1,4 @@
+import CashCore
 import Foundation
 import SwiftData
 import UIKit
@@ -13,21 +14,82 @@ enum RestoreFiles {
     private static let marker = "restore.pending"
     private static let name = "notices.store"
     static var store: URL { live.appendingPathComponent(name) }
-    static var pending: Bool {
-        !BackupEnvironment.demo && (exists(next) || exists(live.appendingPathComponent(marker)))
+    private static let inboxFolder = support.appendingPathComponent("CashManagement.inbox")
+    private static let inbox = inboxFolder.appendingPathComponent("notices.json")
+    private static let finished = live.appendingPathComponent("restore.finished")
+    // Excluded from device backups like the store itself. A defaults key would reach a new
+    // phone without the store and keep the app from opening there.
+    private static let hadStore = support.appendingPathComponent("CashManagement.hadStore")
+    static let failedKey = "restore.installFailed"
+
+    static func pending() throws -> Bool {
+        guard !BackupEnvironment.demo else { return false }
+        return try exists(next) || exists(live.appendingPathComponent(marker))
     }
 
-    static var previousDate: Date? {
-        guard !BackupEnvironment.demo, exists(previous.appendingPathComponent(name)) else { return nil }
-        return try? previous.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+    static func completedConnection() throws -> UUID? {
+        guard try exists(finished) else { return nil }
+        let data = try Data(contentsOf: finished)
+        guard !data.isEmpty else { return nil }
+        guard let id = UUID(uuidString: String(decoding: data, as: UTF8.self)) else { throw BackupError.storage }
+        return id
     }
 
-    private static func exists(_ url: URL) -> Bool { files.fileExists(atPath: url.path) }
+    static func previousDate() throws -> Date? {
+        guard !BackupEnvironment.demo, try exists(previous.appendingPathComponent(name)) else { return nil }
+        return try previous.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+    }
+
+    private static func exists(_ url: URL) throws -> Bool {
+        do {
+            _ = try files.attributesOfItem(atPath: url.path)
+            return true
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return false
+        }
+    }
+
+    private static func rememberStore() throws {
+        guard try !exists(hadStore) else { return }
+        var marker = hadStore
+        try Data().write(to: marker, options: .completeFileProtectionUntilFirstUserAuthentication)
+        var localOnly = URLResourceValues()
+        localOnly.isExcludedFromBackup = true
+        try marker.setResourceValues(localOnly)
+    }
+
+    private static func loadInbox() throws -> RestoreInbox {
+        guard try exists(inbox) else { return RestoreInbox() }
+        return try RestoreInbox(data: BackupArchive.read(inbox, limit: RestoreInbox.byteLimit))
+    }
+
+    private static func persist(_ data: Data) throws {
+        try data.write(to: inbox, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    static func enqueue(_ input: BankNotice) throws {
+        var folder = inboxFolder
+        try files.createDirectory(at: folder, withIntermediateDirectories: true,
+                                  attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try folder.setResourceValues(values)
+        var queue = try loadInbox()
+        try queue.append(input)
+        try persist(queue.encoded())
+    }
+
+    static func replay(in context: ModelContext) throws {
+        var queue = try loadInbox()
+        try queue.replay(record: { id, notice in
+            try NoticeStore.record(notice, id: id, in: context)
+        }, persist: { try persist($0) })
+    }
 
     // Publish a complete directory with a single rename. The marker travels with the
     // candidate until SwiftData has successfully opened it in its final location.
     static func stage(_ data: Data?, replacing current: ModelContext) throws {
-        guard !BackupEnvironment.demo, !exists(next) else { throw BackupError.storage }
+        guard !BackupEnvironment.demo, try !exists(next) else { throw BackupError.storage }
         let scratch = try BackupArchive.temporaryDirectory()
         defer { try? files.removeItem(at: scratch) }
         let probe = scratch.appendingPathComponent(name)
@@ -53,7 +115,8 @@ enum RestoreFiles {
             try BackupArchive.snapshot(from: probe, to: destination)
         }
         try BackupArchive.check(destination)
-        try Data().write(to: candidate.appendingPathComponent(marker), options: .completeFileProtection)
+        let waitingID = SheetSync.shared.waitingID?.uuidString ?? ""
+        try Data(waitingID.utf8).write(to: candidate.appendingPathComponent(marker), options: .completeFileProtection)
         try files.moveItem(at: candidate, to: next)
     }
 
@@ -76,15 +139,18 @@ enum RestoreFiles {
         for id in try missing.subtracting(deleted(restored)) { restored.insert(PendingSheetDeletion(id)) }
         let missingGold = try trades(current).union(deletedGold(current)).subtracting(trades(restored))
         for id in try missingGold.subtracting(deletedGold(restored)) { restored.insert(PendingGoldDeletion(id)) }
-        try restored.save()
+        try NoticeStore.save(restored, staging: true)
     }
 
     private static func recoverMoves() throws {
-        if !exists(live) {
-            let fallback = exists(previous) ? previous : older
-            if exists(fallback) { try files.moveItem(at: fallback, to: live) }
+        if try !exists(live) {
+            let fallback = try exists(previous) ? previous : older
+            if try exists(fallback) {
+                guard try exists(fallback.appendingPathComponent(name)) else { throw BackupError.storage }
+                try files.moveItem(at: fallback, to: live)
+            }
         }
-        if !exists(previous), exists(older) { try files.moveItem(at: older, to: previous) }
+        if try !exists(previous), try exists(older) { try files.moveItem(at: older, to: previous) }
     }
 
     static func open(_ openLive: (URL) throws -> ModelContainer) throws -> ModelContainer {
@@ -101,37 +167,50 @@ enum RestoreFiles {
         // Recover a process exit between directory moves. Never initialize an
         // empty store over an interrupted restore.
         try recoverMoves()
-        guard exists(next) || exists(installed) else {
-            if exists(older) { try? files.removeItem(at: older) }
-            return try openLive(live)
+        let defaults = UserDefaults.standard
+        let staged = try pending()
+        if try !exists(store), try !exists(installed) {
+            let hasPrevious = try exists(previous) || exists(older)
+            guard RestoreState.canCreate(hadStore: exists(hadStore),
+                                         previous: hasPrevious, staged: staged) else { throw BackupError.storage }
+        }
+        if !staged {
+            let container = try openLive(live)
+            try rememberStore()
+            if try exists(older) { try? files.removeItem(at: older) }
+            return container
         }
         // A protected candidate must survive a launch while the phone is locked.
         guard UIApplication.shared.isProtectedDataAvailable else { throw BackupError.storage }
         do {
-            if exists(next) {
-                guard exists(store), exists(next.appendingPathComponent(marker)) else { throw BackupError.storage }
+            if try exists(next) {
+                guard try exists(store), try exists(next.appendingPathComponent(marker)) else { throw BackupError.storage }
                 try BackupArchive.check(next.appendingPathComponent(name))
-                if exists(older) { try files.removeItem(at: older) }
-                if exists(previous) { try files.moveItem(at: previous, to: older) }
+                if try exists(older) { try files.removeItem(at: older) }
+                if try exists(previous) { try files.moveItem(at: previous, to: older) }
                 try files.moveItem(at: live, to: previous)
                 try files.moveItem(at: next, to: live)
             }
-            guard exists(store), exists(previous.appendingPathComponent(name)) else { throw BackupError.storage }
+            guard try exists(store), try exists(previous.appendingPathComponent(name)) else { throw BackupError.storage }
             try BackupArchive.check(store)
             try files.setAttributes([.modificationDate: Date()], ofItemAtPath: previous.path)
             let container = try openLive(live)
-            try files.removeItem(at: installed)
-            if exists(older) { try? files.removeItem(at: older) }
+            // Commit the store and the permission for this waiting connection in one rename.
+            try files.moveItem(at: installed, to: finished)
+            defaults.removeObject(forKey: failedKey)
             BackupStore.changed()
             return container
         } catch {
-            if exists(installed), exists(previous.appendingPathComponent(name)) {
+            guard UIApplication.shared.isProtectedDataAvailable else { throw BackupError.storage }
+            defaults.set(true, forKey: failedKey)
+            if try exists(installed) {
+                guard try exists(previous.appendingPathComponent(name)) else { throw BackupError.storage }
                 try files.moveItem(at: live, to: next)
             }
             try recoverMoves()
-            guard exists(store) else { throw BackupError.storage }
-            if exists(next) { try files.removeItem(at: next) }
-            throw error
+            guard try exists(store) else { throw BackupError.storage }
+            if try exists(next) { try files.removeItem(at: next) }
+            return try openLive(live)
         }
     }
 }

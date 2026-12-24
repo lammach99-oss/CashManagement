@@ -33,7 +33,7 @@ struct TransactionRow: View {
         .alignmentGuide(.listRowSeparatorLeading) { [badgeSize] in $0[.leading] + badgeSize + 12 }
         .padding(.vertical, 2)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(voiceOverLabel)
+        .accessibilityLabel(LedgerFormat.spoken(voiceOverLabel))
     }
 
     private var stacked: some View {
@@ -77,6 +77,7 @@ struct TransactionRow: View {
     }
 
     private var displayTitle: String {
+        if snapshot.hidesUnrecognizedNotice { return snapshot.rowTitle }
         if let transferCaption, snapshot.singleLineMemo == nil {
             return transferCaption
         }
@@ -162,7 +163,9 @@ struct TransactionRow: View {
 
     private var voiceOverLabel: String {
         var parts: [String] = []
-        if let transferCaption {
+        if snapshot.hidesUnrecognizedNotice {
+            parts.append(snapshot.rowTitle)
+        } else if let transferCaption {
             parts.append(transferCaption)
             if let amountText {
                 parts.append(LedgerFormat.spoken(amountText))

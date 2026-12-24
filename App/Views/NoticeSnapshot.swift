@@ -68,9 +68,15 @@ struct NoticeSnapshot: Identifiable, Hashable {
         !needsReview && !possibleDuplicate && isParsed && transfer == nil
     }
 
+    var hidesUnrecognizedNotice: Bool {
+        LedgerFormat.hidesAmounts && !isManual && (needsReview || !isParsed)
+    }
+
     var trimmedMemo: String? {
         guard let memo else { return nil }
-        let trimmed = memo.trimmingCharacters(in: .whitespacesAndNewlines)
+        if hidesUnrecognizedNotice { return nil }
+        let trimmed = NoticePrivacy.text(memo, hidden: LedgerFormat.hidesAmounts, typed: isManual)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
 
@@ -85,10 +91,13 @@ struct NoticeSnapshot: Identifiable, Hashable {
     }
 
     var trimmedTitle: String {
-        title.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Hand-completed notices keep the bank title even though the memo is now typed.
+        NoticePrivacy.text(title, hidden: LedgerFormat.hidesAmounts, typed: false, understood: isParsed && !needsReview)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     var rowTitle: String {
+        if hidesUnrecognizedNotice { return trimmedTitle }
         if let transfer {
             return creditName.map { "\(transfer.rawValue) · \($0)" } ?? transfer.rawValue
         }
@@ -118,11 +127,8 @@ struct NoticeSnapshot: Identifiable, Hashable {
            LedgerFormat.normalizeForSearch(memo).contains(normalizedQuery) {
             return true
         }
-        if !LedgerFormat.hidesAmounts || isManual {
-            if !trimmedTitle.isEmpty,
-               LedgerFormat.normalizeForSearch(trimmedTitle).contains(normalizedQuery) {
-                return true
-            }
+        if !trimmedTitle.isEmpty, LedgerFormat.normalizeForSearch(trimmedTitle).contains(normalizedQuery) {
+            return true
         }
         if LedgerFormat.normalizeForSearch(sourceName).contains(normalizedQuery) {
             return true
