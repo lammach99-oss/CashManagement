@@ -111,7 +111,8 @@ function doPost(event) {
     // Ứng dụng web không có bảng tính đang mở như khi chạy từ trình đơn.
     const book = SpreadsheetApp.openById(props.getProperty('book'));
     const goldSheet = findSheet_(book, props, GOLD);
-    if (goldSheet && !goldLayout_(goldSheet)) {
+    const goldLayout = goldSheet ? goldLayout_(goldSheet) : 'blank';
+    if (!goldLayout) {
       return json_({ ok: false, code: 'goldLayout', error: 'Các cột của trang Vàng đã bị đổi.' });
     }
     const header = LEDGER_HEADER;
@@ -130,13 +131,12 @@ function doPost(event) {
     }
     updateLedger_(ledger, data.notices, data.deletedIDs);
     const zone = reportZone_(data.timeZone, book.getSpreadsheetTimeZone());
-    writeReport_(ownedSheet_(book, props, REPORT), ledgerRows_(ledger), zone);
+    writeReport_(ownedSheet_(book, props, REPORT), managedRows_(ledger, LEDGER_HEADER.length), zone);
     if (data.assets.length) writeAssets_(ownedSheet_(book, props, ASSETS), data.assets);
-    if (data.gold && (data.gold.trades.length || (goldSheet && data.gold.deletedIDs.length))) {
-      writeGold_(goldSheet || ownedSheet_(book, props, GOLD), data.gold, book.getSpreadsheetTimeZone(), props);
+    if (data.gold && (data.gold.trades.length || goldSheet)) {
+      writeGold_(goldSheet || ownedSheet_(book, props, GOLD), data.gold, book.getSpreadsheetTimeZone(), goldLayout);
     }
     SpreadsheetApp.flush();
-    if (data.gold && (data.gold.trades.length || data.gold.deletedIDs.length)) props.deleteProperty('pendingGold');
     const setup = findSheet_(book, props, SETUP);
     if (setup) {
       book.deleteSheet(setup);
@@ -161,9 +161,11 @@ function ensureRows_(sheet, count) {
   if (count > capacity) sheet.insertRowsAfter(capacity, count - capacity);
 }
 
-function ledgerRows_(sheet) {
-  const count = sheet.getLastRow() - 1;
-  return count > 0 ? sheet.getRange(2, 1, count, LEDGER_HEADER.length).getValues() : [];
+function managedRows_(sheet, width) {
+  const last = sheet.getLastRow();
+  const rows = last > 1 ? sheet.getRange(2, 1, last - 1, width).getValues() : [];
+  if (sheet.getLastRow() !== last) throw BUSY;
+  return rows;
 }
 
 function cellValue_(value) {
@@ -171,37 +173,39 @@ function cellValue_(value) {
   return typeof value === 'string' ? value.replace(/^'/, '') : value;
 }
 
+// These final reads narrow the race with human edits. Sheets cannot make the check and write atomic.
+function checkIDs_(sheet, row, expected) {
+  const ids = sheet.getRange(row, 1, expected.length, 1).getValues();
+  if (ids.some(([id], i) => id !== expected[i])) throw BUSY;
+}
+
 function updateLedger_(sheet, notices, deletedIDs) {
-  // Đọc lại mã sau mỗi lần người dùng sắp xếp. Xóa từ dưới lên để giữ đúng số dòng.
-  let rows = ledgerRows_(sheet);
+  let rows = managedRows_(sheet, LEDGER_HEADER.length);
   const deleted = new Set(deletedIDs.filter(Boolean));
-  const extra = sheet.getLastColumn() - LEDGER_HEADER.length;
-  let checked = false;
-  for (let end = rows.length; end > 0;) {
-    let start = end;
-    while (start > 0 && deleted.has(cellValue_(rows[start - 1][0]))) start--;
-    if (start === end) {
+  function userCells(row, count) {
+    const width = sheet.getLastColumn() - LEDGER_HEADER.length;
+    if (width <= 0) return null;
+    const cells = sheet.getRange(row, 10, count, width);
+    return cells.isBlank() ? null : JSON.stringify(cells.getValues());
+  }
+  // Work upwards so removing rows below never shifts a pending run.
+  for (let end = rows.length; deleted.size && end > 0;) {
+    if (!deleted.has(cellValue_(rows[end - 1][0]))) {
       end--;
       continue;
     }
-    checked = true;
-    const ids = sheet.getRange(start + 2, 1, end - start, 1).getValues();
-    // Chỉ xóa đoạn cuối còn khớp. Bỏ qua dòng đã đổi mã rồi kiểm tra lại đoạn phía trên.
-    let first = end;
-    while (first > start && ids[first - start - 1][0] === rows[first - 1][0]) first--;
-    let bottom = end;
-    if (extra > 0) {
-      for (let i = end - 1; i >= first; i--) {
-        if (sheet.getRange(i + 2, 10, 1, extra).isBlank()) continue;
-        if (bottom > i + 1) sheet.deleteRows(i + 3, bottom - i - 1);
-        sheet.getRange(i + 2, 1, 1, LEDGER_HEADER.length).clearContent();
-        bottom = i;
-      }
-    }
-    if (bottom > first) sheet.deleteRows(first + 2, bottom - first);
-    end = first - 1;
+    let start = end - 1;
+    const keep = userCells(start + 2, 1);
+    while (!keep && start && deleted.has(cellValue_(rows[start - 1][0])) && !userCells(start + 1, 1)) start--;
+    const row = start + 2, count = end - start;
+    const range = sheet.getRange(row, 1, count, LEDGER_HEADER.length);
+    if (userCells(row, count) !== keep) throw BUSY;
+    checkIDs_(sheet, row, rows.slice(start, end).map(line => line[0]));
+    if (keep) range.clearContent();
+    else sheet.deleteRows(row, count);
+    end = start;
   }
-  if (checked) rows = ledgerRows_(sheet);
+  if (deleted.size) rows = managedRows_(sheet, LEDGER_HEADER.length);
 
   const updates = new Map();
   for (const notice of notices) {
@@ -218,30 +222,31 @@ function updateLedger_(sheet, notices, deletedIDs) {
   }
 
   // Chỉ ghi từng nhóm dòng liên tiếp thuộc ứng dụng, không đụng tới cột từ J trở đi.
+  writeUpdates_(sheet, rows, updates, (row, count) => {
+    sheet.getRange(row, 9, count, 1).setNumberFormat('@');
+    sheet.getRange(row, 2, count, 1).setNumberFormat('dd/MM/yyyy HH:mm:ss');
+    sheet.getRange(row, 5, count, 2).setNumberFormat('#,##0');
+  });
+}
+
+function writeUpdates_(sheet, rows, updates, format) {
   const changes = rows.map(row => {
     const id = cellValue_(row[0]);
     const value = updates.get(id);
     updates.delete(id);
     if (value && value.some((cell, i) => cellValue_(cell) !== cellValue_(row[i]))) return value;
   });
+  ensureRows_(sheet, rows.length + updates.size + 1);
   function write(start, values) {
-    const count = values.length;
-    sheet.getRange(start + 2, 9, count, 1).setNumberFormat('@');
-    sheet.getRange(start + 2, 1, count, LEDGER_HEADER.length).setValues(values);
-    sheet.getRange(start + 2, 2, count, 1).setNumberFormat('dd/MM/yyyy HH:mm:ss');
-    sheet.getRange(start + 2, 5, count, 2).setNumberFormat('#,##0');
+    const row = start + 2, count = values.length;
+    const range = sheet.getRange(row, 1, count, values[0].length);
+    format(row, count);
+    if (start < rows.length) checkIDs_(sheet, row, rows.slice(start, start + count).map(line => line[0]));
+    else if (!range.isBlank()) throw BUSY;
+    range.setValues(values);
   }
-  writeUpdates_(sheet, changes, updates, write);
-}
-
-function writeUpdates_(sheet, changes, updates, write) {
-  ensureRows_(sheet, changes.length + updates.size + 1);
-  writeRuns_(changes, (start, values) => {
-    const ids = sheet.getRange(start + 2, 1, values.length, 1).getValues();
-    if (ids.some(([id], i) => cellValue_(id) !== cellValue_(values[i][0]))) throw BUSY;
-    write(start, values);
-  });
-  if (updates.size) write(changes.length, Array.from(updates.values()));
+  writeRuns_(changes, write);
+  if (updates.size) write(rows.length, Array.from(updates.values()));
 }
 
 function writeAssets_(sheet, assets) {
@@ -389,17 +394,20 @@ function validGold_(gold) {
 
 function goldLayout_(sheet) {
   if (sheet.getMaxColumns() < 12 || sheet.getMaxRows() < GOLD_LABELS.length) return false;
-  if (!sheet.getLastRow()) return true;
+  if (!sheet.getLastRow()) return 'blank';
   const header = sheet.getRange(1, 1, 1, 9).getValues()[0];
   if (!GOLD_HEADER.every((label, i) => header[i] === label)) return false;
-  const block = sheet.getRange(1, 11, GOLD_LABELS.length, 2);
-  if (block.isBlank()) return true;
-  const summary = block.getValues();
-  return summary[0][1] === 'Giá trị' &&
-    GOLD_LABELS.every((label, i) => summary[i][0] === label);
+  return summaryLayout_(sheet.getRange(1, 11, GOLD_LABELS.length, 2));
 }
 
-function writeGold_(sheet, gold, zone, props) {
+function summaryLayout_(block) {
+  if (block.isBlank()) return 'blank';
+  const summary = block.getValues();
+  return summary[0][1] === 'Giá trị' &&
+    GOLD_LABELS.every((label, i) => summary[i][0] === label) ? 'labeled' : null;
+}
+
+function writeGold_(sheet, gold, zone, layout) {
   if (!sheet.getLastRow()) {
     sheet.getRange(1, 1, 1, GOLD_HEADER.length).setValues([GOLD_HEADER]).setFontWeight('bold');
     sheet.hideColumns(1);
@@ -407,27 +415,17 @@ function writeGold_(sheet, gold, zone, props) {
     sheet.setColumnWidth(11, 150);
   }
 
-  const count = sheet.getLastRow() - 1;
-  const rows = count > 0 ? sheet.getRange(2, 1, count, 9).getValues() : [];
+  const rows = managedRows_(sheet, GOLD_HEADER.length);
   // K:L can extend below the last trade.
   while (rows.length && rows[rows.length - 1].every(cell => cell === '')) rows.pop();
   // Clear only A:I. Deleting a whole row would move the summary and user columns.
   const deleted = new Set(gold.deletedIDs);
   const removals = rows.map(([id]) => deleted.has(cellValue_(id)) && id);
-  // Remember a confirmed deletion until K:L has been flushed, even if A:I is already empty on retry.
-  const prefix = sheet.getSheetId() + ':';
-  const saved = props.getProperty('pendingGold');
-  let removed = gold.deletedIDs.some(id => prefix + id === saved);
   writeRuns_(removals, (start, ids) => {
-    const current = sheet.getRange(start + 2, 1, ids.length, 1).getValues();
-    const matches = current.map(([id], i) => id === ids[i]);
-    writeRuns_(matches, (offset, run) => {
-      if (!gold.trades.length && !removed) props.setProperty('pendingGold', prefix + cellValue_(ids[offset]));
-      sheet.getRange(start + offset + 2, 1, run.length, 9).clearContent();
-      removed = true;
-    });
+    const range = sheet.getRange(start + 2, 1, ids.length, 9);
+    checkIDs_(sheet, start + 2, ids);
+    range.clearContent();
   });
-  if (!gold.trades.length && !removed) return;
 
   const updates = new Map();
   for (const trade of gold.trades) {
@@ -435,33 +433,19 @@ function writeGold_(sheet, gold, zone, props) {
       trade.isBuy ? 'Mua' : 'Bán', literal_(trade.kind), trade.chi, trade.pricePerChi, trade.total,
       trade.realised ?? '', literal_(trade.note)]);
   }
-  const changes = rows.map(row => {
-    const id = cellValue_(row[0]);
-    const next = updates.get(id);
-    updates.delete(id);
-    if (next && next.some((cell, i) => cellValue_(cell) !== cellValue_(row[i]))) return next;
-  });
-  writeUpdates_(sheet, changes, updates, (start, values) => {
-    const row = start + 2, size = values.length;
-    sheet.getRange(row, 1, size, 9).setValues(values);
+  writeUpdates_(sheet, rows, updates, (row, size) => {
     sheet.getRange(row, 2, size, 1).setNumberFormat('dd/MM/yyyy');
     sheet.getRange(row, 5, size, 1).setNumberFormat('0.####');
     sheet.getRange(row, 6, size, 3).setNumberFormat('#,##0');
   });
 
   const amounts = ['Giá trị', gold.sjc, gold.ring, gold.cost, gold.value ?? '', gold.realised, gold.unrealised ?? ''];
-  const summary = sheet.getRange(1, 11, GOLD_LABELS.length, 2).getValues();
-  const changed = summary.map(([label, amount], i) => {
-    if (label !== GOLD_LABELS[i] || amount !== amounts[i]) return [GOLD_LABELS[i], amounts[i]];
-  });
-  writeRuns_(changed, (start, values) => {
-    sheet.getRange(start + 1, 11, values.length, 2).setValues(values);
-  });
-  if (changed[0]) {
-    sheet.getRange(1, 11, 1, 2).setFontWeight('bold');
-    sheet.getRange(2, 12, 2, 1).setNumberFormat('0.####');
-    sheet.getRange(4, 12, 4, 1).setNumberFormat('#,##0');
-  }
+  const block = sheet.getRange(1, 11, GOLD_LABELS.length, 2);
+  if (summaryLayout_(block) !== layout) throw BUSY;
+  block.setValues(GOLD_LABELS.map((label, i) => [label, amounts[i]]));
+  sheet.getRange(1, 11, 1, 2).setFontWeight('bold');
+  sheet.getRange(2, 12, 2, 1).setNumberFormat('0.####');
+  sheet.getRange(4, 12, 4, 1).setNumberFormat('#,##0');
 }
 
 function writeRuns_(changes, write) {

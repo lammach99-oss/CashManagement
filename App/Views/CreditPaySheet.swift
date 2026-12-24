@@ -89,9 +89,7 @@ struct CreditPaySheet: View {
                                 title: walletStripTitle,
                                 cards: walletCards,
                                 selectedCard: currentMove.card,
-                                previewForAsset: { card in
-                                    walletPreview(for: card)
-                                },
+                                preview: walletPreview(for: currentMove.card),
                                 onSelect: { choice in
                                     isNoteFocused = false
                                     move?.card = choice
@@ -351,20 +349,10 @@ struct CreditPaySheet: View {
         }.joined(separator: "\n")
     }
 
-    private func walletPreview(for card: AssetSnapshot) -> WalletNoteDisplayPreview? {
-        guard expression.problem == nil, let amount = expression.value, amount > 0 else {
-            return nil
-        }
-        let direction = CreditFormat.transferDirection(activeTransfer)
-        let baseBalance: Int64 = card.updatedAt != nil ? card.amount : 0
-        guard let effect = CardEffect(balance: baseBalance, amount: amount, direction: direction) else {
-            return nil
-        }
-        if effect.notEnough {
-            let missing = Int64(clamping: Int128(amount) + Int128(effect.delta) + Int128(effect.shortfall))
-            return .shortfall(missing)
-        }
-        return .remaining(effect.balance)
+    private func walletPreview(for choice: CardChoice) -> WalletPreview? {
+        guard expression.problem == nil, let amount = expression.value, amount > 0 else { return nil }
+        let draft = EntryDraft(direction: CreditFormat.transferDirection(activeTransfer), amount: amount, card: choice)
+        return try? EntryStore.preview(draft, editing: nil, in: context)
     }
 
     @MainActor

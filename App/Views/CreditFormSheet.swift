@@ -549,9 +549,7 @@ struct CreditFormSheet: View {
                 title: stripTitle,
                 cards: walletCards,
                 selectedCard: openingCard,
-                previewForAsset: { card in
-                    openingCardPreview(for: card, direction: direction)
-                },
+                preview: openingPreview(for: openingCard, direction: direction),
                 onSelect: { choice in
                     focusedField = nil
                     openingCard = choice
@@ -700,20 +698,10 @@ struct CreditFormSheet: View {
         }
     }
 
-    private func openingCardPreview(
-        for card: AssetSnapshot,
-        direction: Direction
-    ) -> WalletNoteDisplayPreview? {
+    private func openingPreview(for choice: CardChoice, direction: Direction) -> WalletPreview? {
         guard let amount = parsedAmount, amount > 0 else { return nil }
-        let baseBalance: Int64 = card.updatedAt != nil ? card.amount : 0
-        guard let effect = CardEffect(balance: baseBalance, amount: amount, direction: direction) else {
-            return nil
-        }
-        if effect.notEnough {
-            let missing = Int64(clamping: Int128(amount) + Int128(effect.delta) + Int128(effect.shortfall))
-            return .shortfall(missing)
-        }
-        return .remaining(effect.balance)
+        let draft = EntryDraft(direction: direction, amount: amount, card: choice)
+        return try? EntryStore.preview(draft, editing: nil, in: context)
     }
 
     private func selectNewKind(_ kind: CreditKind) {

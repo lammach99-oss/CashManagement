@@ -10,6 +10,7 @@ final class StoredNotice {
     var subtitle: String
     var body: String
     var receivedAt: Date
+    var arrivedAt: Date?
 
     var processed = false
     var direction: String?
@@ -19,7 +20,9 @@ final class StoredNotice {
     var memo: String?
     var reviewReason: String?
     var possibleDuplicate = false
-    var matchedEntryID: String?
+    var repeatGroup: String?
+    var countedByUser = false
+    var matchesEntry = false
     var categoryID: String?
     var categoryName: String?
     var enteredAt: Date?
@@ -27,11 +30,12 @@ final class StoredNotice {
     var cardDelta: Int64 = 0
 
     // Hand-completed bank notices retain their original source and raw fields.
-    var isManual: Bool { enteredAt != nil || source == "manual" }
+    var isManual = false
 
     init(manualAt date: Date) {
         syncID = UUID().uuidString
         source = "manual"
+        isManual = true
         title = ""
         subtitle = ""
         body = ""
@@ -45,6 +49,7 @@ final class StoredNotice {
         subtitle = notice.subtitle
         body = notice.body
         receivedAt = notice.receivedAt
+        arrivedAt = notice.receivedAt
     }
 
     var input: BankNotice? {

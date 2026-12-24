@@ -163,15 +163,9 @@ final class StoredCoinPrice {
                     failed = true
                 }
             }
-            // Holdings may have changed while the requests were in flight. Re-evaluate even
-            // unchanged quotes because the SJC fallback can switch at Vietnamese midnight.
-            for asset in try context.fetch(FetchDescriptor<StoredAsset>()) where asset.holdingsData != nil && !asset.usesGoldTrades {
-                asset.remember(try value(of: asset.holdings(), in: context))
-            }
-            if context.hasChanges {
-                try context.save()
-                NotificationCenter.default.post(name: AssetStore.didChange, object: nil)
-            }
+            if context.hasChanges { try context.save() }
+            // The SJC fallback can change at Vietnamese midnight even with unchanged quotes.
+            NotificationCenter.default.post(name: AssetStore.didChange, object: nil)
         } catch {
             context.rollback()
             throw error

@@ -2,12 +2,6 @@ import CashCore
 import SwiftData
 import SwiftUI
 
-enum WalletNoteDisplayPreview: Equatable {
-    case remaining(Int64)
-    case shortfall(Int64)
-    case owed(Int64)
-}
-
 /// Reusable horizontal (or accessibility-stacked) strip of coloured wallet notes,
 /// optional credit cards, and "Chỉ ghi lại". Used in QuickEntrySheet, CreditFormSheet, and CreditPaySheet.
 struct WalletNotesStrip: View {
@@ -18,8 +12,8 @@ struct WalletNotesStrip: View {
     let cards: [AssetSnapshot]
     let creditCards: [CreditSnapshot]
     let selectedCard: CardChoice
-    let previewForAsset: (AssetSnapshot) -> WalletNoteDisplayPreview?
-    let previewForCredit: (CreditSnapshot) -> WalletNoteDisplayPreview?
+    /// Shown on the chosen note only.
+    let preview: WalletPreview?
     let onSelect: (CardChoice) -> Void
 
     init(
@@ -27,16 +21,14 @@ struct WalletNotesStrip: View {
         cards: [AssetSnapshot],
         creditCards: [CreditSnapshot] = [],
         selectedCard: CardChoice,
-        previewForAsset: @escaping (AssetSnapshot) -> WalletNoteDisplayPreview? = { _ in nil },
-        previewForCredit: @escaping (CreditSnapshot) -> WalletNoteDisplayPreview? = { _ in nil },
+        preview: WalletPreview?,
         onSelect: @escaping (CardChoice) -> Void
     ) {
         self.title = title
         self.cards = cards
         self.creditCards = creditCards
         self.selectedCard = selectedCard
-        self.previewForAsset = previewForAsset
-        self.previewForCredit = previewForCredit
+        self.preview = preview
         self.onSelect = onSelect
     }
 
@@ -98,7 +90,7 @@ struct WalletNotesStrip: View {
                 leadingSymbol: nil,
                 defaultBottomText: card.updatedAt != nil ? LedgerFormat.unsignedAmount(card.amount) : "Chưa nhập",
                 isSelected: isSelected,
-                preview: isSelected ? previewForAsset(card) : nil,
+                preview: isSelected ? preview : nil,
                 fullWidth: fullWidth
             ) {
                 onSelect(choice)
@@ -118,7 +110,7 @@ struct WalletNotesStrip: View {
                 leadingSymbol: "creditcard",
                 defaultBottomText: currentText,
                 isSelected: isSelected,
-                preview: isSelected ? previewForCredit(credit) : nil,
+                preview: isSelected ? preview : nil,
                 fullWidth: fullWidth
             ) {
                 onSelect(choice)
@@ -145,7 +137,7 @@ private struct WalletNoteItemButton: View {
     let leadingSymbol: String?
     let defaultBottomText: String
     let isSelected: Bool
-    let preview: WalletNoteDisplayPreview?
+    let preview: WalletPreview?
     let fullWidth: Bool
     let action: () -> Void
 
@@ -154,7 +146,7 @@ private struct WalletNoteItemButton: View {
         switch preview {
         case .remaining(let remaining):
             return "\(prefix), còn \(LedgerFormat.unsignedAmount(remaining))."
-        case .shortfall(let missing):
+        case .missing(let missing):
             return "\(prefix), thiếu \(LedgerFormat.unsignedAmount(missing))."
         case .owed(let owed):
             if owed < 0 {
@@ -256,7 +248,7 @@ private struct WalletNoteItemButton: View {
                 .contentTransition(reduceMotion ? .identity : .numericText())
                 .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: text)
 
-        case .shortfall(let missing):
+        case .missing(let missing):
             let text = "Thiếu \(LedgerFormat.unsignedAmount(missing))"
             HStack(spacing: 4) {
                 Image(systemName: "exclamationmark.triangle.fill")

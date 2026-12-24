@@ -145,9 +145,10 @@ struct RecordQuickEntryIntent: AppIntent {
             guard let asset = try context.fetch(query).first else { throw AssetError.missing }
             return asset
         }
+        let bank = asset?.isAutomatic == true ? try AssetStore.bankBalance(in: context) : nil
         try EntryStore.save(draft, editing: nil, accepting: accepted, in: context)
         let verb = direction == .outgoing ? "chi" : "thu"
-        let summary = asset.map { "\($0.name) còn \(LedgerFormat.unsignedAmount($0.amount))" } ?? "Ví giữ nguyên"
+        let summary = asset.map { "\($0.name) còn \(LedgerFormat.unsignedAmount($0.wallet(bank: bank).amount))" } ?? "Ví giữ nguyên"
         await SheetSync.shared.syncAfterCapture()
         return .result(dialog: "Đã ghi \(verb) \(money). \(summary).")
     }

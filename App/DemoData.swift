@@ -316,6 +316,21 @@ enum DemoScreen: String {
                 context.insert(Legacy13.PendingSheetDeletion())
             } else {
                 context.insert(Legacy.StoredNotice(input))
+                if version == .v12 {
+                    let bank = Legacy.StoredAsset()
+                    bank.name = "Techcombank"
+                    bank.isAutomatic = true
+                    bank.amount = 0
+                    bank.updatedAt = nil
+                    bank.sortOrder = 0
+                    context.insert(bank)
+                    for delay in [540.0, 1080.0] {
+                        let copy = Legacy.StoredNotice(input)
+                        copy.receivedAt = input.receivedAt.addingTimeInterval(delay)
+                        copy.possibleDuplicate = true
+                        context.insert(copy)
+                    }
+                }
             }
             if version != .v11 { context.insert(Legacy.StoredAsset()) }
             try context.save()
@@ -323,24 +338,34 @@ enum DemoScreen: String {
 
         let container = try NoticeStore.openStore(at: url)
         let context = container.mainContext
-        let notices = try context.fetch(FetchDescriptor<StoredNotice>())
+        let notices = try context.fetch(FetchDescriptor<StoredNotice>(sortBy: [SortDescriptor(\.receivedAt)]))
         let deletions = try context.fetch(FetchDescriptor<PendingSheetDeletion>())
         guard deletions.map(\.syncID) == (version == .v13 ? ["deleted"] : []) else {
             fatalError("Migration lost pending Sheet deletions")
         }
-        guard notices.count == 1, let row = notices.first, row.syncID == (version == .v13 ? "saved" : nil),
+        guard notices.count == (version == .v12 ? 3 : 1), let row = notices.first, row.syncID == (version == .v13 ? "saved" : nil),
               row.body == input.body, row.title == input.title, row.processed,
-              !row.isManual, row.categoryID == nil, row.card == nil, row.cardDelta == 0, row.matchedEntryID == nil,
+              !row.isManual, row.categoryID == nil, row.card == nil, row.cardDelta == 0,
+              !row.matchesEntry, !row.countedByUser, !row.possibleDuplicate, row.repeatGroup != nil,
               row.amount == 5_000, row.balance == 15_000, row.memo == "Giao dịch mẫu" else {
             fatalError("Migration lost the saved notice")
         }
+        for copy in notices.dropFirst() {
+            guard copy.repeatGroup == row.repeatGroup, copy.possibleDuplicate, !copy.matchesEntry
+            else { fatalError("Migration lost the legacy repeat group") }
+            try NoticeStore.delete(copy, in: context)
+        }
         let assets = try AssetStore.load(in: context)
         if version != .v11 {
-            guard assets.count == 1, assets.first?.name == "Tiết kiệm", assets.first?.amount == 42_000,
+            guard assets.count == (version == .v12 ? 2 : 1),
+                  assets.first?.name == "Tiết kiệm", assets.first?.amount == 42_000,
                   assets.first?.updatedAt != nil, assets.first?.holdings.isEmpty == true,
                   assets.first?.priceDate == nil else { fatalError("Migration lost the saved asset") }
-        } else if assets.count != 7 || assets.first(where: { $0.isAutomatic })?.amount != 15_000 {
-            fatalError("Migration failed to load assets or recover the 1.1 Techcombank balance")
+        } else if assets.count != 7 {
+            fatalError("Migration failed to seed the 1.1 wallet")
+        }
+        if version != .v13, assets.first(where: { $0.isAutomatic })?.amount != 15_000 {
+            fatalError("Migration lost the Techcombank balance")
         }
         try EntryDemo.checkMigration(in: context)
         return container
