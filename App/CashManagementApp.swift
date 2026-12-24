@@ -26,6 +26,12 @@ private struct StoreRoot: View {
         Group {
             if let container {
                 RootTabView()
+                    .task {
+                        // Allow the root's notification subscription to attach on cold launch.
+                        await Task.yield()
+                        QuickEntryRoute.rootAppeared()
+                    }
+                    .onDisappear { QuickEntryRoute.rootDisappeared() }
                     .modelContainer(container)
                     .task(id: scenePhase) {
                         if scenePhase == .active { await PriceStore.shared.refresh(force: false) }

@@ -183,7 +183,7 @@ test('an existing ledger with a changed or missing header blocks every write', (
   app.connectPhone();
   const ledger = sheet('Giao dịch');
   const header = [...ledger.rows[0]];
-  for (const column of [0, 7, null]) {
+  for (const column of [0, 7, 8, null]) {
     ledger.rows[0] = [...header];
     if (column === null) ledger.rows.length = 0;
     else ledger.rows[0][column] += ' ';
@@ -215,18 +215,20 @@ test('ledger writes only changed runs and appends new IDs together', () => {
   const notices = ['a', 'b', 'c', 'd', 'e'].map(id => notice(id, 100, { memo: '=literal' }));
   sync({ notices });
   const ledger = sheet('Giao dịch');
-  ledger.rows[0][8] = 'extra';
+  assert.equal(ledger.rows[0][8], 'Danh mục');
+  ledger.rows[0][9] = 'extra';
   ledger.rows[1][6] = '=literal'; // Sheets can strip the escape apostrophe on read.
   ledger.writes.length = 0;
   sync({ notices });
   assert.deepEqual(ledger.writes, []);
   notices[1].amount++;
   notices[2].time += 1000;
-  notices[4].bank = 'new';
+  notices[4].category = 'Lương';
   notices.push(notice('f'), notice('g'));
   sync({ notices });
-  assert.deepEqual(ledger.writes, [[3, 1, 2, 8], [6, 1, 1, 8], [7, 1, 2, 8]]);
-  assert.equal(ledger.rows[0][8], 'extra');
+  assert.deepEqual(ledger.writes, [[3, 1, 2, 9], [6, 1, 1, 9], [7, 1, 2, 9]]);
+  assert.equal(ledger.rows[5][8], 'Lương');
+  assert.equal(ledger.rows[0][9], 'extra');
 });
 
 test('deletion rechecks IDs and deletes matching runs from the bottom', () => {
@@ -236,7 +238,7 @@ test('deletion rechecks IDs and deletes matching runs from the bottom', () => {
   const range = ledger.getRange.bind(ledger);
   ledger.getRange = (row, column, height, width) => {
     const result = range(row, column, height, width);
-    if (row === 2 && width === 8) {
+    if (row === 2 && width === 9) {
       const read = result.getValues;
       result.getValues = () => {
         const snapshot = read();
@@ -250,6 +252,47 @@ test('deletion rechecks IDs and deletes matching runs from the bottom', () => {
   sync({ deletedIDs: ['a', 'b', 'c', 'd', 'e'] });
   assert.deepEqual(ledger.deletions, [[5, 2], [2, 2]]);
   assert.deepEqual(ledger.rows.slice(1).map(row => row[0]), ['replacement']);
+});
+
+test('category spending uses counted IDs once, phone month and year, and clears stale rows', () => {
+  const { sync, sheet } = setup(Date.parse('2026-02-01T00:00:00Z'));
+  const expense = (id, amount, category, fields) => notice(id, amount, {
+    direction: 'outgoing', bank: 'Nhập tay', category, time: Date.parse('2026-01-31T17:00:00Z'), ...fields
+  });
+  sync({ notices: [
+    expense('one', 25, 'Ăn uống'), expense('two', 15, 'Ăn uống'), expense('other', 10),
+    expense('jan', 70, '=1+1', { time: Date.parse('2026-01-31T16:59:59Z') }),
+    expense('old', 250, 'Cũ', { time: Date.parse('2025-12-31T16:59:59Z') }),
+    expense('dup', 90, 'Bỏ', { status: 'Có thể trùng' }),
+    expense('review', 80, 'Bỏ', { status: 'Cần xem lại' }), notice('income')
+  ], timeZone: 'Asia/Ho_Chi_Minh' });
+  const ledger = sheet('Giao dịch');
+  assert.equal(ledger.rows[1][2], 'Nhập tay');
+  assert.equal(ledger.rows[4][8], "'=1+1");
+  ledger.rows.push([...ledger.rows[1]], ['', ...ledger.rows[1].slice(1)]);
+  sync({});
+  const report = sheet('Báo cáo');
+  const monthly = () => report.getRange(2, 20, 2, 3).getValues();
+  assert.deepEqual(monthly(), [['Ăn uống', 40, 0.8], ['Chưa phân loại', 10, 0.2]]);
+  assert.deepEqual(report.getRange(2, 24, 3, 2).getValues(), [["'=1+1", 70], ['Ăn uống', 40], ['Chưa phân loại', 10]]);
+  assert.deepEqual(report.formats[1].slice(19, 22), ['@', '#,##0', '0%']);
+  sync({ deletedIDs: ['one', 'two'] });
+  assert.deepEqual(monthly(), [['Chưa phân loại', 10, 1], ['', '', '']]);
+  assert.equal(report.rows[3][23], '');
+});
+
+test('category shares allocate whole percentages and expand beyond the initial sheet height', () => {
+  const { sync, sheet } = setup(Date.parse('2026-01-20T00:00:00Z'));
+  const notices = Array.from({ length: 25 }, (_, i) =>
+    notice('row' + i, 1, { direction: 'outgoing', category: 'Khoản ' + i }));
+  sync({ notices: notices.slice(0, 3) });
+  const report = sheet('Báo cáo');
+  for (const column of [22, 26]) {
+    assert.deepEqual(report.getRange(2, column, 3, 1).getValues(), [[0.34], [0.33], [0.33]]);
+  }
+  sync({ notices });
+  assert.equal(report.rows[25][20], 1);
+  assert.equal(report.rows[25][25], 0.04);
 });
 
 test('reports ignore copied IDs and manual rows even with counted status', () => {
@@ -310,12 +353,12 @@ test('upserts follow sorted IDs, preserve extra columns and manual rows, delete 
   const ledger = sheet('Giao dịch');
   assert.equal(ledger.hidden, 1);
   const [, a, b, c] = ledger.rows;
-  a[8] = 'alpha';
-  b[8] = 'beta';
-  const manual = ['', 'manual', '', '', 100, '', '=1+1', '', 'note'];
+  a[9] = 'alpha';
+  b[9] = 'beta';
+  const manual = ['', 'manual', '', '', 100, '', '=1+1', '', '', 'note'];
   ledger.rows.splice(1, 3, c, manual, b, a);
   sync({ notices: [notice('a', 42), notice('b', 55), notice('d')] });
-  assert.deepEqual(ledger.rows.slice(1).map(r => [r[0], r[4], r[8]]), [
+  assert.deepEqual(ledger.rows.slice(1).map(r => [r[0], r[4], r[9]]), [
     ['c', 100, undefined], ['', 100, 'note'], ['b', 55, 'beta'], ['a', 42, 'alpha'], ['d', 100, undefined]
   ]);
   assert.equal(ledger.rows[2][6], '=1+1');
@@ -325,7 +368,7 @@ test('upserts follow sorted IDs, preserve extra columns and manual rows, delete 
   assert.deepEqual(ledger.rows, before);
   sync({ deletedIDs: ['a', 'c', '', 'unknown'] });
   assert.deepEqual(ledger.rows.slice(1).map(r => r[0]), ['', 'b', 'd']);
-  assert.equal(ledger.rows[2][8], 'beta');
+  assert.equal(ledger.rows[2][9], 'beta');
 });
 
 test('foreign names and renamed app sheets stay separate', () => {

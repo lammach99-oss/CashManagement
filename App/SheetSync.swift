@@ -22,7 +22,7 @@ enum SheetSyncError: LocalizedError {
         case .refused(let code):
             switch code {
             case "goldLayout": return "Cột A đến I hoặc phần tổng hợp K–L của trang Vàng đã bị đổi. Hãy đưa về như cũ."
-            case "layout": return "Cột A đến H của trang Giao dịch đã bị đổi. Hãy đưa về như cũ rồi đồng bộ lại."
+            case "layout": return "Cột A đến I của trang Giao dịch đã bị đổi. Hãy đưa về như cũ rồi đồng bộ lại."
             case "token": return "Mã kết nối không còn đúng. Hãy tạo mã mới trong Google Sheet rồi kết nối lại."
             case "busy": return "Google Sheet đang bận. Hãy thử lại sau."
             case "data": return "Dữ liệu đồng bộ không hợp lệ."
@@ -185,7 +185,8 @@ enum SheetSyncError: LocalizedError {
             let id = record.syncID ?? UUID().uuidString
             if record.syncID == nil { record.syncID = id }
             let notice = NoticeSnapshot(record)
-            return SheetNotice(id: id, bank: notice.sourceName, item: notice.ledgerItem, memo: notice.memo)
+            return SheetNotice(id: id, bank: notice.sourceName, item: notice.ledgerItem,
+                               memo: notice.memo, category: notice.categoryName)
         }
         try save(context)
         return SheetPayload(token: token, notices: rows, assets: assets, deletedIDs: deleted,

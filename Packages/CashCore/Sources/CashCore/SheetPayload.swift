@@ -47,12 +47,14 @@ public struct SheetNotice: Encodable {
     private let amount: Int64?
     private let memo: String?
     private let status: String
+    private let category: String
 
-    public init<ID>(id: String, bank: String, item: LedgerItem<ID>, memo: String?) {
+    public init<ID>(id: String, bank: String, item: LedgerItem<ID>, memo: String?, category: String? = nil) {
         let review = item.needsReview || item.direction == nil || item.amount == nil
         self.id = id
         time = Int64((item.date.timeIntervalSince1970 * 1000).rounded(.down))
         self.bank = bank
+        self.category = category ?? "Chưa phân loại"
         direction = item.direction?.rawValue
         amount = review ? nil : item.amount
         self.memo = review ? nil : memo.map(Self.redactedMemo)
