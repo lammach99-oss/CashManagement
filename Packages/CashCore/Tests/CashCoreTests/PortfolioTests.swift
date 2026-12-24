@@ -28,7 +28,7 @@ final class PortfolioTests: XCTestCase {
     func testPercentsStayExactBeyondInt64EvenOneDongApart() {
         XCTAssertEqual(Portfolio.percents([.max]), [100])
         XCTAssertEqual(Portfolio.percents([.max, .max, 1]), [50, 50, 0])
-        XCTAssertEqual(Portfolio.percents([.max - 1, .max - 1, .max]), [33, 33, 34])
+        XCTAssertEqual(Portfolio.percents([Int64.max - 1, Int64.max - 1, Int64.max]), [33, 33, 34])
     }
 
     func testBankUsesNewestPerAccountAndIgnoresNewerAnonymousReading() {
