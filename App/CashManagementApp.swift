@@ -6,7 +6,8 @@ struct CashManagementApp: App {
     var body: some Scene {
         WindowGroup {
             StoreRoot()
-                .environment(\.locale, Locale(identifier: "vi_VN"))
+                .tint(LedgerColors.accent)
+                .environment(\.locale, LedgerFormat.locale)
         }
     }
 }
@@ -18,14 +19,21 @@ private struct StoreRoot: View {
     var body: some View {
         Group {
             if let container {
-                NoticeList().modelContainer(container)
+                TransactionsView()
+                    .modelContainer(container)
             } else if let errorMessage {
                 ContentUnavailableView {
-                    Label("Không mở được dữ liệu", systemImage: "exclamationmark.triangle")
+                    Label {
+                        Text("Không mở được dữ liệu")
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle")
+                            .foregroundStyle(LedgerColors.attention)
+                    }
                 } description: {
                     Text(errorMessage)
                 } actions: {
                     Button("Thử lại", action: open)
+                        .buttonStyle(.borderedProminent)
                 }
             } else {
                 ProgressView("Đang mở dữ liệu…")
@@ -34,7 +42,8 @@ private struct StoreRoot: View {
         .task { open() }
     }
 
-    @MainActor private func open() {
+    @MainActor
+    private func open() {
         do {
             container = try NoticeStore.container()
             errorMessage = nil
