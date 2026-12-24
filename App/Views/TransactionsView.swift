@@ -120,8 +120,11 @@ struct TransactionsView: View {
                 } description: {
                     Text("Kết nối thông báo ngân hàng một lần, các giao dịch sau đó sẽ tự xuất hiện ở đây.")
                 } actions: {
-                    Button("Xem cách kết nối") {
+                    Button {
                         showingGuide = true
+                    } label: {
+                        Text("Xem cách kết nối")
+                            .foregroundStyle(LedgerColors.onAccent)
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
@@ -371,7 +374,8 @@ private struct MonthSummarySection: View {
                 .frame(minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+            // The 44 pt menu already has room; keep the system's horizontal inset.
+            .padding(.vertical, -8)
             .accessibilityLabel("Chọn tháng")
             .accessibilityValue(LedgerFormat.monthTitle(selectedMonth, calendar: calendar))
 

@@ -32,8 +32,11 @@ private struct StoreRoot: View {
                 } description: {
                     Text(errorMessage)
                 } actions: {
-                    Button("Thử lại", action: open)
-                        .buttonStyle(.borderedProminent)
+                    Button(action: open) {
+                        Text("Thử lại")
+                            .foregroundStyle(LedgerColors.onAccent)
+                    }
+                    .buttonStyle(.borderedProminent)
                 }
             } else {
                 ProgressView("Đang mở dữ liệu…")

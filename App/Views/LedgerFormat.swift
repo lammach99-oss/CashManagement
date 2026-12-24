@@ -4,6 +4,8 @@ import SwiftUI
 
 enum LedgerColors {
     static let accent = Color("AccentColor")
+    // White on the dark-mode accent is unreadable; this is white in light mode, black in dark mode.
+    static let onAccent = Color(uiColor: .systemBackground)
     static let moneyIn = Color("MoneyIn")
     static let attention = Color("Attention")
 }
