@@ -1,0 +1,57 @@
+name: Cash Management
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  core-tests:
+    runs-on: ubuntu-24.04
+    container: swift:6.2-noble
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: swift test --package-path Packages/CashCore
+
+  build-ipa:
+    if: github.event_name == 'workflow_dispatch'
+    needs: core-tests
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Generate Xcode project
+        run: |
+          xcodebuild -version
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+      - name: Build unsigned release for iPhone
+        run: |
+          xcodebuild -project CashManagement.xcodeproj -scheme CashManagement \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Check Shortcuts metadata and package IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=build/Build/Products/Release-iphoneos/CashManagement.app
+          metadata="$app/Metadata.appintents"
+          if [[ ! -d "$metadata" ]] || [[ -z "$(find "$metadata" -type f -size +0c -print)" ]]; then
+            echo "::error::CashManagement.app has no populated Metadata.appintents"
+            exit 1
+          fi
+          if ! LC_ALL=C grep -r -q 'RecordNotificationIntent' "$metadata"; then
+            echo "::error::RecordNotificationIntent missing from Metadata.appintents"
+            exit 1
+          fi
+          mkdir Payload
+          ditto "$app" Payload/CashManagement.app
+          /usr/bin/zip -qry CashManagement-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CashManagement-unsigned
+          path: CashManagement-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14

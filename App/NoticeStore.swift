@@ -1,0 +1,120 @@
+import CashCore
+import Foundation
+import SwiftData
+
+enum NoticeError: LocalizedError {
+    case openStore, rawSave, resultSave, deletion
+
+    var errorDescription: String? {
+        switch self {
+        case .openStore: return "Không mở được kho dữ liệu trên iPhone. Hãy mở khóa máy rồi thử lại."
+        case .rawSave: return "Không lưu được thông báo gốc. Hãy kiểm tra dung lượng rồi chạy lại tác vụ."
+        case .resultSave: return "Đã lưu thông báo gốc. Hãy mở chi tiết trong ứng dụng và chọn Phân tích lại."
+        case .deletion: return "Không xóa được thông báo. Hãy thử lại."
+        }
+    }
+}
+
+@MainActor
+enum NoticeStore {
+    static let didChange = Notification.Name("CashManagement.NoticesChanged")
+    private static var cached: ModelContainer?
+
+    static func container() throws -> ModelContainer {
+        if let cached { return cached }
+        do {
+            let files = FileManager.default
+            let support = try files.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                        appropriateFor: nil, create: true)
+            var folder = support.appendingPathComponent("CashManagement", isDirectory: true)
+            let protection: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+            try files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: protection)
+            try files.setAttributes(protection, ofItemAtPath: folder.path)
+            var localOnly = URLResourceValues()
+            localOnly.isExcludedFromBackup = true
+            try folder.setResourceValues(localOnly)
+
+            // Set protection on existing files before opening. New SQLite sidecars inherit
+            // the directory class. Also set it explicitly on files created during open.
+            func protectStoreFiles() throws {
+                for file in try files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
+                    try files.setAttributes(protection, ofItemAtPath: file.path)
+                }
+            }
+            try protectStoreFiles()
+            let schema = Schema([StoredNotice.self])
+            let config = ModelConfiguration(schema: schema, url: folder.appendingPathComponent("notices.store"),
+                                            cloudKitDatabase: .none)
+            let container = try ModelContainer(for: schema, configurations: [config])
+            try protectStoreFiles()
+            container.mainContext.autosaveEnabled = false
+            cached = container
+            return container
+        } catch {
+            throw NoticeError.openStore
+        }
+    }
+
+    // All writes run synchronously on the main actor, including concurrent intent invocations.
+    static func capture(_ input: BankNotice) throws {
+        let context = try container().mainContext
+        let record = StoredNotice(input)
+        context.insert(record)
+        do {
+            try context.save()
+        } catch {
+            context.rollback()
+            throw NoticeError.rawSave
+        }
+        try process(record, in: context)
+    }
+
+    static func process(_ record: StoredNotice, in context: ModelContext) throws {
+        guard !record.processed else { return }
+        defer { NotificationCenter.default.post(name: didChange, object: nil) }
+        do {
+            guard let input = record.input else { throw NoticeError.resultSave }
+            switch BankParser.parse(input) {
+            case .needsReview(let reason):
+                switch reason {
+                case .noTemplate: record.reviewReason = "Chưa có mẫu thông báo MoMo."
+                case .invalidTitle: record.reviewReason = "Tiêu đề không khớp mẫu số tiền có dấu của Techcombank."
+                }
+            case .parsed(let transaction):
+                if transaction.balance != nil {
+                    let start = input.receivedAt.addingTimeInterval(-DuplicateRule.window)
+                    let end = input.receivedAt.addingTimeInterval(DuplicateRule.window)
+                    let nearby = FetchDescriptor<StoredNotice>(predicate: #Predicate {
+                        $0.receivedAt >= start && $0.receivedAt <= end
+                    })
+                    record.possibleDuplicate = try context.fetch(nearby).contains { other in
+                        guard other.persistentModelID != record.persistentModelID,
+                              let previous = other.input else { return false }
+                        return DuplicateRule.matches(input, previous: previous, parsedBalance: transaction.balance)
+                    }
+                }
+                record.direction = transaction.direction.rawValue
+                record.amount = transaction.amount
+                record.balance = transaction.balance
+                record.accountLast4 = transaction.accountLast4
+                record.memo = transaction.description
+            }
+            record.processed = true
+            try context.save()
+        } catch {
+            context.rollback() // Only undoes changes made since the raw save.
+            throw NoticeError.resultSave
+        }
+    }
+
+    static func delete(_ record: StoredNotice, in context: ModelContext) throws {
+        context.delete(record)
+        do {
+            try context.save()
+            NotificationCenter.default.post(name: didChange, object: nil)
+        } catch {
+            context.rollback()
+            throw NoticeError.deletion
+        }
+    }
+}

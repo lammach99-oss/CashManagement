@@ -1,0 +1,34 @@
+name: CashManagement
+options:
+  developmentLanguage: vi
+  deploymentTarget:
+    iOS: "18.0"
+packages:
+  CashCore:
+    path: Packages/CashCore
+targets:
+  CashManagement:
+    type: application
+    platform: iOS
+    sources: [App]
+    dependencies:
+      - package: CashCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.cashmanagement.app
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MACCATALYST: "NO"
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: "NO"
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: "YES"
+        INFOPLIST_KEY_CFBundleDisplayName: Sổ giao dịch
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.finance
+        INFOPLIST_KEY_UILaunchScreen_Generation: "YES"
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: "YES"
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+schemes:
+  CashManagement:
+    build:
+      targets:
+        CashManagement: all

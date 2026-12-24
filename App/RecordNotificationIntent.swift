@@ -1,0 +1,37 @@
+import AppIntents
+import CashCore
+import Foundation
+
+enum IntentBank: String, AppEnum {
+    case techcombank, momo
+
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Nguồn thông báo"
+    static let caseDisplayRepresentations: [Self: DisplayRepresentation] = [
+        .techcombank: "Techcombank", .momo: "MoMo"
+    ]
+
+    var source: BankSource {
+        switch self {
+        case .techcombank: return .techcombank
+        case .momo: return .momo
+        }
+    }
+}
+
+struct RecordNotificationIntent: AppIntent {
+    static let title: LocalizedStringResource = "Ghi thông báo giao dịch"
+    static let openAppWhenRun: Bool = false
+    static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
+
+    @Parameter(title: "Nguồn") var source: IntentBank
+    @Parameter(title: "Tiêu đề") var notificationTitle: String?
+    @Parameter(title: "Phụ đề") var subtitle: String?
+    @Parameter(title: "Nội dung") var body: String?
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        try NoticeStore.capture(BankNotice(source: source.source, title: notificationTitle ?? "",
+                                           subtitle: subtitle ?? "", body: body ?? "", receivedAt: Date()))
+        return .result()
+    }
+}

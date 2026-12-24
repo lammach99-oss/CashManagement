@@ -1,0 +1,29 @@
+# Sổ giao dịch
+
+Ứng dụng iPhone lưu thông báo giao dịch vào máy. Techcombank lấy số tiền và chiều giao dịch từ tiêu đề. Dạng ghi nợ `- VND 5,000` là giả định. MoMo luôn vào **Cần xem lại** cho đến khi có mẫu. Hai thông báo giống nhau trong vòng 10 phút chỉ được đánh dấu **Có thể trùng** khi đọc được số dư. Cả hai bản ghi đều được giữ.
+
+## Tạo và cài IPA trên Windows
+
+1. Trong kho GitHub, mở **Actions → Cash Management → Run workflow**. Chọn nhánh rồi chạy. Mỗi lần push hoặc mở pull request chỉ chạy kiểm thử CashCore trên Linux.
+2. Sau khi cả hai job thành công, tải artifact **CashManagement-unsigned** (lưu 14 ngày). Giải nén ZIP để lấy `CashManagement-unsigned.ipa`.
+3. Kết nối iPhone với Windows, tin cậy máy tính, rồi mở Sideloadly. Chọn iPhone, kéo IPA vào, nhập Apple ID của bạn và chọn **Start**. IPA cần được ký trước khi chạy.
+4. Nếu iOS yêu cầu, tin cậy hồ sơ nhà phát triển trong **Cài đặt → Cài đặt chung → VPN & Quản lý thiết bị** và bật **Chế độ nhà phát triển**. Mở **Sổ giao dịch** một lần.
+5. Với Apple ID miễn phí, chữ ký có hạn 7 ngày. Ký lại và cài đè bằng cùng Apple ID và cùng mã định danh ứng dụng mà Sideloadly đã dùng lần đầu. **Đừng xóa ứng dụng khi ký lại** vì thao tác đó xóa cả dữ liệu.
+
+## Nối Phím tắt trên iOS 27
+
+1. Nếu đã tạo một phím tắt riêng cho mỗi ngân hàng, bạn có thể giữ nguyên các phím tắt đó. Tạo một ghi chú dự phòng trong thư mục **Trên iPhone**. Tạo một phím tắt mới, thêm tác vụ **Khi tôi nhận được thông báo từ** trong nhóm **Tự động hóa** và chỉ chọn Techcombank. Nếu có tùy chọn hỏi trước khi chạy, hãy tắt nó.
+2. Giữ tác vụ **nối vào Ghi chú** ở **trước** tác vụ của ứng dụng. Nối tiêu đề, phụ đề và nội dung vào ghi chú cục bộ. Chạy thử khi máy đang mở khóa để cấp các quyền Phím tắt yêu cầu.
+3. Tìm **Ghi thông báo giao dịch**. Đặt **Nguồn** cố định thành **Techcombank**. Gán **Tiêu đề**, **Phụ đề**, **Nội dung** từ thông báo kích hoạt ban đầu. Cả ba trường đều có thể trống. Nếu thiếu tiêu đề, ứng dụng vẫn lưu thông báo gốc và đánh dấu **Cần xem lại**. Tránh chọn nhầm kết quả của tác vụ Ghi chú.
+4. Tạo tự động hóa riêng cho MoMo, chọn ứng dụng kích hoạt MoMo và nguồn **MoMo**.
+5. Mở từng phím tắt, chọn **Edit** (Sửa), nhấn nút **Info** (ⓘ), rồi chọn **Privacy** (Quyền riêng tư). Bật **Allow Running When Locked**. Tên các mục tiếng Việt có thể khác.
+
+Trong hướng dẫn về Phím tắt, Apple chưa liệt kê **Thông báo** trong nhóm trình kích hoạt được xác nhận có thể chạy mà không cần hỏi. Hãy dùng phép thử khi khóa máy dưới đây để xác định liệu tự động hóa có chạy mà không cần xác nhận trên iPhone của bạn hay không.
+
+## Kiểm tra khi khóa máy
+
+- Trước tiên, tạo phím tắt thử với dữ liệu giả. Chọn nguồn Techcombank, tiêu đề `+ VND 5,000`, phụ đề trống và nội dung `Số dư: VND 15,000`. Chạy hai lần trong 10 phút. Danh sách phải hiện hai dòng +5.000 VND, dòng mới đánh dấu **Có thể trùng**.
+- Sau khi khởi động lại iPhone, mở khóa ít nhất một lần rồi khóa màn hình. Chờ thông báo ngân hàng khi máy vẫn khóa. Giữ máy khóa thêm hai phút rồi ghi lại giờ mở khóa. Trong **Sổ giao dịch**, giờ của dòng mới là lúc tác vụ chạy và phải sớm hơn giờ mở khóa. Đối chiếu các trường gốc với bản dự phòng. Nếu giờ ghi trùng lúc mở khóa hoặc máy yêu cầu xác nhận thì phép thử chưa đạt.
+- Nếu thiếu bản ghi, kiểm tra ghi chú dự phòng và lỗi tự động hóa để xác định tác vụ nào bị dừng. Nếu đã lưu bản gốc nhưng chưa phân tích xong, mở **Chi tiết → Phân tích lại**.
+
+Ứng dụng lưu cục bộ, loại kho dữ liệu khỏi bản sao lưu hệ thống và không gửi phân tích sử dụng. Bản gốc có thể chứa số tài khoản đầy đủ, số điện thoại và mã giao dịch. **Không commit thông báo thật**, ảnh chụp hoặc bản xuất dữ liệu lên Git.

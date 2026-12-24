@@ -1,0 +1,42 @@
+import CashCore
+import Foundation
+import SwiftData
+
+@Model
+final class StoredNotice {
+    var source: String
+    var title: String
+    var subtitle: String
+    var body: String
+    var receivedAt: Date
+
+    var processed = false
+    var direction: String?
+    var amount: Int64?
+    var balance: Int64?
+    var accountLast4: String?
+    var memo: String?
+    var reviewReason: String?
+    var possibleDuplicate = false
+
+    init(_ notice: BankNotice) {
+        source = notice.source.rawValue
+        title = notice.title
+        subtitle = notice.subtitle
+        body = notice.body
+        receivedAt = notice.receivedAt
+    }
+
+    var input: BankNotice? {
+        guard let bank = BankSource(rawValue: source) else { return nil }
+        return BankNotice(source: bank, title: title, subtitle: subtitle, body: body, receivedAt: receivedAt)
+    }
+
+    var sourceName: String {
+        switch BankSource(rawValue: source) {
+        case .techcombank: return "Techcombank"
+        case .momo: return "MoMo"
+        case nil: return source
+        }
+    }
+}
