@@ -10,6 +10,8 @@ enum LedgerColors {
     static let attention = Color("Attention")
     static let chartIn = Color("ChartIn")
     static let chartOut = Color("ChartOut")
+    static let goldBuy = Color("GoldBuy")
+    static let goldSell = Color("GoldSell")
 
     static let canvas = Color("Canvas")
     static let surface = Color("Surface")
@@ -52,6 +54,16 @@ enum LedgerFormat {
         var calendar = Calendar(identifier: .gregorian)
         calendar.locale = locale
         calendar.timeZone = TimeZone.current
+        return calendar
+    }
+
+    /// GoldDay timestamps represent start of day in Vietnam time.
+    static var vietnamCalendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = locale
+        calendar.timeZone = TimeZone(identifier: "Asia/Ho_Chi_Minh")
+            ?? TimeZone(secondsFromGMT: 7 * 3600)
+            ?? TimeZone.current
         return calendar
     }
 
@@ -242,6 +254,66 @@ enum LedgerFormat {
         let day = components.day ?? 1
         let month = components.month ?? 1
         return "\(day) tháng \(month)"
+    }
+
+    static func dayMonth(_ date: Date, calendar: Calendar) -> String {
+        let components = calendar.dateComponents([.day, .month], from: date)
+        let day = components.day ?? 1
+        let month = components.month ?? 1
+        return String(format: "%02d/%02d", day, month)
+    }
+
+    static func dayMonthYear(_ date: Date, calendar: Calendar) -> String {
+        let components = calendar.dateComponents([.day, .month, .year], from: date)
+        let day = components.day ?? 1
+        let month = components.month ?? 1
+        let year = components.year ?? 0
+        return String(format: "%02d/%02d/%04d", day, month, year)
+    }
+
+    static func priceDateTag(_ date: Date, now: Date, calendar: Calendar) -> String {
+        if calendar.isDate(date, inSameDayAs: now) {
+            return "Giá \(time(date, calendar: calendar))"
+        }
+        return "Giá ngày \(dayMonth(date, calendar: calendar))"
+    }
+
+    static func priceDateSpoken(_ date: Date, now: Date, calendar: Calendar) -> String {
+        if calendar.isDate(date, inSameDayAs: now) {
+            return "giá lúc \(time(date, calendar: calendar))"
+        }
+        return "giá ngày \(shortDate(date, calendar: calendar))"
+    }
+
+    static func signedPlainDelta(_ delta: Int64?) -> String {
+        guard let delta, delta != 0 else { return "\u{2013}" }
+        let formatted = delta.magnitude.formatted(.number.locale(locale))
+        return delta > 0 ? "+\(formatted)" : minusSign + formatted
+    }
+
+    static func goldKindName(_ kind: GoldKind) -> String {
+        switch kind {
+        case .sjc: return "SJC"
+        case .ring: return "Nhẫn 9999"
+        }
+    }
+
+    static func goldBuyPerChiLine(kind: GoldKind, pricePerChi: Int64) -> String {
+        "\(goldKindName(kind)) mua vào \(unsignedAmount(pricePerChi))/chỉ"
+    }
+
+    static func goldDayAccessibilityLabel(_ day: GoldDay, delta: Int64? = nil, calendar: Calendar) -> String {
+        var result = "Ngày \(shortDate(day.day, calendar: calendar)), mua vào \(unsignedAmount(day.buy)), bán ra \(unsignedAmount(day.sell)) mỗi lượng"
+        if let delta {
+            if delta > 0 {
+                result += ", tăng \(unsignedAmount(delta))"
+            } else if delta < 0 {
+                result += ", giảm \(unsignedAmount(Int64(clamping: delta.magnitude)))"
+            } else {
+                result += ", không đổi"
+            }
+        }
+        return result
     }
 
     static func lastSyncDateTime(_ date: Date, now: Date, calendar: Calendar) -> String {

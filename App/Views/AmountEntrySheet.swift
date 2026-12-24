@@ -6,42 +6,75 @@ struct AmountSheetTarget: Identifiable {
     let id: PersistentIdentifier
     let asset: AssetSnapshot
     let prefill: String?
+    let initialInputMode: SheetInputMode?
 
-    init(asset: AssetSnapshot, prefill: String? = nil) {
+    init(
+        asset: AssetSnapshot,
+        prefill: String? = nil,
+        initialInputMode: SheetInputMode? = nil
+    ) {
         self.id = asset.id
         self.asset = asset
         self.prefill = prefill
+        self.initialInputMode = initialInputMode
     }
 }
 
 struct AmountEntrySheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
 
     let latest: AssetSnapshot?
     let onSave: @MainActor (PersistentIdentifier, Int64, EntryMode) throws -> Void
+    let onSaveHoldings: @MainActor (PersistentIdentifier, [Holding]) throws -> Void
     let onRename: @MainActor (PersistentIdentifier, String) throws -> AssetSnapshot
     let onDelete: @MainActor (PersistentIdentifier) throws -> Void
 
     @State private var asset: AssetSnapshot
+    @State private var inputMode: SheetInputMode
     @State private var mode: EntryMode = .set
     @State private var entry: AmountEntry
+    @State private var quantityCategory: QuantityCategory
+    @State private var goldText: String
+    @State private var coinRows: [CoinEntryRow]
+    @State private var showingCoinPicker = false
+    @State private var goldHistoryTarget: GoldHistorySheetTarget?
     @State private var showingRenameAlert = false
     @State private var renameText = ""
     @State private var showingDeleteConfirm = false
     @State private var errorMessage: String?
+    @State private var referenceNow = Date()
+    @State private var priceRevision = 0
+    @FocusState private var focusedField: QuantityFieldFocus?
+
+    private var priceStore: PriceStore { PriceStore.shared }
 
     init(
         target: AmountSheetTarget,
         latest: AssetSnapshot?,
         onSave: @escaping @MainActor (PersistentIdentifier, Int64, EntryMode) throws -> Void,
+        onSaveHoldings: @escaping @MainActor (PersistentIdentifier, [Holding]) throws -> Void,
         onRename: @escaping @MainActor (PersistentIdentifier, String) throws -> AssetSnapshot,
         onDelete: @escaping @MainActor (PersistentIdentifier) throws -> Void
     ) {
         self.latest = latest
         self.onSave = onSave
+        self.onSaveHoldings = onSaveHoldings
         self.onRename = onRename
         self.onDelete = onDelete
         _asset = State(initialValue: target.asset)
+
+        let resolvedInputMode: SheetInputMode
+        if target.asset.isAutomatic {
+            resolvedInputMode = .amount
+        } else if let explicit = target.initialInputMode {
+            resolvedInputMode = explicit
+        } else if !target.asset.holdings.isEmpty && target.prefill == nil {
+            resolvedInputMode = .quantity
+        } else {
+            resolvedInputMode = .amount
+        }
+        _inputMode = State(initialValue: resolvedInputMode)
 
         var initialEntry = AmountEntry()
         if let prefill = target.prefill {
@@ -50,6 +83,23 @@ struct AmountEntrySheet: View {
             }
         }
         _entry = State(initialValue: initialEntry)
+
+        let initialCategory = QuantityCategory.initial(for: target.asset)
+        _quantityCategory = State(initialValue: initialCategory)
+
+        let existingGold = target.asset.holdings.compactMap { holding -> Decimal? in
+            if case .gold(let chi) = holding { return chi }
+            return nil
+        }.first
+        _goldText = State(initialValue: existingGold.map { Quantity.text($0) } ?? "")
+
+        let existingCoins = target.asset.holdings.compactMap { holding -> CoinEntryRow? in
+            if case .coin(let id, let quantity) = holding {
+                return CoinEntryRow(id: id, text: Quantity.text(quantity))
+            }
+            return nil
+        }
+        _coinRows = State(initialValue: existingCoins)
     }
 
     private var currentAmount: Int64 {
@@ -61,15 +111,11 @@ struct AmountEntrySheet: View {
         return Portfolio.result(current: currentAmount, entry: typed, mode: mode)
     }
 
-    private var validationError: String? {
+    private var amountValidationError: String? {
         guard let typed = entry.value, computedResult == nil else { return nil }
         return mode == .subtract && typed > currentAmount
             ? "Không thể bớt nhiều hơn số đang có."
             : "Số tiền quá lớn."
-    }
-
-    private var canSave: Bool {
-        entry.value != nil && computedResult != nil
     }
 
     private var hasError: Binding<Bool> {
@@ -80,35 +126,86 @@ struct AmountEntrySheet: View {
     }
 
     var body: some View {
+        let _ = priceRevision
+        let quantityState = evaluateQuantity()
+        let goldUnitValue: HoldingValue? = (inputMode == .quantity && quantityCategory == .gold)
+            ? (try? priceStore.value(of: [.gold(chi: Decimal(1))], in: context))
+            : nil
+        let canSaveNow = inputMode == .amount
+            ? (entry.value != nil && computedResult != nil)
+            : quantityState.canSave
+
         NavigationStack {
             VStack(spacing: 0) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         AmountNoteCard(
                             asset: asset,
+                            inputMode: inputMode,
                             mode: mode,
                             typedAmount: entry.value,
                             currentAmount: currentAmount,
                             computedResult: computedResult,
-                            validationError: validationError
+                            amountValidationError: amountValidationError,
+                            quantityState: quantityState
                         )
 
-                        WalletSegmentedControl(
-                            options: EntryMode.allCases,
-                            selection: mode,
-                            title: Self.modeTitle
-                        ) { newMode in
-                            guard newMode != mode else { return }
-                            mode = newMode
-                            entry = AmountEntry()
+                        if !asset.isAutomatic {
+                            WalletSegmentedControl(
+                                options: SheetInputMode.allCases,
+                                selection: inputMode,
+                                title: \.title
+                            ) { newInputMode in
+                                guard newInputMode != inputMode else { return }
+                                focusedField = nil
+                                inputMode = newInputMode
+                            }
                         }
 
-                        if asset.isAutomatic {
-                            Text("Số này sẽ được thay khi có thông báo Techcombank mới.")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(.horizontal, 4)
+                        if inputMode == .amount {
+                            WalletSegmentedControl(
+                                options: EntryMode.allCases,
+                                selection: mode,
+                                title: Self.modeTitle
+                            ) { newMode in
+                                guard newMode != mode else { return }
+                                mode = newMode
+                                entry = AmountEntry()
+                            }
+
+                            if asset.isAutomatic {
+                                Text("Số này sẽ được thay khi có thông báo Techcombank mới.")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.horizontal, 4)
+                            }
+                        } else {
+                            QuantityEntrySection(
+                                asset: asset,
+                                category: $quantityCategory,
+                                goldText: $goldText,
+                                coinRows: $coinRows,
+                                focusedField: $focusedField,
+                                goldUnitValue: goldUnitValue,
+                                activeGoldKind: quantityState.valued?.goldKind,
+                                missingCoinIDs: Set(quantityState.valued?.missingCoins ?? []),
+                                showsCryptoNoPrice: !quantityState.holdings.isEmpty && quantityState.valued?.amount == nil,
+                                referenceNow: referenceNow,
+                                onOpenGoldHistory: { kind in
+                                    goldHistoryTarget = GoldHistorySheetTarget(kind: kind)
+                                },
+                                onAddCoinTapped: {
+                                    showingCoinPicker = true
+                                },
+                                onRetryPrice: {
+                                    Task { @MainActor in
+                                        await priceStore.refresh(force: true)
+                                        referenceNow = Date()
+                                        priceRevision += 1
+                                    }
+                                }
+                            )
                         }
                     }
                     .padding(.horizontal, 16)
@@ -116,21 +213,24 @@ struct AmountEntrySheet: View {
                     .padding(.bottom, 16)
                 }
                 .scrollBounceBehavior(.basedOnSize)
+                .scrollDismissesKeyboard(.interactively)
 
                 VStack(spacing: 12) {
-                    AmountKeypad(
-                        onKey: { key in entry.append(key) },
-                        onDelete: { entry.deleteLast() }
-                    )
+                    if inputMode == .amount {
+                        AmountKeypad(
+                            onKey: { key in entry.append(key) },
+                            onDelete: { entry.deleteLast() }
+                        )
+                    }
 
-                    saveButton
+                    saveButton(canSave: canSaveNow, quantityState: quantityState)
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
                 .padding(.bottom, 16)
             }
             .background(LedgerColors.canvas.ignoresSafeArea())
-            .navigationTitle("Cập nhật số tiền")
+            .navigationTitle(inputMode == .amount ? "Cập nhật số tiền" : "Cập nhật số lượng")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -159,6 +259,12 @@ struct AmountEntrySheet: View {
                     }
                     .accessibilityLabel("Tùy chọn danh mục")
                 }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Xong") {
+                        focusedField = nil
+                    }
+                }
             }
             .alert("Đổi tên danh mục", isPresented: $showingRenameAlert) {
                 TextField("Tên danh mục", text: $renameText)
@@ -181,6 +287,18 @@ struct AmountEntrySheet: View {
                      ? "Danh mục này sẽ bị xóa khỏi iPhone và cập nhật trong Google Sheet."
                      : "Số tiền của danh mục này sẽ bị xóa khỏi iPhone.")
             }
+            .sheet(isPresented: $showingCoinPicker) {
+                CoinPickerSheet(
+                    existingIDs: Set(coinRows.map(\.id))
+                ) { coin in
+                    if !coinRows.contains(where: { $0.id == coin.id }) {
+                        coinRows.append(CoinEntryRow(id: coin.id, text: ""))
+                    }
+                }
+            }
+            .sheet(item: $goldHistoryTarget) { target in
+                GoldPriceHistorySheet(initialKind: target.kind)
+            }
         }
         .alert("Lỗi dữ liệu", isPresented: hasError) {
             Button("Đóng", role: .cancel) {}
@@ -190,13 +308,30 @@ struct AmountEntrySheet: View {
         .onChange(of: latest) { _, updated in
             if let updated { asset = updated }
         }
+        .onChange(of: priceStore.isRefreshing) { _, refreshing in
+            if !refreshing {
+                referenceNow = Date()
+                priceRevision += 1
+            }
+        }
+        .task {
+            if !asset.isAutomatic {
+                await priceStore.refresh(force: false)
+                referenceNow = Date()
+                priceRevision += 1
+            }
+        }
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
     }
 
-    private var saveButton: some View {
+    private func saveButton(canSave: Bool, quantityState: QuantityState) -> some View {
         Button {
-            handleSave()
+            if inputMode == .amount {
+                handleSaveAmount()
+            } else {
+                handleSaveHoldings(quantityState)
+            }
         } label: {
             Text("Lưu")
                 .font(.headline)
@@ -211,11 +346,109 @@ struct AmountEntrySheet: View {
         .disabled(!canSave)
     }
 
+    private func evaluateQuantity() -> QuantityState {
+        switch quantityCategory {
+        case .gold:
+            let trimmed = goldText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                return QuantityState(
+                    holdings: [],
+                    valued: nil,
+                    validationError: nil,
+                    hasIncompleteCoinRow: false,
+                    canSave: !asset.holdings.isEmpty
+                )
+            }
+            guard let chi = Quantity.parse(trimmed) else {
+                return QuantityState(
+                    holdings: [],
+                    valued: nil,
+                    validationError: "Số lượng không hợp lệ.",
+                    hasIncompleteCoinRow: false,
+                    canSave: false
+                )
+            }
+            guard chi > 0 else {
+                return QuantityState(
+                    holdings: [],
+                    valued: nil,
+                    validationError: "Nhập số lượng lớn hơn 0.",
+                    hasIncompleteCoinRow: false,
+                    canSave: false
+                )
+            }
+            let holdings: [Holding] = [.gold(chi: chi)]
+            let valued = try? priceStore.value(of: holdings, in: context)
+            return QuantityState(
+                holdings: holdings,
+                valued: valued,
+                validationError: nil,
+                hasIncompleteCoinRow: false,
+                canSave: true
+            )
+
+        case .crypto:
+            if coinRows.isEmpty {
+                return QuantityState(
+                    holdings: [],
+                    valued: nil,
+                    validationError: nil,
+                    hasIncompleteCoinRow: false,
+                    canSave: !asset.holdings.isEmpty
+                )
+            }
+            var parsedHoldings: [Holding] = []
+            var hasEmptyRow = false
+            var validationError: String?
+
+            for row in coinRows {
+                let trimmed = row.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty {
+                    hasEmptyRow = true
+                    continue
+                }
+                guard let quantity = Quantity.parse(trimmed) else {
+                    validationError = validationError ?? "Số lượng không hợp lệ."
+                    continue
+                }
+                guard quantity > 0 else {
+                    validationError = validationError ?? "Nhập số lượng lớn hơn 0."
+                    continue
+                }
+                parsedHoldings.append(.coin(id: row.id, quantity: quantity))
+            }
+
+            let valued = parsedHoldings.isEmpty
+                ? nil
+                : (try? priceStore.value(of: parsedHoldings, in: context))
+            let canSave = validationError == nil && !hasEmptyRow && !parsedHoldings.isEmpty
+            return QuantityState(
+                holdings: parsedHoldings,
+                valued: valued,
+                validationError: validationError,
+                hasIncompleteCoinRow: hasEmptyRow,
+                canSave: canSave
+            )
+        }
+    }
+
     @MainActor
-    private func handleSave() {
-        guard canSave, let typed = entry.value else { return }
+    private func handleSaveAmount() {
+        guard let typed = entry.value, computedResult != nil else { return }
         do {
             try onSave(asset.id, typed, mode)
+            dismiss()
+        } catch {
+            presentError(error.localizedDescription)
+        }
+    }
+
+    @MainActor
+    private func handleSaveHoldings(_ state: QuantityState) {
+        guard state.canSave else { return }
+        focusedField = nil
+        do {
+            try onSaveHoldings(asset.id, state.holdings)
             dismiss()
         } catch {
             presentError(error.localizedDescription)
@@ -258,13 +491,23 @@ struct AmountEntrySheet: View {
     }
 }
 
+private struct QuantityState {
+    let holdings: [Holding]
+    let valued: HoldingValue?
+    let validationError: String?
+    let hasIncompleteCoinRow: Bool
+    let canSave: Bool
+}
+
 private struct AmountNoteCard: View {
     let asset: AssetSnapshot
+    let inputMode: SheetInputMode
     let mode: EntryMode
     let typedAmount: Int64?
     let currentAmount: Int64
     let computedResult: Int64?
-    let validationError: String?
+    let amountValidationError: String?
+    let quantityState: QuantityState
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -293,43 +536,91 @@ private struct AmountNoteCard: View {
 
     @ViewBuilder
     private var amountDisplay: some View {
-        if let typedAmount {
-            AmountText(value: LedgerFormat.entryAmount(typedAmount, mode: mode))
-                .font(WalletTypography.amount(.largeTitle))
-                .foregroundStyle(LedgerColors.onNote)
+        if inputMode == .amount {
+            if let typedAmount {
+                AmountText(value: LedgerFormat.entryAmount(typedAmount, mode: mode))
+                    .font(WalletTypography.amount(.largeTitle))
+                    .foregroundStyle(LedgerColors.onNote)
+            } else {
+                AmountText(value: LedgerFormat.unsignedAmount(currentAmount))
+                    .font(WalletTypography.amount(.largeTitle))
+                    .foregroundStyle(LedgerColors.onNote.opacity(0.62))
+            }
         } else {
-            AmountText(value: LedgerFormat.unsignedAmount(currentAmount))
-                .font(WalletTypography.amount(.largeTitle))
-                .foregroundStyle(LedgerColors.onNote.opacity(0.62))
+            if quantityState.validationError != nil || quantityState.holdings.isEmpty {
+                AmountText(value: LedgerFormat.unsignedAmount(currentAmount))
+                    .font(WalletTypography.amount(.largeTitle))
+                    .foregroundStyle(LedgerColors.onNote.opacity(0.62))
+            } else if let liveAmount = quantityState.valued?.amount {
+                AmountText(value: LedgerFormat.unsignedAmount(liveAmount))
+                    .font(WalletTypography.amount(.largeTitle))
+                    .foregroundStyle(LedgerColors.onNote)
+            } else {
+                Text("Chưa có giá")
+                    .font(WalletTypography.amount(.title))
+                    .foregroundStyle(LedgerColors.onNote.opacity(0.78))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
     @ViewBuilder
     private var footerDisplay: some View {
-        if let validationError {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: "exclamationmark.circle.fill")
-                    .accessibilityHidden(true)
-                Text(validationError)
+        if inputMode == .amount {
+            if let amountValidationError {
+                errorFooter(amountValidationError)
+            } else if let computedResult, mode != .set {
+                Text(verbatim: "Sau khi lưu: \(LedgerFormat.unsignedAmount(computedResult))")
+                    .font(.subheadline.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(LedgerColors.onNote)
                     .fixedSize(horizontal: false, vertical: true)
+            } else {
+                previousAmountFooter
             }
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(LedgerColors.onNote)
-        } else if let computedResult, mode != .set {
-            Text(verbatim: "Sau khi lưu: \(LedgerFormat.unsignedAmount(computedResult))")
-                .font(.subheadline.weight(.medium))
-                .monospacedDigit()
-                .foregroundStyle(LedgerColors.onNote)
-                .fixedSize(horizontal: false, vertical: true)
         } else {
-            Text(verbatim: asset.updatedAt != nil
-                 ? "Trước đó \(LedgerFormat.unsignedAmount(asset.amount))"
-                 : "Chưa nhập")
-                .font(.subheadline.weight(.medium))
-                .monospacedDigit()
-                .foregroundStyle(LedgerColors.onNote)
+            if let validationError = quantityState.validationError {
+                errorFooter(validationError)
+            } else if !quantityState.holdings.isEmpty && quantityState.valued?.amount == nil {
+                Text("Chưa có giá. Hãy kiểm tra mạng rồi thử lại.")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(LedgerColors.onNote)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if quantityState.hasIncompleteCoinRow {
+                Text("Nhập số lượng cho tất cả các đồng.")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(LedgerColors.onNote)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if quantityState.holdings.isEmpty && !asset.holdings.isEmpty {
+                Text("Lưu để quay về nhập số tiền thủ công.")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(LedgerColors.onNote)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                previousAmountFooter
+            }
+        }
+    }
+
+    private func errorFooter(_ message: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "exclamationmark.circle.fill")
+                .accessibilityHidden(true)
+            Text(message)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .font(.subheadline.weight(.medium))
+        .foregroundStyle(LedgerColors.onNote)
+    }
+
+    private var previousAmountFooter: some View {
+        Text(verbatim: asset.updatedAt != nil
+             ? "Trước đó \(LedgerFormat.unsignedAmount(asset.amount))"
+             : "Chưa nhập")
+            .font(.subheadline.weight(.medium))
+            .monospacedDigit()
+            .foregroundStyle(LedgerColors.onNote)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
