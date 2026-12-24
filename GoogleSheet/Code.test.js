@@ -20,6 +20,7 @@ class Sheet {
   }
   getSheetId() { return this.id; }
   getLastRow() { return this.rows.length; }
+  getLastColumn() { return this.rows.reduce((n, row) => Math.max(n, row.length), 0); }
   getMaxRows() { return this.capacity; }
   getMaxColumns() { return 26; }
   insertRowsAfter(after, count) { this.capacity += count; }
@@ -46,6 +47,7 @@ class Sheet {
     assert.ok(height > 0 && row + height - 1 <= this.capacity);
     const { rows, writes, formats } = this;
     return {
+      isBlank() { return this.getValues().every(line => line.every(cell => cell === '')); },
       getValues: () => Array.from({ length: height }, (_, i) =>
         Array.from({ length: width }, (_, j) => rows[row - 1 + i]?.[column - 1 + j] ?? '')),
       clearContent() {
@@ -147,7 +149,7 @@ function setup(now) {
     return JSON.parse(result.text);
   }
   function sync(changes) {
-    assert.deepEqual(post(changes), { ok: true, spreadsheetName: 'Sổ của tôi' });
+    assert.deepEqual(post(changes), { ok: true, version: 2, spreadsheetName: 'Sổ của tôi' });
   }
   return { app, book, sheet, post, sync, code, sheets };
 }
@@ -347,13 +349,14 @@ test('phone time zone sets all periods and chart months, invalid or missing zone
   }
 });
 
-test('upserts follow sorted IDs, preserve extra columns and manual rows, delete whole rows only by ID', () => {
+test('upserts follow sorted IDs, preserve extra columns and manual rows, keep user cells when deleting by ID', () => {
   const { sync, sheet, post } = setup();
   sync({ notices: [notice('a'), notice('b'), notice('c')] });
   const ledger = sheet('Giao dịch');
   assert.equal(ledger.hidden, 1);
   const [, a, b, c] = ledger.rows;
   a[9] = 'alpha';
+  a[10] = '=1+1';
   b[9] = 'beta';
   const manual = ['', 'manual', '', '', 100, '', '=1+1', '', '', 'note'];
   ledger.rows.splice(1, 3, c, manual, b, a);
@@ -367,7 +370,8 @@ test('upserts follow sorted IDs, preserve extra columns and manual rows, delete 
   sync({});
   assert.deepEqual(ledger.rows, before);
   sync({ deletedIDs: ['a', 'c', '', 'unknown'] });
-  assert.deepEqual(ledger.rows.slice(1).map(r => r[0]), ['', 'b', 'd']);
+  assert.deepEqual(ledger.rows.slice(1).map(r => r[0]), ['', 'b', '', 'd']);
+  assert.deepEqual(ledger.rows[3], [...Array(9).fill(''), 'alpha', '=1+1']);
   assert.equal(ledger.rows[2][9], 'beta');
 });
 
@@ -576,4 +580,118 @@ test('gold appends beyond summary and row limits, batches changes and rechecks I
   gold.deletedIDs = gold.trades.splice(2, 3).map(t => t.id);
   sync({ gold });
   assert.deepEqual(tab.rows.slice(3, 6).map(row => row[0]), ['', 'replacement', '']);
+});
+
+for (const name of ['Giao dịch', 'Vàng']) {
+  test(name + ' stops before overwriting sorted IDs or appending on a busy sync', () => {
+    const { sync, post, sheet } = setup();
+    const notices = ['a', 'b', 'c', 'd'].map(id => notice(id));
+    const gold = goldBook();
+    gold.trades.push(...['c', 'd'].map(id => ({ ...gold.trades[0], id })));
+    sync({ notices, gold });
+    const tab = sheet(name);
+    const range = tab.getRange.bind(tab);
+    tab.getRange = (row, column, height, width) => {
+      const result = range(row, column, height, width);
+      if (row === 2 && width === 9) {
+        const read = result.getValues;
+        result.getValues = () => {
+          const snapshot = read();
+          for (let i = 0; i < 9; i++) [tab.rows[3][i], tab.rows[4][i]] = [tab.rows[4][i], tab.rows[3][i]];
+          tab.getRange = range;
+          return snapshot;
+        };
+      }
+      return result;
+    };
+    for (const i of [0, 2]) {
+      notices[i].amount++;
+      gold.trades[i].note = 'changed';
+    }
+    notices.push(notice('new'));
+    gold.trades.push({ ...gold.trades[0], id: 'new' });
+    tab.writes.length = 0;
+    assert.equal(post({ notices, gold }).code, 'busy');
+    assert.deepEqual(tab.writes, [[2, 1, 1, 9]]);
+    assert.deepEqual(tab.rows.slice(3, 5).map(row => row[0]), ['d', 'c']);
+    sync({ notices, gold });
+    assert.equal(tab.rows[5][0], 'new');
+  });
+}
+
+test('invalid counted direction, gold kind, quantity, price or conflicting IDs block all writes', () => {
+  const { sync, post, sheets } = setup();
+  const gold = goldBook();
+  sync({ notices: [notice('keep')], gold });
+  const before = structuredClone(sheets.map(tab => tab.rows));
+  for (const payload of [
+    { notices: [notice('keep')] },
+    { notices: [notice('x', 5, { direction: 'unknown' })] },
+    { gold: { ...gold, deletedIDs: ['buy'] } },
+    ...[{ kind: 'unknown' }, { chi: -1 }, { chi: 0 }, { pricePerChi: 0 }, { pricePerChi: -1 }]
+      .map(fields => ({ gold: { ...gold, trades: [{ ...gold.trades[0], ...fields }] } }))
+  ]) {
+    assert.equal(post({ deletedIDs: ['keep'], ...payload }).code, 'data');
+    assert.deepEqual(sheets.map(tab => tab.rows), before);
+  }
+  sync({ notices: [notice('review', null, { direction: null, status: 'Cần xem lại' })] });
+});
+
+test('retry repairs interrupted gold initialization and final deletion', () => {
+  const { book, post, sync, sheet } = setup();
+  const insert = book.insertSheet.bind(book);
+  function failSummaryOnce(tab) {
+    const range = tab.getRange.bind(tab);
+    tab.getRange = (...args) => {
+      const result = range(...args);
+      if (args[1] === 11) result.setValues = () => {
+        tab.getRange = range;
+        throw new Error('summary interrupted');
+      };
+      return result;
+    };
+  }
+  book.insertSheet = name => {
+    const tab = insert(name);
+    if (name === 'Vàng') failSummaryOnce(tab);
+    return tab;
+  };
+  const gold = goldBook();
+  assert.equal(post({ gold }).code, 'write');
+  sync({ gold });
+  const tab = sheet('Vàng');
+  assert.equal(tab.rows[1][11], gold.sjc);
+  assert.equal(tab.rows[1][0], 'buy');
+  failSummaryOnce(tab);
+  const empty = { trades: [], deletedIDs: ['buy', 'sale'], sjc: 0, ring: 0, cost: 0, value: 0, realised: 0, unrealised: 0 };
+  assert.equal(post({ gold: empty }).code, 'write');
+  sync({ gold: empty });
+  assert.equal(tab.rows[1][0], '');
+  assert.equal(tab.rows[2][0], '');
+  assert.deepEqual(tab.rows.slice(1, 7).map(row => row[11]), [0, 0, 0, 0, 0, 0]);
+});
+
+test('a mixed deletion run keeps a formula alone beyond column J', () => {
+  const { sync, sheet } = setup();
+  sync({ notices: ['a', 'b', 'c', 'd', 'e'].map(id => notice(id)) });
+  const ledger = sheet('Giao dịch');
+  ledger.rows[2][10] = '=""';
+  ledger.rows[4][9] = 0;
+  sync({ deletedIDs: ['a', 'b', 'c', 'd', 'e'] });
+  assert.equal(ledger.rows.length, 3);
+  assert.equal(ledger.rows[1][10], '=""');
+  assert.equal(ledger.rows[2][9], 0);
+  for (const row of ledger.rows.slice(1)) assert.deepEqual(row.slice(0, 9), Array(9).fill(''));
+});
+
+test('gold checks the last existing run separately from adjacent appends', () => {
+  const { sync, sheet } = setup();
+  const gold = goldBook();
+  sync({ gold });
+  const tab = sheet('Vàng');
+  tab.writes.length = 0;
+  gold.trades[1].note = 'edited';
+  gold.trades.push({ ...gold.trades[0], id: 'new', kind: 'Nhẫn 9999' });
+  sync({ gold });
+  assert.deepEqual(tab.writes, [[3, 1, 1, 9], [4, 1, 1, 9]]);
 });

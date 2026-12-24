@@ -111,6 +111,7 @@ struct RecordQuickEntryIntent: AppIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         if direction == nil { direction = try await $direction.requestValue("Chi hay thu?") }
         if amount == nil { amount = try await $amount.requestValue("Bao nhiêu đồng?") }
+        if let amount, !(1...Portfolio.maximumAmount).contains(Int64(amount)) { throw EntryError.amount }
         if category == nil { category = try await $category.requestValue("Chọn danh mục nào?") }
         if content == nil {
             let answer = try await $content.requestValue("Nội dung gì? Nói “Bỏ qua” nếu muốn để trống.")
@@ -144,7 +145,7 @@ struct RecordQuickEntryIntent: AppIntent {
             guard let asset = try context.fetch(query).first else { throw AssetError.missing }
             return asset
         }
-        try EntryStore.save(draft, editing: nil, acceptingWarnings: !accepted.isEmpty, in: context)
+        try EntryStore.save(draft, editing: nil, accepting: accepted, in: context)
         let verb = direction == .outgoing ? "chi" : "thu"
         let summary = asset.map { "\($0.name) còn \(LedgerFormat.unsignedAmount($0.amount))" } ?? "Không đổi ví"
         await SheetSync.shared.syncAfterCapture()

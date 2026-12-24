@@ -80,12 +80,14 @@ function json_(result) {
   return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
 }
 
+const BUSY = { ok: false, code: 'busy', error: 'Đang đồng bộ. Hãy thử lại.' };
+
 function doPost(event) {
   let lock, locked;
   try {
     lock = LockService.getScriptLock();
     locked = lock.tryLock(5000);
-    if (!locked) return json_({ ok: false, code: 'busy', error: 'Đang đồng bộ. Hãy thử lại.' });
+    if (!locked) return json_(BUSY);
     const invalid = () => json_({ ok: false, code: 'data', error: 'Dữ liệu không hợp lệ.' });
     let data;
     try { data = JSON.parse(event.postData.contents); } catch (_) { return invalid(); }
@@ -97,7 +99,9 @@ function doPost(event) {
     if (![data.notices, data.assets, data.deletedIDs].every(Array.isArray) ||
         !data.deletedIDs.every(id => typeof id === 'string') ||
         !data.notices.every(n => n && typeof n.id === 'string' && n.id && Number.isFinite(n.time) &&
+          (n.status !== 'Đã tính' || ['incoming', 'outgoing'].includes(n.direction)) &&
           (n.status === 'Cần xem lại' || Number.isFinite(n.amount))) ||
+        conflictingIDs_(data.notices, data.deletedIDs) ||
         !data.assets.every(a => a && [a.amount, a.percent, a.updated].every(Number.isFinite))) {
       return invalid();
     }
@@ -129,16 +133,18 @@ function doPost(event) {
     writeReport_(ownedSheet_(book, props, REPORT), ledgerRows_(ledger), zone);
     if (data.assets.length) writeAssets_(ownedSheet_(book, props, ASSETS), data.assets);
     if (data.gold && (data.gold.trades.length || (goldSheet && data.gold.deletedIDs.length))) {
-      writeGold_(goldSheet || ownedSheet_(book, props, GOLD), data.gold, book.getSpreadsheetTimeZone());
+      writeGold_(goldSheet || ownedSheet_(book, props, GOLD), data.gold, book.getSpreadsheetTimeZone(), props);
     }
     SpreadsheetApp.flush();
+    if (data.gold && (data.gold.trades.length || data.gold.deletedIDs.length)) props.deleteProperty('pendingGold');
     const setup = findSheet_(book, props, SETUP);
     if (setup) {
       book.deleteSheet(setup);
       props.deleteProperty('sheet:' + SETUP);
     }
-    return json_({ ok: true, spreadsheetName: book.getName() });
-  } catch (_) {
+    return json_({ ok: true, version: 2, spreadsheetName: book.getName() });
+  } catch (error) {
+    if (error === BUSY) return json_(BUSY);
     return json_({ ok: false, code: 'write', error: 'Không cập nhật được bảng tính.' });
   } finally {
     if (locked) lock.releaseLock();
@@ -169,6 +175,7 @@ function updateLedger_(sheet, notices, deletedIDs) {
   // Đọc lại mã sau mỗi lần người dùng sắp xếp. Xóa từ dưới lên để giữ đúng số dòng.
   let rows = ledgerRows_(sheet);
   const deleted = new Set(deletedIDs.filter(Boolean));
+  const extra = sheet.getLastColumn() - LEDGER_HEADER.length;
   let checked = false;
   for (let end = rows.length; end > 0;) {
     let start = end;
@@ -182,14 +189,22 @@ function updateLedger_(sheet, notices, deletedIDs) {
     // Chỉ xóa đoạn cuối còn khớp. Bỏ qua dòng đã đổi mã rồi kiểm tra lại đoạn phía trên.
     let first = end;
     while (first > start && ids[first - start - 1][0] === rows[first - 1][0]) first--;
-    if (first < end) sheet.deleteRows(first + 2, end - first);
+    let bottom = end;
+    if (extra > 0) {
+      for (let i = end - 1; i >= first; i--) {
+        if (sheet.getRange(i + 2, 10, 1, extra).isBlank()) continue;
+        if (bottom > i + 1) sheet.deleteRows(i + 3, bottom - i - 1);
+        sheet.getRange(i + 2, 1, 1, LEDGER_HEADER.length).clearContent();
+        bottom = i;
+      }
+    }
+    if (bottom > first) sheet.deleteRows(first + 2, bottom - first);
     end = first - 1;
   }
   if (checked) rows = ledgerRows_(sheet);
 
   const updates = new Map();
   for (const notice of notices) {
-    if (!notice.id || deleted.has(notice.id)) continue;
     const incoming = notice.direction === 'incoming';
     const outgoing = notice.direction === 'outgoing';
     const amount = notice.status === 'Cần xem lại' ? '' : (notice.amount ?? '');
@@ -209,7 +224,6 @@ function updateLedger_(sheet, notices, deletedIDs) {
     updates.delete(id);
     if (value && value.some((cell, i) => cellValue_(cell) !== cellValue_(row[i]))) return value;
   });
-  ensureRows_(sheet, rows.length + updates.size + 1);
   function write(start, values) {
     const count = values.length;
     sheet.getRange(start + 2, 9, count, 1).setNumberFormat('@');
@@ -217,16 +231,17 @@ function updateLedger_(sheet, notices, deletedIDs) {
     sheet.getRange(start + 2, 2, count, 1).setNumberFormat('dd/MM/yyyy HH:mm:ss');
     sheet.getRange(start + 2, 5, count, 2).setNumberFormat('#,##0');
   }
-  for (let i = 0; i < changes.length;) {
-    if (!changes[i]) {
-      i++;
-      continue;
-    }
-    const start = i;
-    while (i < changes.length && changes[i]) i++;
-    write(start, changes.slice(start, i));
-  }
-  if (updates.size) write(rows.length, Array.from(updates.values()));
+  writeUpdates_(sheet, changes, updates, write);
+}
+
+function writeUpdates_(sheet, changes, updates, write) {
+  ensureRows_(sheet, changes.length + updates.size + 1);
+  writeRuns_(changes, (start, values) => {
+    const ids = sheet.getRange(start + 2, 1, values.length, 1).getValues();
+    if (ids.some(([id], i) => cellValue_(id) !== cellValue_(values[i][0]))) throw BUSY;
+    write(start, values);
+  });
+  if (updates.size) write(changes.length, Array.from(updates.values()));
 }
 
 function writeAssets_(sheet, assets) {
@@ -354,6 +369,11 @@ function writeReport_(sheet, rows, zone) {
   }
 }
 
+function conflictingIDs_(rows, deletedIDs) {
+  const deleted = new Set(deletedIDs);
+  return rows.some(row => deleted.has(row.id));
+}
+
 function validGold_(gold) {
   const optional = n => n == null || Number.isFinite(n);
   return gold && Array.isArray(gold.deletedIDs) && gold.deletedIDs.every(id => typeof id === 'string' && id) &&
@@ -363,18 +383,23 @@ function validGold_(gold) {
       typeof t.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.date) &&
       Number.isFinite(Date.parse(t.date)) && new Date(t.date).toISOString().slice(0, 10) === t.date &&
       [t.chi, t.pricePerChi, t.total].every(Number.isFinite) && optional(t.realised) &&
-      typeof t.kind === 'string' && typeof t.note === 'string');
+      ['SJC', 'Nhẫn 9999'].includes(t.kind) && t.chi > 0 && t.pricePerChi > 0 && typeof t.note === 'string') &&
+    !conflictingIDs_(gold.trades, gold.deletedIDs);
 }
 
 function goldLayout_(sheet) {
   if (sheet.getMaxColumns() < 12 || sheet.getMaxRows() < GOLD_LABELS.length) return false;
+  if (!sheet.getLastRow()) return true;
   const header = sheet.getRange(1, 1, 1, 9).getValues()[0];
-  const summary = sheet.getRange(1, 11, GOLD_LABELS.length, 2).getValues();
-  return GOLD_HEADER.every((label, i) => header[i] === label) && summary[0][1] === 'Giá trị' &&
+  if (!GOLD_HEADER.every((label, i) => header[i] === label)) return false;
+  const block = sheet.getRange(1, 11, GOLD_LABELS.length, 2);
+  if (block.isBlank()) return true;
+  const summary = block.getValues();
+  return summary[0][1] === 'Giá trị' &&
     GOLD_LABELS.every((label, i) => summary[i][0] === label);
 }
 
-function writeGold_(sheet, gold, zone) {
+function writeGold_(sheet, gold, zone, props) {
   if (!sheet.getLastRow()) {
     sheet.getRange(1, 1, 1, GOLD_HEADER.length).setValues([GOLD_HEADER]).setFontWeight('bold');
     sheet.hideColumns(1);
@@ -389,11 +414,15 @@ function writeGold_(sheet, gold, zone) {
   // Clear only A:I. Deleting a whole row would move the summary and user columns.
   const deleted = new Set(gold.deletedIDs);
   const removals = rows.map(([id]) => deleted.has(cellValue_(id)) && id);
-  let removed = false;
-  writeGoldRuns_(removals, (start, ids) => {
+  // Remember a confirmed deletion until K:L has been flushed, even if A:I is already empty on retry.
+  const prefix = sheet.getSheetId() + ':';
+  const saved = props.getProperty('pendingGold');
+  let removed = gold.deletedIDs.some(id => prefix + id === saved);
+  writeRuns_(removals, (start, ids) => {
     const current = sheet.getRange(start + 2, 1, ids.length, 1).getValues();
     const matches = current.map(([id], i) => id === ids[i]);
-    writeGoldRuns_(matches, (offset, run) => {
+    writeRuns_(matches, (offset, run) => {
+      if (!gold.trades.length && !removed) props.setProperty('pendingGold', prefix + cellValue_(ids[offset]));
       sheet.getRange(start + offset + 2, 1, run.length, 9).clearContent();
       removed = true;
     });
@@ -402,7 +431,6 @@ function writeGold_(sheet, gold, zone) {
 
   const updates = new Map();
   for (const trade of gold.trades) {
-    if (deleted.has(trade.id)) continue;
     updates.set(trade.id, [literal_(trade.id), Utilities.parseDate(trade.date, zone, 'yyyy-MM-dd'),
       trade.isBuy ? 'Mua' : 'Bán', literal_(trade.kind), trade.chi, trade.pricePerChi, trade.total,
       trade.realised ?? '', literal_(trade.note)]);
@@ -413,9 +441,7 @@ function writeGold_(sheet, gold, zone) {
     updates.delete(id);
     if (next && next.some((cell, i) => cellValue_(cell) !== cellValue_(row[i]))) return next;
   });
-  for (const row of updates.values()) changes.push(row);
-  ensureRows_(sheet, Math.max(changes.length + 1, GOLD_LABELS.length));
-  writeGoldRuns_(changes, (start, values) => {
+  writeUpdates_(sheet, changes, updates, (start, values) => {
     const row = start + 2, size = values.length;
     sheet.getRange(row, 1, size, 9).setValues(values);
     sheet.getRange(row, 2, size, 1).setNumberFormat('dd/MM/yyyy');
@@ -428,7 +454,7 @@ function writeGold_(sheet, gold, zone) {
   const changed = summary.map(([label, amount], i) => {
     if (label !== GOLD_LABELS[i] || amount !== amounts[i]) return [GOLD_LABELS[i], amounts[i]];
   });
-  writeGoldRuns_(changed, (start, values) => {
+  writeRuns_(changed, (start, values) => {
     sheet.getRange(start + 1, 11, values.length, 2).setValues(values);
   });
   if (changed[0]) {
@@ -438,7 +464,7 @@ function writeGold_(sheet, gold, zone) {
   }
 }
 
-function writeGoldRuns_(changes, write) {
+function writeRuns_(changes, write) {
   for (let i = 0; i < changes.length;) {
     if (!changes[i]) {
       i++;

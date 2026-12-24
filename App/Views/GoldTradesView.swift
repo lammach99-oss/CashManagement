@@ -279,17 +279,6 @@ struct GoldTradesView: View {
         }
         return nil
     }
-
-    static func roundedTotal(chi: Decimal, pricePerChi: Int64) -> Int64? {
-        guard !chi.isNaN, chi > 0, pricePerChi > 0 else { return nil }
-        var raw = chi * Decimal(pricePerChi)
-        var rounded = Decimal.zero
-        NSDecimalRound(&rounded, &raw, 0, .plain)
-        guard !rounded.isNaN, rounded >= Decimal(Int64.min), rounded <= Decimal(Int64.max) else {
-            return nil
-        }
-        return NSDecimalNumber(decimal: rounded).int64Value
-    }
 }
 
 private struct GoldTradesPocketCard: View {
@@ -430,6 +419,13 @@ private struct GoldPositionRow: View {
                 color: position.value == nil ? .secondary : .primary
             )
 
+            if let source = LedgerFormat.goldPriceSource(position, now: Date()) {
+                Text(verbatim: source)
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.attention)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             metricRow(
                 label: "Lãi tạm tính",
                 value: unrealisedText,
@@ -478,7 +474,7 @@ private struct GoldTradeListRow: View {
     }
 
     private var totalText: String {
-        if let total = GoldTradesView.roundedTotal(chi: trade.chi, pricePerChi: trade.pricePerChi) {
+        if let total = try? GoldTrades.roundedTotal(chi: trade.chi, pricePerChi: trade.pricePerChi) {
             return LedgerFormat.unsignedAmount(total)
         }
         return "\u{2013}"

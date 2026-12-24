@@ -685,6 +685,11 @@ private struct GoldHistoryTableCard: View {
     let rows: [GoldHistoryRow]
     let calendar: Calendar
 
+    private var spansYears: Bool {
+        guard let first = rows.first, let last = rows.last else { return false }
+        return !calendar.isDate(first.day.day, equalTo: last.day.day, toGranularity: .year)
+    }
+
     private var useStackedLayout: Bool {
         dynamicTypeSize.isAccessibilitySize || dynamicTypeSize >= .xxxLarge
     }
@@ -766,11 +771,12 @@ private struct GoldHistoryTableCard: View {
 
     private func horizontalRow(_ row: GoldHistoryRow) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(verbatim: LedgerFormat.dayMonth(row.day.day, calendar: calendar))
+            let year = spansYears ? "\n\(calendar.component(.year, from: row.day.day))" : ""
+            Text(verbatim: LedgerFormat.dayMonth(row.day.day, calendar: calendar) + year)
                 .font(AppFont.label)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
-                .lineLimit(1)
+                .lineLimit(spansYears ? 2 : 1)
                 .minimumScaleFactor(0.8)
                 .frame(width: dateColumnWidth, alignment: .leading)
 
@@ -802,7 +808,8 @@ private struct GoldHistoryTableCard: View {
 
     private func stackedRow(_ row: GoldHistoryRow) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(verbatim: LedgerFormat.dayMonthYear(row.day.day, calendar: calendar))
+            Text(verbatim: spansYears ? LedgerFormat.dayMonthYear(row.day.day, calendar: calendar)
+                                     : LedgerFormat.dayMonth(row.day.day, calendar: calendar))
                 .font(AppFont.strong)
                 .foregroundStyle(.primary)
                 .monospacedDigit()

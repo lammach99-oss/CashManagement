@@ -305,13 +305,6 @@ struct WalletView: View {
         try AssetStore.setHoldings(holdings, id: id, in: context)
         saveFeedbackCount += 1
         reload(animate: true)
-        if !holdings.isEmpty,
-           let saved = assets.first(where: { $0.id == id }),
-           saved.priceDate == nil {
-            Task { @MainActor in
-                await refreshPrices(force: true)
-            }
-        }
     }
 
     @MainActor

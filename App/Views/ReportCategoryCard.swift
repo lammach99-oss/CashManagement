@@ -94,7 +94,7 @@ struct ReportCategoryCard: View {
 
                     AmountText(value: LedgerFormat.unsignedAmount(row.amount))
                         .font(AppFont.tableStrong)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(LedgerColors.moneyOut)
 
                     Text(verbatim: shareText)
                         .font(AppFont.label)
@@ -115,7 +115,7 @@ struct ReportCategoryCard: View {
 
                             AmountText(value: LedgerFormat.unsignedAmount(row.amount))
                                 .font(AppFont.tableStrong)
-                                .foregroundStyle(.primary)
+                                .foregroundStyle(LedgerColors.moneyOut)
                                 .layoutPriority(1)
 
                             Text(verbatim: shareText)

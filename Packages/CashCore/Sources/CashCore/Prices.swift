@@ -157,13 +157,21 @@ public enum Prices {
     }
 }
 
+public struct GoldQuote: Hashable {
+    public let kind: GoldKind
+    public let price: GoldDay
+}
+
 extension Prices {
-    private static func preferredGold(_ gold: [GoldKind: GoldDay], now: Date) -> GoldKind? {
-        guard let sjc = gold[.sjc] else { return gold[.ring] == nil ? nil : .ring }
-        guard let ring = gold[.ring], ring.day > sjc.day else { return .sjc }
+    public static func goldQuote(for kind: GoldKind, prices: [GoldKind: GoldDay], now: Date) -> GoldQuote? {
+        let other: GoldKind = kind == .sjc ? .ring : .sjc
+        guard let own = prices[kind] else { return prices[other].map { GoldQuote(kind: other, price: $0) } }
         let calendar = Self.calendar
-        let age = calendar.dateComponents([.day], from: sjc.day, to: calendar.startOfDay(for: now)).day ?? 0
-        return age >= 3 ? .ring : .sjc
+        let age = calendar.dateComponents([.day], from: own.day, to: calendar.startOfDay(for: now)).day ?? 0
+        if age >= 3, let newer = prices[other], newer.day > own.day {
+            return GoldQuote(kind: other, price: newer)
+        }
+        return GoldQuote(kind: kind, price: own)
     }
 
     /// Use the oldest contributing timestamp so a partial refresh cannot disguise a stale quote.
@@ -182,14 +190,14 @@ extension Prices {
             let date: Date
             switch holding {
             case .gold(let chi):
-                guard let selected = preferredGold(gold, now: now), let quote = gold[selected] else {
+                guard let quote = goldQuote(for: .sjc, prices: gold, now: now) else {
                     missingGold = true
                     continue
                 }
-                kind = selected
+                kind = quote.kind
                 quantity = chi
-                unit = Decimal(quote.buy) / 10
-                date = quote.day
+                unit = Decimal(quote.price.buy) / 10
+                date = quote.price.day
             case .coin(let id, let count):
                 guard let quote = coins[id] else {
                     if !missingCoins.contains(id) { missingCoins.append(id) }

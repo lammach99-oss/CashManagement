@@ -130,7 +130,7 @@ struct AmountEntrySheet: View {
     var body: some View {
         let _ = priceRevision
         let quantityState = evaluateQuantity()
-        let goldUnitValue: HoldingValue? = (inputMode == .quantity && quantityCategory == .gold)
+        let goldUnitValue: HoldingValue? = (!asset.usesGoldTrades && inputMode == .quantity && quantityCategory == .gold)
             ? (try? priceStore.value(of: [.gold(chi: Decimal(1))], in: context))
             : nil
         let canSaveNow = inputMode == .amount
@@ -368,6 +368,10 @@ struct AmountEntrySheet: View {
     }
 
     private func evaluateQuantity() -> QuantityState {
+        if asset.usesGoldTrades {
+            return QuantityState(holdings: asset.holdings, valued: nil, validationError: nil,
+                                 hasIncompleteCoinRow: false, canSave: false)
+        }
         switch quantityCategory {
         case .gold:
             let trimmed = goldText.trimmingCharacters(in: .whitespacesAndNewlines)

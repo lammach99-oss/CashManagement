@@ -19,7 +19,7 @@ final class StoredNotice {
     var memo: String?
     var reviewReason: String?
     var possibleDuplicate = false
-    var matchesEntry = false
+    var matchedEntryID: String?
     var categoryID: String?
     var categoryName: String?
     var enteredAt: Date?
@@ -30,6 +30,7 @@ final class StoredNotice {
     var isManual: Bool { enteredAt != nil || source == "manual" }
 
     init(manualAt date: Date) {
+        syncID = UUID().uuidString
         source = "manual"
         title = ""
         subtitle = ""

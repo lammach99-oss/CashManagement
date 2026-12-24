@@ -62,7 +62,7 @@ struct GoldTradeFormSheet: View {
 
     private var liveTotal: Int64? {
         guard let chi = parsedChi, let price = parsedPrice else { return nil }
-        return GoldTradesView.roundedTotal(chi: chi, pricePerChi: price)
+        return try? GoldTrades.roundedTotal(chi: chi, pricePerChi: price)
     }
 
     private var canSave: Bool {
@@ -414,6 +414,8 @@ struct GoldTradeFormSheet: View {
             LedgerColors.surface,
             in: RoundedRectangle(cornerRadius: 18, style: .continuous)
         )
+        .environment(\.calendar, Prices.calendar)
+        .environment(\.timeZone, Prices.calendar.timeZone)
         .onChange(of: date) { _, _ in
             storeError = nil
         }

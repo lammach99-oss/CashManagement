@@ -23,7 +23,8 @@ public struct GoldTrade: Hashable, Identifiable {
     }
 }
 
-public struct GoldPosition: Equatable {
+public struct GoldPosition: Hashable {
+    public let quote: GoldQuote?
     public let kind: GoldKind
     public let chi: Decimal
     public let cost: Int64
@@ -66,7 +67,12 @@ public enum GoldTrades {
         return result
     }
 
-    static func dong(_ value: Decimal) throws -> Int64 {
+    public static func roundedTotal(chi: Decimal, pricePerChi: Int64) throws -> Int64 {
+        guard !chi.isNaN, chi > 0, pricePerChi > 0 else { throw GoldTradeError.invalid }
+        return try dong(chi * Decimal(pricePerChi))
+    }
+
+    private static func dong(_ value: Decimal) throws -> Int64 {
         let whole = rounded(value)
         guard !whole.isNaN, whole >= Decimal(Int64.min), whole <= Decimal(Int64.max) else {
             throw GoldTradeError.tooLarge
@@ -81,7 +87,7 @@ public enum GoldTrades {
         return try dong(value)
     }
 
-    public static func ledger(_ trades: [GoldTrade], prices: [GoldKind: GoldDay]) throws -> GoldLedger {
+    public static func ledger(_ trades: [GoldTrade], prices: [GoldKind: GoldDay], now: Date = Date()) throws -> GoldLedger {
         let calendar = Prices.calendar
         let ordered = trades.sorted { a, b in
             if !calendar.isDate(a.date, inSameDayAs: b.date) { return a.date < b.date }
@@ -128,11 +134,11 @@ public enum GoldTrades {
         var unrealised = Decimal.zero
         for kind in GoldKind.allCases {
             guard let balance = balances[kind], balance.chi > 0 else { continue }
-            let quote = prices[kind] ?? prices[.sjc] ?? prices[.ring]
-            let value = quote.map { balance.chi * Decimal($0.buy) / 10 }
+            let quote = Prices.goldQuote(for: kind, prices: prices, now: now)
+            let value = quote.map { balance.chi * Decimal($0.price.buy) / 10 }
             let gain = value.map { $0 - balance.cost }
             if let gain { unrealised += gain }
-            positions.append(GoldPosition(kind: kind, chi: balance.chi, cost: try dong(balance.cost),
+            positions.append(GoldPosition(quote: quote, kind: kind, chi: balance.chi, cost: try dong(balance.cost),
                                           averagePerChi: try dong(balance.cost / balance.chi),
                                           value: try value.map(marketDong), unrealised: try gain.map(marketDong)))
         }

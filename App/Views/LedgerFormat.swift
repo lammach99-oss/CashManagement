@@ -342,12 +342,21 @@ enum LedgerFormat {
         }
     }
 
+    static func goldPriceSource(_ position: GoldPosition, now: Date) -> String? {
+        let calendar = Prices.calendar
+        guard let quote = position.quote,
+              quote.kind != position.kind || !calendar.isDate(quote.price.day, inSameDayAs: now) else { return nil }
+        let date = calendar.isDate(quote.price.day, equalTo: now, toGranularity: .year)
+            ? dayMonth(quote.price.day, calendar: calendar) : dayMonthYear(quote.price.day, calendar: calendar)
+        return "Theo giá \(goldKindName(quote.kind)) ngày \(date)"
+    }
+
     static func goldBuyPerChiLine(kind: GoldKind, pricePerChi: Int64) -> String {
         "\(goldKindName(kind)) mua vào \(unsignedAmount(pricePerChi))/chỉ"
     }
 
     static func goldDayAccessibilityLabel(_ day: GoldDay, delta: Int64? = nil, calendar: Calendar) -> String {
-        var result = "Ngày \(shortDate(day.day, calendar: calendar)), mua vào \(unsignedAmount(day.buy)), bán ra \(unsignedAmount(day.sell)) mỗi lượng"
+        var result = "Ngày \(shortDate(day.day, calendar: calendar)) năm \(calendar.component(.year, from: day.day)), mua vào \(unsignedAmount(day.buy)), bán ra \(unsignedAmount(day.sell)) mỗi lượng"
         if let delta {
             if delta > 0 {
                 result += ", tăng \(unsignedAmount(delta))"

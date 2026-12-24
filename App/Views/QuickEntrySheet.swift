@@ -194,7 +194,7 @@ struct QuickEntrySheet: View {
                 titleVisibility: .visible
             ) {
                 Button(confirmWarningButtonTitle) {
-                    commitSave(acceptingWarnings: true)
+                    commitSave(accepting: pendingWarnings)
                 }
                 Button("Hủy", role: .cancel) {
                     pendingWarnings = []
@@ -212,6 +212,9 @@ struct QuickEntrySheet: View {
         .onAppear {
             loadInitialState()
         }
+        .onReceive(NotificationCenter.default.publisher(for: NoticeStore.didChange)) { _ in reloadCards() }
+        .onReceive(NotificationCenter.default.publisher(for: AssetStore.didChange)) { _ in reloadCards() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in reloadCards() }
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
     }
@@ -499,6 +502,19 @@ struct QuickEntrySheet: View {
     }
 
     @MainActor
+    private func reloadCards() {
+        guard let draft else { return }
+        do {
+            cards = try EntryStore.cards(in: context)
+            if case .asset(let id) = draft.card, !cards.contains(where: { $0.id == id }) {
+                self.draft?.card = .none
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    @MainActor
     private func loadInitialState() {
         guard !didLoad else { return }
         didLoad = true
@@ -530,6 +546,7 @@ struct QuickEntrySheet: View {
 
             var initialEntry = AmountEntry()
             if let existingAmount = loadedDraft.amount, existingAmount > 0 {
+                guard existingAmount <= Portfolio.maximumAmount else { throw EntryError.amount }
                 for ch in String(existingAmount) {
                     initialEntry.append(String(ch))
                 }
@@ -604,37 +621,25 @@ struct QuickEntrySheet: View {
         }
         draft = finalDraft
 
-        do {
-            let warnings = try EntryStore.warnings(
-                for: finalDraft,
-                editing: editingID,
-                in: context
-            )
-            if warnings.isEmpty {
-                commitSave(acceptingWarnings: false)
-            } else {
-                pendingWarnings = warnings
-                showingWarningsConfirm = true
-            }
-        } catch {
-            errorMessage = error.localizedDescription
-        }
+        commitSave(accepting: [])
     }
 
     @MainActor
-    private func commitSave(acceptingWarnings: Bool) {
-        guard var finalDraft = draft, let amount = entry.value, amount > 0 else { return }
-        finalDraft.amount = amount
+    private func commitSave(accepting: [EntryWarning]) {
+        guard let draft else { return }
         do {
-            try EntryStore.save(
-                finalDraft,
-                editing: editingID,
-                acceptingWarnings: acceptingWarnings,
-                in: context
-            )
+            try EntryStore.save(draft, editing: editingID, accepting: accepting, in: context)
             saveFeedbackCount += 1
             onSaved?()
             dismiss()
+        } catch EntryError.confirm {
+            do {
+                pendingWarnings = try EntryStore.warnings(for: draft, editing: editingID, in: context)
+                // Let the previous confirmation dismiss before presenting a changed warning.
+                Task { @MainActor in showingWarningsConfirm = true }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
         } catch {
             errorMessage = error.localizedDescription
         }

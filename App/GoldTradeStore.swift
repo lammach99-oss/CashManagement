@@ -74,7 +74,7 @@ enum GoldTradeStore {
 
     static func suggestedPrice(isBuy: Bool, kind: GoldKind, in context: ModelContext) throws -> Int64? {
         let prices = try PriceStore.shared.latestGold(in: context)
-        guard let quote = prices[kind] ?? prices[.sjc] ?? prices[.ring] else { return nil }
+        guard let quote = Prices.goldQuote(for: kind, prices: prices, now: Date())?.price else { return nil }
         return (isBuy ? quote.sell : quote.buy) / 10
     }
 
@@ -102,7 +102,11 @@ enum GoldTradeStore {
         _ = try GoldTrades.ledger(others, prices: [:])
         if others.isEmpty {
             let assets = try context.fetch(FetchDescriptor<StoredAsset>())
-            assets.first(where: { $0.usesGoldTrades })?.usesGoldTrades = false
+            if let card = assets.first(where: { $0.usesGoldTrades }) {
+                card.usesGoldTrades = false
+                card.lastTypedAt = Date()
+                card.shortfall = 0
+            }
         }
         context.insert(PendingGoldDeletion(id))
         context.delete(old)
@@ -110,21 +114,38 @@ enum GoldTradeStore {
     }
 
     private static func linkCard(in context: ModelContext) throws {
-        _ = try AssetStore.load(in: context) // Seed the wallet on first launch.
-        let assets = try context.fetch(FetchDescriptor<StoredAsset>(sortBy: [SortDescriptor(\.sortOrder)]))
-        let existing = try assets.first { asset in
-            try asset.holdings().contains {
-                if case .gold = $0 { return true }
-                return false
+        let stored = try context.fetch(FetchDescriptor<StoredAsset>(sortBy: [SortDescriptor(\.sortOrder)]))
+        let assets = stored.isEmpty ? AssetStore.initialCards() : stored
+        var candidate: StoredAsset?
+        for asset in assets where !asset.isAutomatic {
+            let holdings = try asset.holdings()
+            guard holdings.coinIDs.isEmpty else { continue }
+            if !holdings.isEmpty {
+                candidate = asset
+                break
             }
+            if asset.name.caseInsensitiveCompare("Vàng") == .orderedSame { candidate = asset }
         }
-        if let card = existing ?? assets.first(where: { $0.name.caseInsensitiveCompare("Vàng") == .orderedSame }) {
-            card.usesGoldTrades = true
+        // Seed and link in the first trade's save, after all throwing reads.
+        if stored.isEmpty {
+            for asset in assets { context.insert(asset) }
+        }
+        let card: StoredAsset
+        if let existing = candidate {
+            card = existing
         } else {
-            let card = StoredAsset(name: "Vàng", colorIndex: 2, sortOrder: (assets.last?.sortOrder ?? 0) + 1)
-            card.usesGoldTrades = true
+            var name = "Vàng"
+            var index = 1
+            while assets.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+                name = index == 1 ? "Sổ vàng" : "Sổ vàng \(index)"
+                index += 1
+            }
+            card = StoredAsset(name: name, colorIndex: 2, sortOrder: (assets.last?.sortOrder ?? 0) + 1)
             context.insert(card)
         }
+        card.usesGoldTrades = true
+        card.lastTypedAt = Date()
+        card.shortfall = 0
     }
 
     static func sheetGold(in context: ModelContext) throws -> SheetGold? {
@@ -135,18 +156,14 @@ enum GoldTradeStore {
                              deletedIDs: deleted)
     }
 
-    static func wallet(in context: ModelContext) throws -> (chi: Decimal, value: HoldingValue) {
+    static func wallet(in context: ModelContext) throws -> (chi: Decimal, value: HoldingValue, positions: [GoldPosition]) {
         let trades = try trades(in: context)
         let prices = try PriceStore.shared.latestGold(in: context)
         let positions = try GoldTrades.ledger(trades, prices: prices).positions
         let chi = positions.reduce(Decimal.zero) { $0 + $1.chi }
-        let kinds = positions.compactMap { position -> GoldKind? in
-            if prices[position.kind] != nil { return position.kind }
-            if prices[.sjc] != nil { return .sjc }
-            return prices[.ring] == nil ? nil : .ring
-        }
-        let date = positions.isEmpty ? trades.first?.date : kinds.compactMap { prices[$0]?.day }.min()
+        let date = positions.isEmpty ? trades.first?.date : positions.compactMap { $0.quote?.price.day }.min()
         let amount = date == nil ? nil : Portfolio.total(positions.compactMap(\.value))
-        return (chi, HoldingValue(amount: amount, priceDate: date, goldKind: kinds.first, missingCoins: []))
+        let value = HoldingValue(amount: amount, priceDate: date, goldKind: positions.first?.quote?.kind, missingCoins: [])
+        return (chi, value, positions)
     }
 }

@@ -29,16 +29,20 @@ public struct SheetGold: Encodable {
         format.calendar = Prices.calendar
         format.timeZone = Prices.calendar.timeZone
         format.dateFormat = "yyyy-MM-dd"
+        func exportedChi(_ value: Decimal) -> Decimal {
+            let rounded = GoldTrades.rounded(value, scale: 4)
+            return rounded == 0 ? value : rounded
+        }
         self.trades = try trades.map { trade in
             Row(id: trade.id, date: format.string(from: trade.date), isBuy: trade.isBuy,
                 kind: trade.kind == .sjc ? "SJC" : "Nhẫn 9999",
-                chi: GoldTrades.rounded(trade.chi, scale: 4), pricePerChi: trade.pricePerChi,
-                total: try GoldTrades.dong(trade.chi * Decimal(trade.pricePerChi)),
+                chi: exportedChi(trade.chi), pricePerChi: trade.pricePerChi,
+                total: try GoldTrades.roundedTotal(chi: trade.chi, pricePerChi: trade.pricePerChi),
                 realised: ledger.realisedByTrade[trade.id], note: SheetNotice.redactedMemo(trade.note))
         }
         self.deletedIDs = deletedIDs
         func quantity(_ kind: GoldKind) -> Decimal {
-            GoldTrades.rounded(ledger.positions.first { $0.kind == kind }?.chi ?? 0, scale: 4)
+            exportedChi(ledger.positions.first { $0.kind == kind }?.chi ?? 0)
         }
         sjc = quantity(.sjc)
         ring = quantity(.ring)

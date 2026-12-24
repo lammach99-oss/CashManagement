@@ -113,10 +113,7 @@ enum NoticeStore {
                 }
                 // A real bank balance still corrects the wallet when only the cash flow is in doubt.
                 if !record.possibleDuplicate {
-                    record.matchesEntry = try EntryStore.explainsNotice(record, date: input.receivedAt,
-                                                                       amount: transaction.amount,
-                                                                       direction: transaction.direction, in: context)
-                    record.possibleDuplicate = record.matchesEntry
+                    try EntryStore.match(record, amount: transaction.amount, direction: transaction.direction, in: context)
                 }
                 record.direction = transaction.direction.rawValue
                 record.amount = transaction.amount
@@ -125,6 +122,13 @@ enum NoticeStore {
                 record.memo = transaction.description
             }
             record.processed = true
+            if record.balance != nil, !record.possibleDuplicate || record.matchedEntryID != nil {
+                let query = FetchDescriptor<StoredAsset>(predicate: #Predicate { $0.isAutomatic && $0.shortfall > 0 })
+                if let card = try context.fetch(query).first, let bank = try AssetStore.bankBalance(in: context),
+                   bank.date >= (card.updatedAt ?? .distantPast) {
+                    card.shortfall = 0
+                }
+            }
             try context.save()
         } catch {
             context.rollback() // Only undoes changes made since the raw save.
@@ -134,9 +138,9 @@ enum NoticeStore {
 
     static func delete(_ record: StoredNotice, in context: ModelContext) throws {
         func candidate(_ notice: StoredNotice) -> DuplicateRule.Candidate<PersistentIdentifier>? {
-            guard !notice.isManual, !notice.matchesEntry, let input = notice.input else { return nil }
+            guard !notice.isManual, let input = notice.input else { return nil }
             return .init(id: notice.persistentModelID, notice: input, balance: notice.balance,
-                         isFlagged: notice.possibleDuplicate)
+                         isFlagged: notice.possibleDuplicate && notice.matchedEntryID == nil)
         }
 
         do {
@@ -148,15 +152,15 @@ enum NoticeStore {
                 }))
                 if let id = DuplicateRule.promoted(afterDeleting: deleted, among: nearby.compactMap(candidate)) {
                     let survivor = nearby.first { $0.persistentModelID == id }
-                    survivor?.possibleDuplicate = false
+                    survivor?.matchedEntryID = record.matchedEntryID
+                    survivor?.possibleDuplicate = record.matchedEntryID != nil
                     // Same transaction: keep its first time, or an old balance would look like the newest one.
                     survivor?.receivedAt = min(deleted.notice.receivedAt, survivor?.receivedAt ?? .distantFuture)
                 }
             }
             try EntryStore.undo(record, in: context)
             if record.isManual {
-                try EntryStore.releaseNotices(date: record.receivedAt, amount: record.amount,
-                                              direction: record.direction, without: record, in: context)
+                try EntryStore.releaseNotice(for: record, in: context)
             }
             if let id = record.syncID { context.insert(PendingSheetDeletion(id)) }
             context.delete(record)

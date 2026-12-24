@@ -62,6 +62,26 @@ final class GoldTradesTests: XCTestCase {
         XCTAssertEqual(fallback.positions.compactMap(\.value), [70, 70])
     }
 
+    func testQuoteSourceAndThreeDayFallbackAreSharedByWalletAndPositions() throws {
+        let old = GoldDay(day: day, buy: 1_000, sell: 1_200)
+        let newer = GoldDay(day: day.addingTimeInterval(86_400), buy: 900, sell: 950)
+        let prices: [GoldKind: GoldDay] = [.sjc: old, .ring: newer]
+        let now = day.addingTimeInterval(3 * 86_400)
+        XCTAssertEqual(Prices.goldQuote(for: .sjc, prices: prices, now: now.addingTimeInterval(-1))?.kind, .sjc)
+        let trades = [trade(1, 1, 75), trade(2, 2, 75, kind: .ring)]
+        let ledger = try GoldTrades.ledger(trades, prices: prices, now: now)
+        XCTAssertEqual(ledger.positions.compactMap { $0.quote?.kind }, [.ring, .ring])
+        XCTAssertEqual(ledger.positions.compactMap { $0.quote?.price.day }, [newer.day, newer.day])
+        XCTAssertEqual(ledger.positions.compactMap(\.value), [90, 180])
+        let wallet = Prices.value(of: [.gold(chi: 1)], gold: prices, coins: [:], now: now)
+        XCTAssertEqual(wallet.goldKind, ledger.positions.first?.quote?.kind)
+        XCTAssertEqual(wallet.amount, ledger.positions.first?.value)
+        XCTAssertEqual(Prices.goldQuote(for: .ring, prices: [.ring: old, .sjc: newer], now: now)?.kind, .sjc)
+        XCTAssertEqual(Prices.goldQuote(for: .ring, prices: [.sjc: old], now: now)?.price, old)
+        XCTAssertNil(Prices.goldQuote(for: .ring, prices: [:], now: now))
+        XCTAssertEqual(try GoldTrades.roundedTotal(chi: Decimal(1) / 2, pricePerChi: 101), 51)
+    }
+
     func testEditOrDeletionCannotUseALaterPurchaseOrAnotherKindToCoverASale() throws {
         let rest = [trade(2, 2, 100, sell: true, hours: 24), trade(3, 5, 100, hours: 48)]
         XCTAssertNoThrow(try GoldTrades.ledger(rest + [trade(1, 2, 100)], prices: [:]))
@@ -108,6 +128,16 @@ final class GoldTradesTests: XCTestCase {
         XCTAssertEqual(result.realised, -1)
         XCTAssertEqual(result.realisedByTrade, ["t3": 0, "t4": -1, "t5": 0])
         XCTAssertTrue(result.positions.isEmpty)
+    }
+
+    func testPositiveGoldQuantityCannotRoundToAnInvalidZeroOnExport() throws {
+        let chi = try XCTUnwrap(Quantity.parse("0,00001"))
+        let book = try SheetGold(trades: [trade(1, chi, 100_000)], prices: [:], deletedIDs: [])
+        let data = try JSONEncoder().encode(book)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let rows = try XCTUnwrap(json["trades"] as? [[String: Any]])
+        XCTAssertEqual(rows.first?["chi"] as? Double, 0.00001)
+        XCTAssertEqual(json["sjc"] as? Double, 0.00001)
     }
 
     func testGoldExportIncludesRoundedNumbersRedactedNoteAndExplicitDeletions() throws {

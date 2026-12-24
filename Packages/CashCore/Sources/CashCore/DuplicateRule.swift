@@ -10,6 +10,30 @@ public enum DuplicateRule {
             && abs(date.timeIntervalSince(otherDate)) <= manualWindow
     }
 
+    /// For one amount and direction, prefer the closest free entry. If none is free,
+    /// move existing claims only along a path that ends at an unused entry.
+    public static func matchPath(for date: Date, entries: [String: Date], claims: [String: Date]) -> [String] {
+        guard entries.keys.contains(where: { claims[$0] == nil }) else { return [] }
+        var visited = Set<String>()
+        func path(_ date: Date) -> [String] {
+            let nearby = entries.filter {
+                !visited.contains($0.key) && abs($0.value.timeIntervalSince(date)) <= manualWindow
+            }.sorted {
+                let a = abs($0.value.timeIntervalSince(date))
+                let b = abs($1.value.timeIntervalSince(date))
+                return a == b ? $0.key < $1.key : a < b
+            }
+            if let free = nearby.first(where: { claims[$0.key] == nil }) { return [free.key] }
+            for (id, _) in nearby {
+                guard visited.insert(id).inserted, let other = claims[id] else { continue }
+                let rest = path(other)
+                if !rest.isEmpty { return [id] + rest }
+            }
+            return []
+        }
+        return path(date)
+    }
+
     public static func matches(_ notice: BankNotice, previous: BankNotice, parsedBalance: Int64?) -> Bool {
         parsedBalance != nil
             && abs(notice.receivedAt.timeIntervalSince(previous.receivedAt)) <= window

@@ -164,7 +164,22 @@ struct QuantityEntrySection: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                if let pricePerChi = goldUnitValue?.amount {
+                if asset.usesGoldTrades {
+                    ForEach(asset.goldPositions, id: \.kind) { position in
+                        let kind = LedgerFormat.goldKindName(position.kind)
+                        let quantity = Quantity.text(position.chi)
+                        let price = position.quote.map { "Mua vào " + LedgerFormat.unsignedAmount($0.price.buy / 10) + "/chỉ" }
+                        Text(verbatim: "\(kind) · \(quantity) chỉ · \(price ?? "Chưa có giá")")
+                            .font(AppFont.labelMedium)
+                            .monospacedDigit()
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let source = LedgerFormat.goldPriceSource(position, now: referenceNow) {
+                            Text(verbatim: source)
+                                .font(AppFont.label)
+                                .foregroundStyle(LedgerColors.attention)
+                        }
+                    }
+                } else if let pricePerChi = goldUnitValue?.amount {
                     let kind = activeGoldKind ?? goldUnitValue?.goldKind ?? asset.goldKind ?? .sjc
                     Text(verbatim: LedgerFormat.goldBuyPerChiLine(kind: kind, pricePerChi: pricePerChi))
                         .font(AppFont.labelMedium)

@@ -24,32 +24,36 @@ enum AssetError: LocalizedError {
 enum AssetStore {
     static let didChange = Notification.Name("CashManagement.AssetsChanged")
 
+    static func initialCards() -> [StoredAsset] {
+        let seeds = [
+            ("Techcombank", 6), ("Tiền mặt, MoMo", 3), ("Tiết kiệm", 0),
+            ("Chứng khoán", 1), ("Vàng", 2), ("Quỹ mở", 4), ("Crypto", 5)
+        ]
+        return seeds.enumerated().map { order, seed in
+            StoredAsset(name: seed.0, isAutomatic: order == 0, colorIndex: seed.1, sortOrder: order)
+        }
+    }
+
     static func load(in context: ModelContext) throws -> [AssetSnapshot] {
         var assets = try context.fetch(FetchDescriptor<StoredAsset>())
+        // Keep the manual entry intact so removing a notice can reveal it again.
+        let bank = try bankBalance(in: context)
         if assets.isEmpty {
-            let seeds = [
-                ("Techcombank", 6), ("Tiền mặt, MoMo", 3), ("Tiết kiệm", 0),
-                ("Chứng khoán", 1), ("Vàng", 2), ("Quỹ mở", 4), ("Crypto", 5)
-            ]
-            for (order, seed) in seeds.enumerated() {
-                let asset = StoredAsset(name: seed.0, isAutomatic: order == 0,
-                                        colorIndex: seed.1, sortOrder: order)
-                context.insert(asset)
-                assets.append(asset)
-            }
+            assets = initialCards()
+            for asset in assets { context.insert(asset) }
             try save(in: context)
         }
 
-        // Keep the manual entry intact so removing a notice can reveal it again.
-        let bank = try bankBalance(in: context)
         let rows = try assets.map { asset in
             var holdings = try asset.holdings()
             var value: HoldingValue?
+            var positions = [GoldPosition]()
             var amount = asset.amount
             var updatedAt = asset.updatedAt
             if asset.usesGoldTrades {
                 let gold = try GoldTradeStore.wallet(in: context)
                 holdings = [.gold(chi: gold.chi)]
+                positions = gold.positions
                 value = gold.value
                 amount = gold.value.amount ?? 0
                 updatedAt = gold.value.priceDate
@@ -61,7 +65,7 @@ enum AssetStore {
                 amount = bank.amount
                 updatedAt = bank.date
             }
-            return (asset: asset, amount: amount, updatedAt: updatedAt, holdings: holdings, value: value)
+            return (asset: asset, amount: amount, updatedAt: updatedAt, holdings: holdings, value: value, positions: positions)
         }.sorted { lhs, rhs in
             if (lhs.updatedAt == nil) != (rhs.updatedAt == nil) { return lhs.updatedAt != nil }
             if lhs.amount != rhs.amount { return lhs.amount > rhs.amount }
@@ -75,7 +79,8 @@ enum AssetStore {
                                  updatedAt: row.updatedAt, colorIndex: asset.colorIndex,
                                  isAutomatic: asset.isAutomatic, percent: percent,
                                  holdings: row.holdings, priceDate: row.value?.priceDate,
-                                 goldKind: row.value?.goldKind, usesGoldTrades: asset.usesGoldTrades)
+                                 goldKind: row.value?.goldKind, usesGoldTrades: asset.usesGoldTrades,
+                                 goldPositions: row.positions)
         }
     }
 
@@ -95,7 +100,7 @@ enum AssetStore {
         let notices = try context.fetch(descriptor)
         return Portfolio.bankBalance(notices.compactMap { notice in
             // A late repeat must not bring back an older balance.
-            guard !notice.possibleDuplicate || notice.matchesEntry, let balance = notice.balance else { return nil }
+            guard !notice.possibleDuplicate || notice.matchedEntryID != nil, let balance = notice.balance else { return nil }
             return BalanceReading(account: notice.accountLast4, balance: balance, date: notice.receivedAt)
         })
     }
@@ -123,6 +128,7 @@ enum AssetStore {
         guard !asset.usesGoldTrades else { throw AssetError.linkedGold }
         asset.holdingsData = nil
         asset.amount = amount
+        asset.shortfall = 0
         asset.updatedAt = Date()
         asset.lastTypedAt = asset.updatedAt
         try save(in: context)
@@ -150,6 +156,10 @@ enum AssetStore {
             asset.holdingsData = nil
         } else {
             asset.holdingsData = try JSONEncoder().encode(holdings)
+        }
+        if previous.isEmpty || holdings.isEmpty {
+            asset.lastTypedAt = Date()
+            asset.shortfall = 0
         }
         asset.remember(value)
         try save(in: context)

@@ -8,7 +8,7 @@ import UIKit
 private let sheetTimeout: TimeInterval = 60
 
 enum SheetSyncError: LocalizedError {
-    case invalidCode, busy, keychain, localData, network, access, response, refused(String?)
+    case invalidCode, busy, keychain, localData, network, access, response, outdated, refused(String?)
 
     var errorDescription: String? {
         switch self {
@@ -19,6 +19,7 @@ enum SheetSyncError: LocalizedError {
         case .network: return "Không kết nối được Google Sheet. Hãy thử lại."
         case .access: return "Hãy đặt quyền truy cập ứng dụng web thành “Bất kỳ ai”."
         case .response: return "Phản hồi không hợp lệ. Hãy kiểm tra URL và quyền “Bất kỳ ai”."
+        case .outdated: return "Hãy dán tập lệnh mới vào Apps Script và triển khai phiên bản mới rồi đồng bộ lại."
         case .refused(let code):
             switch code {
             case "goldLayout": return "Cột A đến I hoặc phần tổng hợp K–L của trang Vàng đã bị đổi. Hãy đưa về như cũ."
@@ -202,6 +203,7 @@ enum SheetSyncError: LocalizedError {
 
     private struct Reply: Decodable {
         let ok: Bool
+        let version: Int?
         let code: String?
         let spreadsheetName: String?
     }
@@ -224,7 +226,9 @@ enum SheetSyncError: LocalizedError {
         }
         guard (200..<300).contains(response.statusCode),
               let reply = try? JSONDecoder().decode(Reply.self, from: result.0) else { throw SheetSyncError.response }
-        guard reply.ok, let name = reply.spreadsheetName else { throw SheetSyncError.refused(reply.code) }
+        guard reply.ok else { throw SheetSyncError.refused(reply.code) }
+        guard (reply.version ?? 0) >= 2 else { throw SheetSyncError.outdated }
+        guard let name = reply.spreadsheetName else { throw SheetSyncError.response }
         return name
     }
 }

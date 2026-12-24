@@ -212,7 +212,7 @@ enum DemoScreen: String {
         }
         guard notices.count == 1, let row = notices.first, row.syncID == (version == .v13 ? "saved" : nil),
               row.body == input.body, row.title == input.title, row.processed,
-              !row.isManual, row.categoryID == nil, row.card == nil, row.cardDelta == 0, !row.matchesEntry,
+              !row.isManual, row.categoryID == nil, row.card == nil, row.cardDelta == 0, row.matchedEntryID == nil,
               row.amount == 5_000, row.balance == 15_000, row.memo == "Giao dịch mẫu" else {
             fatalError("Migration lost the saved notice")
         }

@@ -58,6 +58,19 @@ final class EntryTests: XCTestCase {
         XCTAssertFalse(matches(0, nil, nil))
     }
 
+    func testClosestFreeEntryAndOverlappingPaymentWindows() {
+        let monday = Date(timeIntervalSince1970: 0)
+        let entries = ["A": monday, "B": monday.addingTimeInterval(1_800)]
+        let first = monday.addingTimeInterval(3_600)
+        let second = monday.addingTimeInterval(86_400 + 900)
+        XCTAssertEqual(DuplicateRule.matchPath(for: first, entries: entries, claims: [:]), ["B"])
+        XCTAssertEqual(DuplicateRule.matchPath(for: first, entries: entries, claims: ["B": first]), ["A"])
+        // Tuesday can use only B. Move Monday's claim to the still-free A.
+        XCTAssertEqual(DuplicateRule.matchPath(for: second, entries: entries, claims: ["B": first]), ["B", "A"])
+        XCTAssertTrue(DuplicateRule.matchPath(for: second, entries: entries, claims: ["A": first, "B": second]).isEmpty)
+        XCTAssertTrue(DuplicateRule.matchPath(for: second, entries: ["B": entries["B"]!], claims: ["B": first]).isEmpty)
+    }
+
     func testOnlyCorrectionsSinceApplyingTheEntryBlockUndo() {
         let saved = Date(timeIntervalSince1970: 100)
         let earlier = saved.addingTimeInterval(-1)
@@ -77,9 +90,38 @@ final class EntryTests: XCTestCase {
         let short = try XCTUnwrap(CardEffect(balance: 20, amount: 70, direction: .incoming, replacing: 100))
         XCTAssertTrue(short.notEnough)
         XCTAssertEqual(short.balance, 0)
+        XCTAssertEqual(short.shortfall, 10)
+        XCTAssertEqual(short.delta, 70)
         let debit = try XCTUnwrap(CardEffect(balance: 0, amount: 10, direction: .outgoing, replacing: -30))
         XCTAssertEqual(debit.balance, 20)
         XCTAssertEqual(debit.delta, -10)
+    }
+
+    func testReversingSpentIncomeInEitherOrderAndMovingItToAnotherCard() throws {
+        let income = try XCTUnwrap(CardEffect(balance: 0, amount: 100_000, direction: .incoming))
+        let expense = try XCTUnwrap(CardEffect(balance: income.balance, amount: 80_000, direction: .outgoing))
+        for first in [income, expense] {
+            let reversal = try XCTUnwrap(CardEffect.undo(first.delta, balance: expense.balance, corrected: false))
+            let incomeFirst = first.delta > 0
+            XCTAssertEqual(reversal.balance, incomeFirst ? 0 : 100_000)
+            XCTAssertEqual(reversal.shortfall, incomeFirst ? 80_000 : 0)
+            let second = incomeFirst ? expense : income
+            let result = try XCTUnwrap(CardEffect.undo(second.delta, balance: reversal.balance,
+                                                       shortfall: reversal.shortfall, corrected: false))
+            XCTAssertEqual(result.balance, 0)
+            XCTAssertEqual(result.shortfall, 0)
+        }
+        let moved = try XCTUnwrap(CardEffect.undo(income.delta, balance: expense.balance, corrected: false))
+        let other = try XCTUnwrap(CardEffect(balance: 5, amount: income.delta, direction: .incoming))
+        XCTAssertEqual(other.balance, 100_005)
+        let fresh = try XCTUnwrap(CardEffect(balance: moved.balance, amount: 10, direction: .incoming,
+                                             shortfall: moved.shortfall))
+        XCTAssertEqual(fresh.balance, 10)
+        XCTAssertEqual(fresh.shortfall, 80_000)
+        let restored = try XCTUnwrap(CardEffect.undo(expense.delta, balance: fresh.balance,
+                                                     shortfall: fresh.shortfall, corrected: false))
+        XCTAssertEqual(restored.balance, 10)
+        XCTAssertEqual(restored.shortfall, 0)
     }
 
     func testCardEffectRecordsOnlyWhatWasDebitedAndRespectsCorrections() throws {
@@ -87,12 +129,12 @@ final class EntryTests: XCTestCase {
         XCTAssertTrue(payment.notEnough)
         XCTAssertEqual(payment.balance, 0)
         XCTAssertEqual(payment.delta, -30)
-        XCTAssertEqual(CardEffect.undo(payment.delta, balance: 5, corrected: false), 35)
+        XCTAssertEqual(CardEffect.undo(payment.delta, balance: 5, corrected: false)?.balance, 35)
         XCTAssertNil(CardEffect.undo(payment.delta, balance: 5, corrected: true))
         let credit = try XCTUnwrap(CardEffect(balance: 30, amount: 50, direction: .incoming))
         XCTAssertFalse(credit.notEnough)
         XCTAssertEqual(credit.balance, 80)
-        XCTAssertEqual(CardEffect.undo(credit.delta, balance: 80, corrected: false), 30)
+        XCTAssertEqual(CardEffect.undo(credit.delta, balance: 80, corrected: false)?.balance, 30)
         let exact = try XCTUnwrap(CardEffect(balance: 30, amount: 30, direction: .outgoing))
         XCTAssertFalse(exact.notEnough)
         XCTAssertEqual(exact.balance, 0)

@@ -10,6 +10,7 @@ final class StoredAsset {
     var name: String
     var isAutomatic: Bool
     var amount: Int64 = 0
+    var shortfall: Int64 = 0
     var updatedAt: Date?
     var holdingsData: Data?
     var usesGoldTrades: Bool = false
@@ -47,4 +48,5 @@ struct AssetSnapshot: Identifiable, Hashable {
     let priceDate: Date?
     let goldKind: GoldKind?
     let usesGoldTrades: Bool
+    let goldPositions: [GoldPosition]
 }

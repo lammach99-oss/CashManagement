@@ -22,10 +22,11 @@ enum EntryWarning: Equatable {
 }
 
 enum EntryError: LocalizedError {
-    case invalidDate, unavailable, category, categoryName, confirm
+    case amount, invalidDate, unavailable, category, categoryName, confirm
 
     var errorDescription: String? {
         switch self {
+        case .amount: return "Hãy nhập số tiền từ 1 đến \(LedgerFormat.unsignedAmount(Portfolio.maximumAmount))."
         case .invalidDate: return "Ngày giao dịch không được ở tương lai."
         case .unavailable: return "Không thể sửa giao dịch này."
         case .category: return "Danh mục không phù hợp. Hãy chọn lại."
@@ -109,44 +110,45 @@ enum EntryStore {
 
     private static func bankMatch(date: Date, amount: Int64, direction: Direction,
                                   in context: ModelContext) throws -> StoredNotice? {
-        try near(date, amount: amount, direction: direction, in: context).first {
-            !$0.isManual && $0.reviewReason == nil
-        }
-    }
-
-    /// Each manual entry can explain only one bank notice, so a second equal payment still counts.
-    static func explainsNotice(_ notice: StoredNotice?, date: Date, amount: Int64, direction: Direction,
-                               without removed: StoredNotice? = nil, in context: ModelContext) throws -> Bool {
-        let rows = try near(date, amount: amount, direction: direction, in: context)
-        let entries = rows.filter { $0.isManual && $0 !== removed }.count
-        let claimed = rows.filter { $0.matchesEntry && $0.possibleDuplicate && $0 !== notice }.count
-        return entries > claimed
-    }
-
-    /// Once its manual entry is gone or changed, a bank notice must count again.
-    static func releaseNotices(date: Date, amount: Int64?, direction: String?,
-                               without removed: StoredNotice? = nil, in context: ModelContext) throws {
-        guard let amount, let direction = direction.flatMap(Direction.init(rawValue:)) else { return }
-        for notice in try near(date, amount: amount, direction: direction, in: context)
-        where notice.matchesEntry && notice.possibleDuplicate {
-            if try !explainsNotice(notice, date: notice.receivedAt, amount: amount, direction: direction,
-                                   without: removed, in: context) {
-                notice.matchesEntry = false
-                notice.possibleDuplicate = false
-            }
-        }
-    }
-
-    private static func near(_ date: Date, amount: Int64, direction: Direction,
-                             in context: ModelContext) throws -> [StoredNotice] {
         let start = date.addingTimeInterval(-DuplicateRule.manualWindow)
         let end = date.addingTimeInterval(DuplicateRule.manualWindow)
         return try context.fetch(FetchDescriptor<StoredNotice>(predicate: #Predicate {
             $0.receivedAt >= start && $0.receivedAt <= end && $0.processed && $0.amount == amount
-        }, sortBy: [SortDescriptor(\.receivedAt, order: .reverse)])).filter {
-            DuplicateRule.manualMatch(date: date, amount: amount, direction: direction, otherDate: $0.receivedAt,
-                                      otherAmount: $0.amount, otherDirection: $0.direction.flatMap(Direction.init(rawValue:)))
+        }, sortBy: [SortDescriptor(\.receivedAt, order: .reverse)])).first {
+            !$0.isManual && $0.reviewReason == nil && $0.direction == direction.rawValue
         }
+    }
+
+    static func match(_ notice: StoredNotice, amount: Int64, direction: Direction,
+                      excluding removed: StoredNotice? = nil, in context: ModelContext) throws {
+        // A nearby entry can already be claimed by a notice outside this notice's window.
+        let rows = try context.fetch(FetchDescriptor<StoredNotice>(predicate: #Predicate {
+            $0.processed && $0.amount == amount
+        }))
+        var entries = [String: Date]()
+        var claims = [String: StoredNotice]()
+        for row in rows where row !== removed && row !== notice && row.direction == direction.rawValue {
+            if row.isManual, let id = row.syncID { entries[id] = row.receivedAt }
+            if let id = row.matchedEntryID { claims[id] = row }
+        }
+        let path = DuplicateRule.matchPath(for: notice.receivedAt, entries: entries, claims: claims.mapValues(\.receivedAt))
+        for (old, new) in zip(path, path.dropFirst()) {
+            claims[old]?.matchedEntryID = new
+        }
+        notice.matchedEntryID = path.first
+        notice.possibleDuplicate = !path.isEmpty
+    }
+
+    static func releaseNotice(for entry: StoredNotice, replacing draft: EntryDraft? = nil,
+                              in context: ModelContext) throws {
+        guard let id = entry.syncID else { return }
+        let query = FetchDescriptor<StoredNotice>(predicate: #Predicate { $0.matchedEntryID == id })
+        guard let notice = try context.fetch(query).first, let amount = notice.amount,
+              let direction = notice.direction.flatMap(Direction.init(rawValue:)) else { return }
+        if let draft, DuplicateRule.manualMatch(date: notice.receivedAt, amount: amount, direction: direction,
+                                                otherDate: draft.date, otherAmount: draft.amount,
+                                                otherDirection: draft.direction) { return }
+        try match(notice, amount: amount, direction: direction, excluding: entry, in: context)
     }
 
     private struct Change {
@@ -154,14 +156,14 @@ enum EntryStore {
         let amount: Int64
         let category: SpendingCategory?
         let card: StoredAsset?
-        var restore: (card: StoredAsset, balance: Int64)?
+        var restore: (card: StoredAsset, balance: Int64, shortfall: Int64)?
         var effect: CardEffect?
         var warnings: [EntryWarning] = []
     }
 
     private static func prepare(_ draft: EntryDraft, editing id: PersistentIdentifier?,
                                 in context: ModelContext) throws -> Change {
-        guard let amount = draft.amount, amount > 0 else { throw AssetError.invalidAmount }
+        guard let amount = draft.amount, (1...Portfolio.maximumAmount).contains(amount) else { throw EntryError.amount }
         guard draft.date <= Date() else { throw EntryError.invalidDate }
         let row = try id.map { try editable($0, in: context) }
         let category = try resolveCategory(draft.categoryID, direction: draft.direction, in: context)
@@ -189,6 +191,7 @@ enum EntryStore {
         let bank = card.isAutomatic ? try AssetStore.bankBalance(in: context) : nil
         let balance: Int64
         var previous: Int64 = 0
+        var shortfall = card.shortfall
         if let row, row.card === card {
             // Once corrected, an edit on the same card must not apply the payment a second time.
             guard !corrected(row, card: card, bank: bank) else { return change }
@@ -197,13 +200,15 @@ enum EntryStore {
             balance = card.amount
         } else if let bank, card.updatedAt.map({ $0 <= bank.date }) ?? true {
             balance = bank.amount
+            shortfall = 0
         } else {
             balance = card.amount
         }
-        guard let effect = CardEffect(balance: balance, amount: amount, direction: draft.direction, replacing: previous)
+        guard let effect = CardEffect(balance: balance, amount: amount, direction: draft.direction, replacing: previous,
+                                      shortfall: shortfall)
         else { throw AssetError.invalidAmount }
         if effect.notEnough {
-            let available = CardEffect.undo(previous, balance: balance, corrected: false) ?? balance
+            let available = CardEffect.undo(previous, balance: balance, shortfall: shortfall, corrected: false)?.balance ?? balance
             change.warnings.append(.notEnough(card: card.name, balance: available))
         }
         change.effect = effect
@@ -216,17 +221,18 @@ enum EntryStore {
     }
 
     private static func restoration(for row: StoredNotice, in context: ModelContext) throws
-        -> (card: StoredAsset, balance: Int64)? {
+        -> (card: StoredAsset, balance: Int64, shortfall: Int64)? {
         guard let card = row.card, row.cardDelta != 0 else { return nil }
         let bank = card.isAutomatic ? try AssetStore.bankBalance(in: context) : nil
-        guard let original = CardEffect.undo(row.cardDelta, balance: card.amount,
+        guard let original = CardEffect.undo(row.cardDelta, balance: card.amount, shortfall: card.shortfall,
                                              corrected: corrected(row, card: card, bank: bank)) else { return nil }
-        return (card, original)
+        return (card, original.balance, original.shortfall)
     }
 
     static func undo(_ row: StoredNotice, in context: ModelContext) throws {
         if let restore = try restoration(for: row, in: context) {
             restore.card.amount = restore.balance
+            restore.card.shortfall = restore.shortfall
             restore.card.updatedAt = Date()
         }
     }
@@ -237,23 +243,29 @@ enum EntryStore {
     }
 
     @discardableResult
-    static func save(_ draft: EntryDraft, editing id: PersistentIdentifier?, acceptingWarnings: Bool,
+    static func save(_ draft: EntryDraft, editing id: PersistentIdentifier?, accepting: [EntryWarning],
                      in context: ModelContext) throws -> PersistentIdentifier {
         let change = try prepare(draft, editing: id, in: context)
-        guard acceptingWarnings || change.warnings.isEmpty else { throw EntryError.confirm }
+        guard change.warnings.allSatisfy({ accepting.contains($0) }) else { throw EntryError.confirm }
         let preference = try context.fetch(FetchDescriptor<EntryPreference>()).first ?? EntryPreference()
         let row = change.record ?? StoredNotice(manualAt: draft.date)
+        // Finish all throwing reads before changing the preference, card or entry.
+        if let existing = change.record, existing.isManual {
+            try releaseNotice(for: existing, replacing: draft, in: context)
+        }
+        if row.syncID == nil { row.syncID = UUID().uuidString }
         if change.record == nil { context.insert(row) }
         if preference.modelContext == nil { context.insert(preference) }
         preference.lastCard = change.card
-        let previous = row.isManual ? (date: row.receivedAt, amount: row.amount, direction: row.direction) : nil
         let now = Date()
         if let restore = change.restore {
             restore.card.amount = restore.balance
+            restore.card.shortfall = restore.shortfall
             restore.card.updatedAt = now
         }
         if let card = change.card, let effect = change.effect {
             card.amount = effect.balance
+            card.shortfall = effect.shortfall
             card.updatedAt = now
         }
         if change.card == nil || change.effect != nil {
@@ -270,9 +282,6 @@ enum EntryStore {
         row.processed = true
         row.reviewReason = nil
         row.possibleDuplicate = false
-        if let previous {
-            try releaseNotices(date: previous.date, amount: previous.amount, direction: previous.direction, in: context)
-        }
         try commit(in: context)
         return row.persistentModelID
     }
@@ -281,7 +290,7 @@ enum EntryStore {
         let row = try record(id, in: context)
         guard row.possibleDuplicate else { return }
         row.possibleDuplicate = false
-        row.matchesEntry = false
+        row.matchedEntryID = nil
         try commit(in: context)
     }
 
