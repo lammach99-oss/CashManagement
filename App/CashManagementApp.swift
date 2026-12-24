@@ -53,6 +53,7 @@ private struct StoreRoot: View {
     private func open() {
         do {
             container = try NoticeStore.container()
+            _ = SheetSync.shared
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription

@@ -31,6 +31,30 @@ final class SheetTests: XCTestCase {
         XCTAssertEqual(SheetNotice.redact("001‑23  456.7890 - abc\n123.456"), "••••7890 - abc\n123.456")
     }
 
+    func testSnapshotEncodesPhoneTimeZone() throws {
+        let snapshot = SheetPayload(token: "sample", notices: [], assets: [], deletedIDs: [],
+                                    timeZone: "America/Los_Angeles")
+        let data = try JSONEncoder().encode(snapshot)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(json["timeZone"] as? String, "America/Los_Angeles")
+    }
+
+    func testExportRemovesInlineBalanceAndAccountFieldsOnly() throws {
+        let item = LedgerItem(id: "a", date: Date(), direction: .outgoing, amount: 125,
+                              needsReview: false, possibleDuplicate: false)
+        for (memo, expected) in [
+            ("Thanh toán. Số dư: VND 12,345,678", "Thanh toán."),
+            ("Gửi tÀi KhOẢn： 12345678\nNhận Tk: 9876543210", "Gửi\nNhận"),
+            ("Gửi TK: 123456 khi mua số dưa", "Gửi khi mua số dưa"),
+            ("mua số dưa", "mua số dưa")
+        ] {
+            let row = SheetNotice(id: "a", bank: "Techcombank", item: item, memo: memo)
+            let data = try JSONEncoder().encode(row)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(json["memo"] as? String, expected)
+        }
+    }
+
     func testSnapshotContainsOnlyAllowedFields() throws {
         let date = Date(timeIntervalSince1970: 123)
         func row(_ id: String, review: Bool = false, duplicate: Bool = false) -> SheetNotice {
@@ -44,7 +68,7 @@ final class SheetTests: XCTestCase {
         ], deletedIDs: ["d"])
         let data = try JSONEncoder().encode(snapshot)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        XCTAssertEqual(Set(json.keys), ["token", "notices", "assets", "deletedIDs"])
+        XCTAssertEqual(Set(json.keys), ["token", "notices", "assets", "deletedIDs", "timeZone"])
         XCTAssertEqual(json["deletedIDs"] as? [String], ["d"])
         let rows = try XCTUnwrap(json["notices"] as? [[String: Any]])
         XCTAssertEqual(Set(rows[0].keys), ["id", "time", "bank", "direction", "amount", "memo", "status"])

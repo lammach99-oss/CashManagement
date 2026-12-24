@@ -14,16 +14,25 @@ class Sheet {
     this.rows = [];
     this.charts = [];
     this.capacity = 20;
+    this.writes = [];
+    this.formats = [];
+    this.deletions = [];
   }
   getSheetId() { return this.id; }
   getLastRow() { return this.rows.length; }
   getMaxRows() { return this.capacity; }
+  getMaxColumns() { return 26; }
   insertRowsAfter(after, count) { this.capacity += count; }
   hideColumns(column) { this.hidden = column; }
   setFrozenRows() {}
   setColumnWidth() {}
   clearContents() { this.rows.length = 0; }
-  deleteRow(row) { this.rows.splice(row - 1, 1); this.capacity--; }
+  deleteRow(row) { this.deleteRows(row, 1); }
+  deleteRows(row, count) {
+    this.deletions.push([row, count]);
+    this.rows.splice(row - 1, count);
+    this.capacity -= count;
+  }
   getCharts() { return this.charts; }
   insertChart(chart) { this.charts.push(chart); }
   newChart() {
@@ -35,11 +44,18 @@ class Sheet {
   }
   getRange(row, column, height = 1, width = 1) {
     assert.ok(height > 0 && row + height - 1 <= this.capacity);
-    const rows = this.rows;
+    const { rows, writes, formats } = this;
     return {
       getValues: () => Array.from({ length: height }, (_, i) =>
         Array.from({ length: width }, (_, j) => rows[row - 1 + i]?.[column - 1 + j] ?? '')),
+      clearContent() {
+        for (const line of rows.slice(row - 1, row - 1 + height)) {
+          if (line) line.fill('', column - 1, column - 1 + width);
+        }
+        return this;
+      },
       setValues(values) {
+        writes.push([row, column, height, width]);
         assert.equal(values.length, height);
         values.forEach((line, i) => {
           assert.equal(line.length, width);
@@ -48,12 +64,19 @@ class Sheet {
         });
         return this;
       },
-      setNumberFormat() { return this; }, setFontWeight() { return this; }
+      setNumberFormat(format) {
+        for (let i = row - 1; i < row - 1 + height; i++) {
+          const line = formats[i] ??= [];
+          for (let j = column - 1; j < column - 1 + width; j++) line[j] = format;
+        }
+        return this;
+      },
+      setFontWeight() { return this; }
     };
   }
 }
 
-function setup() {
+function setup(now) {
   let sequence = 0;
   const sheets = [];
   const book = {
@@ -77,7 +100,9 @@ function setup() {
   };
   let locked = false;
   const app = {
-    Date,
+    Date: now === undefined ? Date : class extends Date {
+      constructor(...args) { super(...(args.length ? args : [now])); }
+    },
     SpreadsheetApp: {
       getUi: () => ui, getActiveSpreadsheet: () => book,
       openById: id => { assert.equal(id, 'book'); return book; }, flush() {}
@@ -95,9 +120,10 @@ function setup() {
     Utilities: {
       getUuid: randomUUID,
       formatDate(date, zone, format) {
-        assert.equal(zone, 'Asia/Ho_Chi_Minh');
         assert.equal(format, 'yyyy-MM');
-        return new Date(date.getTime() + 7 * 3600000).toISOString().slice(0, 7);
+        return new Intl.DateTimeFormat('sv-SE', {
+          timeZone: zone, year: 'numeric', month: '2-digit'
+        }).format(date);
       }
     },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: text => ({
@@ -136,13 +162,141 @@ test('wrong or rotated code changes nothing and successful sync removes only the
   assert.notEqual(code(), first);
   for (const token of [null, '', 'wrong', first.split('#')[1]]) {
     const result = post({ token, notices: [notice('x')] });
-    assert.deepEqual(Object.keys(result).sort(), ['error', 'ok']);
+    assert.deepEqual(Object.keys(result).sort(), ['code', 'error', 'ok']);
+    assert.equal(result.code, 'token');
     assert.equal(result.ok, false);
     assert.equal(sheets.length, 1);
   }
   assert.ok(!app.doGet().text.includes(code()));
   sync({ token: code().split('#')[1] });
   assert.equal(sheet('Kết nối iPhone'), undefined);
+});
+
+test('an existing ledger with a changed or missing header blocks every write', () => {
+  const { app, sync, post, sheet, sheets } = setup();
+  sync({ notices: [notice('keep')] });
+  app.connectPhone();
+  const ledger = sheet('Giao dịch');
+  const header = [...ledger.rows[0]];
+  for (const column of [0, 7, null]) {
+    ledger.rows[0] = [...header];
+    if (column === null) ledger.rows.length = 0;
+    else ledger.rows[0][column] += ' ';
+    const before = structuredClone(sheets.map(tab => tab.rows));
+    const result = post({ notices: [notice('new')], deletedIDs: ['keep'],
+      assets: [{ name: 'Vàng', amount: 20, percent: 100, updated: 0 }] });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'layout');
+    assert.deepEqual(sheets.map(tab => tab.rows), before);
+  }
+});
+
+test('failures distinguish busy, token, malformed data and write errors', () => {
+  const { app, post, book } = setup();
+  const lock = app.LockService.getScriptLock();
+  lock.tryLock();
+  assert.equal(JSON.parse(app.doPost({}).text).code, 'busy');
+  lock.releaseLock();
+  assert.equal(post({ token: 'wrong' }).code, 'token');
+  assert.equal(JSON.parse(app.doPost({ postData: { contents: '{' } }).text).code, 'data');
+  assert.equal(post({ notices: [null] }).code, 'data');
+  assert.equal(post({ assets: [{}] }).code, 'data');
+  book.insertSheet = () => { throw new Error('unavailable'); };
+  assert.equal(post().code, 'write');
+});
+
+test('ledger writes only changed runs and appends new IDs together', () => {
+  const { sync, sheet } = setup();
+  const notices = ['a', 'b', 'c', 'd', 'e'].map(id => notice(id, 100, { memo: '=literal' }));
+  sync({ notices });
+  const ledger = sheet('Giao dịch');
+  ledger.rows[0][8] = 'extra';
+  ledger.rows[1][6] = '=literal'; // Sheets can strip the escape apostrophe on read.
+  ledger.writes.length = 0;
+  sync({ notices });
+  assert.deepEqual(ledger.writes, []);
+  notices[1].amount++;
+  notices[2].time += 1000;
+  notices[4].bank = 'new';
+  notices.push(notice('f'), notice('g'));
+  sync({ notices });
+  assert.deepEqual(ledger.writes, [[3, 1, 2, 8], [6, 1, 1, 8], [7, 1, 2, 8]]);
+  assert.equal(ledger.rows[0][8], 'extra');
+});
+
+test('deletion rechecks IDs and deletes matching runs from the bottom', () => {
+  const { sync, sheet } = setup();
+  sync({ notices: ['a', 'b', 'c', 'd', 'e'].map(id => notice(id)) });
+  const ledger = sheet('Giao dịch');
+  const range = ledger.getRange.bind(ledger);
+  ledger.getRange = (row, column, height, width) => {
+    const result = range(row, column, height, width);
+    if (row === 2 && width === 8) {
+      const read = result.getValues;
+      result.getValues = () => {
+        const snapshot = read();
+        ledger.rows[3][0] = 'replacement';
+        ledger.getRange = range;
+        return snapshot;
+      };
+    }
+    return result;
+  };
+  sync({ deletedIDs: ['a', 'b', 'c', 'd', 'e'] });
+  assert.deepEqual(ledger.deletions, [[5, 2], [2, 2]]);
+  assert.deepEqual(ledger.rows.slice(1).map(row => row[0]), ['replacement']);
+});
+
+test('reports ignore copied IDs and manual rows even with counted status', () => {
+  const { sync, sheet } = setup();
+  sync({ notices: [notice('one', 70)] });
+  const ledger = sheet('Giao dịch');
+  const row = ledger.rows[1];
+  ledger.rows.push([...row], ['', ...row.slice(1)]);
+  sync({});
+  const totals = sheet('Báo cáo').rows[1];
+  for (const column of [1, 6, 11]) assert.equal(totals[column], 70);
+  assert.equal(ledger.rows.length, 4);
+});
+
+test('refresh clears stale report and asset values only inside managed ranges', () => {
+  const { sync, sheet } = setup();
+  const assets = [{ name: 'Vàng', amount: 20, percent: 100, updated: 0 }];
+  sync({ notices: [notice('a')], assets });
+  const report = sheet('Báo cáo');
+  const portfolio = sheet('Tài sản');
+  report.rows[14] = Array(19).fill('=1+1');
+  portfolio.rows[5] = Array(5).fill('note');
+  sync({ deletedIDs: ['a'], assets });
+  assert.deepEqual(report.rows[14], [
+    '', '', '', '', '=1+1', '', '', '', '', '=1+1', '', '', '', '', '=1+1', '', '', '', '=1+1'
+  ]);
+  assert.deepEqual(portfolio.rows[5], ['', '', '', '', 'note']);
+});
+
+test('report periods stay text and all three money columns have money format', () => {
+  const { sync, sheet } = setup();
+  sync({ notices: [notice('a')] });
+  const formats = sheet('Báo cáo').formats[1];
+  for (const start of [0, 5, 10]) {
+    assert.deepEqual(formats.slice(start, start + 4), ['@', '#,##0', '#,##0', '#,##0']);
+  }
+});
+
+test('phone time zone sets all periods and chart months, invalid or missing zones use the book', () => {
+  const { sync, sheet } = setup(Date.parse('2025-12-31T17:00:00Z'));
+  sync({ notices: [notice('boundary')], timeZone: 'America/Los_Angeles' });
+  const report = sheet('Báo cáo');
+  const periods = () => [0, 5, 10].map(column => report.rows[1][column]);
+  const chart = () => report.charts[0].source.getValues();
+  assert.deepEqual(periods(), ['12/2025', 'Q4/2025', '2025']);
+  assert.equal(chart()[1][0], '01/2025');
+  assert.deepEqual(chart()[12], ['12/2025', 100, 0]);
+  for (const timeZone of ['Invalid/Place', '+01:00', 123, undefined]) {
+    sync({ timeZone });
+    assert.deepEqual(periods(), ['01/2026', 'Q1/2026', '2026']);
+    assert.deepEqual(chart()[12], ['01/2026', 100, 0]);
+  }
 });
 
 test('upserts follow sorted IDs, preserve extra columns and manual rows, delete whole rows only by ID', () => {

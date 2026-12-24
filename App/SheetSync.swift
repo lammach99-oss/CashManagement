@@ -5,8 +5,10 @@ import Security
 import SwiftData
 import UIKit
 
+private let sheetTimeout: TimeInterval = 60
+
 enum SheetSyncError: LocalizedError {
-    case invalidCode, busy, keychain, localData, network, access, response, refused
+    case invalidCode, busy, keychain, localData, network, access, response, refused(String?)
 
     var errorDescription: String? {
         switch self {
@@ -17,7 +19,15 @@ enum SheetSyncError: LocalizedError {
         case .network: return "Không kết nối được Google Sheet. Hãy thử lại."
         case .access: return "Hãy đặt quyền truy cập ứng dụng web thành “Bất kỳ ai”."
         case .response: return "Phản hồi không hợp lệ. Hãy kiểm tra URL và quyền “Bất kỳ ai”."
-        case .refused: return "Google Sheet từ chối đồng bộ. Hãy kiểm tra mã kết nối và tập lệnh."
+        case .refused(let code):
+            switch code {
+            case "layout": return "Cột A đến H của trang Giao dịch đã bị đổi. Hãy đưa về như cũ rồi đồng bộ lại."
+            case "token": return "Mã kết nối không còn đúng. Hãy tạo mã mới trong Google Sheet rồi kết nối lại."
+            case "busy": return "Google Sheet đang bận. Hãy thử lại sau."
+            case "data": return "Dữ liệu đồng bộ không hợp lệ."
+            case "write": return "Không ghi được vào Google Sheet. Hãy thử lại sau."
+            default: return "Google Sheet từ chối đồng bộ. Hãy kiểm tra mã kết nối và tập lệnh."
+            }
         }
     }
 }
@@ -52,10 +62,7 @@ enum SheetSyncError: LocalizedError {
         restore()
         let center = NotificationCenter.default
         _ = center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-            Task { @MainActor in
-                if self.connection == nil && self.session == nil { self.restore() }
-                await self.sync()
-            }
+            Task { @MainActor in await self.sync() }
         }
         for name in [NoticeStore.didChange, AssetStore.didChange] {
             _ = center.addObserver(forName: name, object: nil, queue: .main) { _ in
@@ -114,13 +121,14 @@ enum SheetSyncError: LocalizedError {
             pending = true
             return
         }
+        if connection == nil { restore() }
         guard let connection else { return }
         try? await send(to: connection)
     }
 
     // Give Shortcuts a brief head start on the upload. Never wait for a network timeout.
     func syncAfterCapture() async {
-        guard connection != nil || session != nil else { return }
+        guard status != .disconnected else { return }
         let grace = Task { try await Task.sleep(for: .seconds(2)) }
         Task {
             await sync()
@@ -132,8 +140,8 @@ enum SheetSyncError: LocalizedError {
     private func send(to target: SheetConnection) async throws {
         debounce?.cancel()
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 15
-        config.timeoutIntervalForResource = 15
+        config.timeoutIntervalForRequest = sheetTimeout
+        config.timeoutIntervalForResource = sheetTimeout
         let client = URLSession(configuration: config)
         session = client
         status = .syncing
@@ -156,13 +164,6 @@ enum SheetSyncError: LocalizedError {
             connection = target
             spreadsheetName = name
             lastSuccess = date
-            if !payload.deletedIDs.isEmpty {
-                let sent = Set(payload.deletedIDs)
-                for row in try context.fetch(FetchDescriptor<PendingSheetDeletion>()) where sent.contains(row.syncID) {
-                    context.delete(row)
-                }
-                try save(context)
-            }
             status = .idle
         } catch {
             let failure = error as? SheetSyncError ?? .localData
@@ -176,6 +177,7 @@ enum SheetSyncError: LocalizedError {
     private func snapshot(in context: ModelContext, token: String) throws -> SheetPayload {
         let records = try context.fetch(FetchDescriptor<StoredNotice>(sortBy: [SortDescriptor(\.receivedAt)]))
         let assets = try AssetStore.sheetAssets(in: context)
+        // Keep sending every deletion, including when switching spreadsheets.
         let deleted = try context.fetch(FetchDescriptor<PendingSheetDeletion>()).map(\.syncID)
         let rows = records.map { record in
             let id = record.syncID ?? UUID().uuidString
@@ -184,7 +186,8 @@ enum SheetSyncError: LocalizedError {
             return SheetNotice(id: id, bank: notice.sourceName, item: notice.ledgerItem, memo: notice.memo)
         }
         try save(context)
-        return SheetPayload(token: token, notices: rows, assets: assets, deletedIDs: deleted)
+        return SheetPayload(token: token, notices: rows, assets: assets, deletedIDs: deleted,
+                            timeZone: LedgerFormat.calendar.timeZone.identifier)
     }
 
     private func save(_ context: ModelContext) throws {
@@ -196,11 +199,12 @@ enum SheetSyncError: LocalizedError {
 
     private struct Reply: Decodable {
         let ok: Bool
+        let code: String?
         let spreadsheetName: String?
     }
 
     private func post(_ payload: SheetPayload, to url: URL, using client: URLSession) async throws -> String {
-        var request = URLRequest(url: url, timeoutInterval: 15)
+        var request = URLRequest(url: url, timeoutInterval: sheetTimeout)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(payload)
@@ -217,7 +221,7 @@ enum SheetSyncError: LocalizedError {
         }
         guard (200..<300).contains(response.statusCode),
               let reply = try? JSONDecoder().decode(Reply.self, from: result.0) else { throw SheetSyncError.response }
-        guard reply.ok, let name = reply.spreadsheetName else { throw SheetSyncError.refused }
+        guard reply.ok, let name = reply.spreadsheetName else { throw SheetSyncError.refused(reply.code) }
         return name
     }
 }
@@ -227,7 +231,7 @@ private final class SheetRedirect: NSObject, URLSessionTaskDelegate {
                     newRequest request: URLRequest) async -> URLRequest? {
         guard let url = request.url, url.scheme == "https", url.host == "script.googleusercontent.com",
               url.user == nil, url.password == nil, url.port == nil || url.port == 443 else { return nil }
-        return URLRequest(url: url, timeoutInterval: 15) // Fetch the reply without replaying the POST.
+        return URLRequest(url: url, timeoutInterval: sheetTimeout) // Fetch the reply without replaying the POST.
     }
 }
 
@@ -236,6 +240,9 @@ private struct SavedSheet: Codable {
     let name: String
     let date: Date
 
+    // A keychain item can survive uninstall. Only this installation can opt in.
+    private static let connectedKey = "CashManagement.GoogleSheet.connected"
+
     private static var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: "CashManagement.GoogleSheet",
@@ -243,6 +250,7 @@ private struct SavedSheet: Codable {
     }
 
     static func read() throws -> SavedSheet? {
+        guard UserDefaults.standard.bool(forKey: connectedKey) else { return nil }
         var search = query
         search[kSecReturnData as String] = true
         var result: CFTypeRef?
@@ -264,10 +272,12 @@ private struct SavedSheet: Codable {
             status = SecItemAdd(item as CFDictionary, nil)
         }
         guard status == errSecSuccess else { throw SheetSyncError.keychain }
+        UserDefaults.standard.set(true, forKey: Self.connectedKey)
     }
 
     static func remove() throws {
         let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw SheetSyncError.keychain }
+        UserDefaults.standard.removeObject(forKey: connectedKey)
     }
 }

@@ -24,12 +24,15 @@ public struct SheetPayload: Encodable {
     private let notices: [SheetNotice]
     private let assets: [SheetAsset]
     public let deletedIDs: [String]
+    private let timeZone: String
 
-    public init(token: String, notices: [SheetNotice], assets: [SheetAsset], deletedIDs: [String]) {
+    public init(token: String, notices: [SheetNotice], assets: [SheetAsset], deletedIDs: [String],
+                timeZone: String = TimeZone.current.identifier) {
         self.token = token
         self.notices = notices
         self.assets = assets
         self.deletedIDs = deletedIDs
+        self.timeZone = timeZone
     }
 }
 
@@ -52,9 +55,12 @@ public struct SheetNotice: Encodable {
         amount = review ? nil : item.amount
         // Older parsers can leave differently capitalized balance labels in the memo.
         self.memo = review ? nil : memo.map { text in
-            let lines = text.split(whereSeparator: \.isNewline).filter {
-                String($0).range(of: #"(?i)^\s*(?:số\s+dư|tài\s+khoản|tk)\b"#, options: .regularExpression) == nil
-            }
+            let label = #"(?i)\s*\b(?:số\s+dư|tài\s+khoản|tk)\b\s*[:：]?\s*"#
+            // Keep text after a numeric value. For malformed fields, omit the rest of that line.
+            let value = #"(?:[+\-−]?\s*(?:VN[DĐ]\s*)?\d(?:[\d.,\s-]*\d)?\b(?:\s*VN[DĐ]\b)?|.*)"#
+            let lines = text.precomposedStringWithCanonicalMapping.split(whereSeparator: \.isNewline).map {
+                String($0).replacingOccurrences(of: label + value, with: "", options: .regularExpression)
+            }.filter { !$0.isEmpty }
             return Self.redact(lines.joined(separator: "\n"))
         }
         status = review ? "Cần xem lại" : (item.possibleDuplicate ? "Có thể trùng" : "Đã tính")

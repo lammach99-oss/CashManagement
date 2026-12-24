@@ -52,7 +52,6 @@ enum NoticeStore {
             let container = try openStore(at: folder.appendingPathComponent("notices.store"))
             try protectStoreFiles()
             cached = container
-            _ = SheetSync.shared
             return container
         } catch {
             throw NoticeError.openStore

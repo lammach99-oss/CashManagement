@@ -76,26 +76,46 @@ function json_(result) {
 }
 
 function doPost(event) {
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(5000)) return json_({ ok: false, error: 'Đang đồng bộ. Hãy thử lại.' });
+  let lock, locked;
   try {
-    const data = JSON.parse(event.postData.contents);
+    lock = LockService.getScriptLock();
+    locked = lock.tryLock(5000);
+    if (!locked) return json_({ ok: false, code: 'busy', error: 'Đang đồng bộ. Hãy thử lại.' });
+    const invalid = () => json_({ ok: false, code: 'data', error: 'Dữ liệu không hợp lệ.' });
+    let data;
+    try { data = JSON.parse(event.postData.contents); } catch (_) { return invalid(); }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return invalid();
     const props = PropertiesService.getScriptProperties();
     if (!data.token || data.token !== props.getProperty('token')) {
-      return json_({ ok: false, error: 'Mã kết nối không đúng.' });
+      return json_({ ok: false, code: 'token', error: 'Mã kết nối không đúng.' });
     }
     if (![data.notices, data.assets, data.deletedIDs].every(Array.isArray) ||
-        !data.notices.every(n => typeof n.id === 'string' && n.id && Number.isFinite(n.time) &&
+        !data.deletedIDs.every(id => typeof id === 'string') ||
+        !data.notices.every(n => n && typeof n.id === 'string' && n.id && Number.isFinite(n.time) &&
           (n.status === 'Cần xem lại' || Number.isFinite(n.amount))) ||
-        !data.assets.every(a => [a.amount, a.percent, a.updated].every(Number.isFinite))) {
-      return json_({ ok: false, error: 'Dữ liệu không hợp lệ.' });
+        !data.assets.every(a => a && [a.amount, a.percent, a.updated].every(Number.isFinite))) {
+      return invalid();
     }
 
     // Ứng dụng web không có bảng tính đang mở như khi chạy từ trình đơn.
     const book = SpreadsheetApp.openById(props.getProperty('book'));
-    const ledger = ownedSheet_(book, props, LEDGER);
+    const header = ['Mã', 'Ngày giờ', 'Ngân hàng', 'Loại', 'Tiền vào', 'Tiền ra', 'Nội dung', 'Trạng thái'];
+    let ledger = findSheet_(book, props, LEDGER);
+    if (ledger) {
+      if (ledger.getMaxColumns() < 8 ||
+          !ledger.getRange(1, 1, 1, 8).getValues()[0].every((value, i) => value === header[i])) {
+        return json_({ ok: false, code: 'layout', error: 'Cột A đến H của trang Giao dịch đã bị đổi.' });
+      }
+    } else {
+      ledger = ownedSheet_(book, props, LEDGER);
+      ledger.getRange(1, 1, 1, 8).setValues([header]).setFontWeight('bold');
+      ledger.setFrozenRows(1);
+      ledger.hideColumns(1);
+      ledger.setColumnWidth(2, 160);
+    }
     updateLedger_(ledger, data.notices, data.deletedIDs);
-    writeReport_(ownedSheet_(book, props, REPORT), ledgerRows_(ledger), book.getSpreadsheetTimeZone());
+    const zone = reportZone_(data.timeZone, book.getSpreadsheetTimeZone());
+    writeReport_(ownedSheet_(book, props, REPORT), ledgerRows_(ledger), zone);
     if (data.assets.length) writeAssets_(ownedSheet_(book, props, ASSETS), data.assets);
     SpreadsheetApp.flush();
     const setup = findSheet_(book, props, SETUP);
@@ -105,9 +125,9 @@ function doPost(event) {
     }
     return json_({ ok: true, spreadsheetName: book.getName() });
   } catch (_) {
-    return json_({ ok: false, error: 'Không cập nhật được bảng tính.' });
+    return json_({ ok: false, code: 'write', error: 'Không cập nhật được bảng tính.' });
   } finally {
-    lock.releaseLock();
+    if (locked) lock.releaseLock();
   }
 }
 
@@ -126,22 +146,32 @@ function ledgerRows_(sheet) {
   return count > 0 ? sheet.getRange(2, 1, count, 8).getValues() : [];
 }
 
-function updateLedger_(sheet, notices, deletedIDs) {
-  const header = ['Mã', 'Ngày giờ', 'Ngân hàng', 'Loại', 'Tiền vào', 'Tiền ra', 'Nội dung', 'Trạng thái'];
-  sheet.getRange(1, 1, 1, 8).setValues([header]).setFontWeight('bold');
-  sheet.setFrozenRows(1);
-  sheet.hideColumns(1);
-  sheet.setColumnWidth(2, 160);
+function cellValue_(value) {
+  if (value instanceof Date) return value.getTime();
+  return typeof value === 'string' ? value.replace(/^'/, '') : value;
+}
 
+function updateLedger_(sheet, notices, deletedIDs) {
   // Đọc lại mã sau mỗi lần người dùng sắp xếp. Xóa từ dưới lên để giữ đúng số dòng.
-  const rows = ledgerRows_(sheet);
+  let rows = ledgerRows_(sheet);
   const deleted = new Set(deletedIDs.filter(Boolean));
-  for (let i = rows.length - 1; i >= 0; i--) {
-    if (rows[i][0] && deleted.has(rows[i][0])) {
-      sheet.deleteRow(i + 2);
-      rows.splice(i, 1);
+  let checked = false;
+  for (let end = rows.length; end > 0;) {
+    let start = end;
+    while (start > 0 && deleted.has(cellValue_(rows[start - 1][0]))) start--;
+    if (start === end) {
+      end--;
+      continue;
     }
+    checked = true;
+    const ids = sheet.getRange(start + 2, 1, end - start, 1).getValues();
+    // Chỉ xóa đoạn cuối còn khớp. Bỏ qua dòng đã đổi mã rồi kiểm tra lại đoạn phía trên.
+    let first = end;
+    while (first > start && ids[first - start - 1][0] === rows[first - 1][0]) first--;
+    if (first < end) sheet.deleteRows(first + 2, end - first);
+    end = first - 1;
   }
+  if (checked) rows = ledgerRows_(sheet);
 
   const updates = new Map();
   for (const notice of notices) {
@@ -159,11 +189,18 @@ function updateLedger_(sheet, notices, deletedIDs) {
 
   // Chỉ ghi từng nhóm dòng liên tiếp thuộc ứng dụng, không đụng tới cột từ I trở đi.
   const changes = rows.map(row => {
-    const value = updates.get(row[0]);
-    updates.delete(row[0]);
-    return value;
-  }).concat(Array.from(updates.values()));
-  ensureRows_(sheet, changes.length + 1);
+    const id = cellValue_(row[0]);
+    const value = updates.get(id);
+    updates.delete(id);
+    if (value && value.some((cell, i) => cellValue_(cell) !== cellValue_(row[i]))) return value;
+  });
+  ensureRows_(sheet, rows.length + updates.size + 1);
+  function write(start, values) {
+    const count = values.length;
+    sheet.getRange(start + 2, 1, count, 8).setValues(values);
+    sheet.getRange(start + 2, 2, count, 1).setNumberFormat('dd/MM/yyyy HH:mm:ss');
+    sheet.getRange(start + 2, 5, count, 2).setNumberFormat('#,##0');
+  }
   for (let i = 0; i < changes.length;) {
     if (!changes[i]) {
       i++;
@@ -171,18 +208,16 @@ function updateLedger_(sheet, notices, deletedIDs) {
     }
     const start = i;
     while (i < changes.length && changes[i]) i++;
-    const count = i - start;
-    sheet.getRange(start + 2, 1, count, 8).setValues(changes.slice(start, i));
-    sheet.getRange(start + 2, 2, count, 1).setNumberFormat('dd/MM/yyyy HH:mm:ss');
-    sheet.getRange(start + 2, 5, count, 2).setNumberFormat('#,##0');
+    write(start, changes.slice(start, i));
   }
+  if (updates.size) write(rows.length, Array.from(updates.values()));
 }
 
 function writeAssets_(sheet, assets) {
   const rows = assets.map(a => [literal_(a.name), a.amount, a.percent / 100, new Date(a.updated)]);
   const total = assets.reduce((sum, a) => sum + a.amount, 0);
   rows.push(['Tổng', total, total > 0 ? 1 : 0, '']);
-  sheet.clearContents();
+  sheet.getRange(1, 1, sheet.getMaxRows(), 4).clearContent();
   ensureRows_(sheet, rows.length + 1);
   sheet.getRange(1, 1, 1, 4).setValues([['Danh mục', 'Số tiền', 'Tỷ lệ', 'Cập nhật']]).setFontWeight('bold');
   sheet.getRange(2, 1, rows.length, 4).setValues(rows);
@@ -192,6 +227,17 @@ function writeAssets_(sheet, assets) {
   sheet.getRange(2, 4, assets.length, 1).setNumberFormat('dd/MM/yyyy HH:mm:ss');
   sheet.getRange(rows.length + 1, 1, 1, 4).setFontWeight('bold');
   sheet.setFrozenRows(1);
+}
+
+function reportZone_(zone, fallback) {
+  if (typeof zone !== 'string' || !/^[A-Za-z]/.test(zone)) return fallback;
+  try {
+    // Utilities.formatDate có thể dùng GMT khi tên múi giờ không hợp lệ.
+    new Intl.DateTimeFormat('en', { timeZone: zone });
+    return zone;
+  } catch (_) {
+    return fallback;
+  }
 }
 
 function writeReport_(sheet, rows, zone) {
@@ -206,7 +252,11 @@ function writeReport_(sheet, rows, zone) {
   }
 
   // Tính cả các giao dịch cũ còn trên bảng tính khi cài lại ứng dụng.
-  for (const [, date, , , incoming, outgoing, , status] of rows) {
+  const seen = new Set();
+  for (const [rawID, date, , , incoming, outgoing, , status] of rows) {
+    const id = cellValue_(rawID);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
     if (status !== 'Đã tính' || !(date instanceof Date)) continue;
     const key = Utilities.formatDate(date, zone, 'yyyy-MM');
     const year = key.slice(0, 4);
@@ -215,7 +265,9 @@ function writeReport_(sheet, rows, zone) {
     add(years, year, incoming, outgoing);
   }
 
-  sheet.clearContents();
+  const height = sheet.getMaxRows();
+  for (const column of [1, 6, 11]) sheet.getRange(1, column, height, 4).clearContent();
+  sheet.getRange(1, 16, height, 3).clearContent();
   ensureRows_(sheet, Math.max(13, months.size + 1));
   sheet.setFrozenRows(1);
   const label = key => key.includes('-') ? key.slice(5) + '/' + key.slice(0, 4) : key;
@@ -228,7 +280,7 @@ function writeReport_(sheet, rows, zone) {
       return [label(key), incoming, outgoing, incoming - outgoing];
     });
     sheet.getRange(2, column, values.length, 1).setNumberFormat('@');
-    sheet.getRange(2, column, values.length, 3).setNumberFormat('#,##0');
+    sheet.getRange(2, column + 1, values.length, 3).setNumberFormat('#,##0');
     sheet.getRange(2, column, values.length, 4).setValues(values);
   }
   writeTable(1, 'Tháng', months);

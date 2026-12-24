@@ -15,7 +15,13 @@ Mở **Báo cáo** để xem tiền vào, tiền ra và chênh lệch theo thán
 3. Trong bảng tính, chọn **Sổ giao dịch → Kết nối iPhone**, dán URL và xác nhận. Trên iPhone, mở cùng bảng tính, sao chép cả ô **A2** của trang **Kết nối iPhone**. Trong ứng dụng, vào **Báo cáo → Google Sheet**, dán mã và kết nối. Trang chứa mã tự xóa sau lần đồng bộ đầu tiên thành công.
 4. Giữ bí mật mã và bảng tính. Nếu lộ mã, chọn **Sổ giao dịch → Tạo mã mới** rồi kết nối lại. Để dừng gửi, chọn **Ngắt kết nối** trong màn hình Google Sheet trên iPhone. Dữ liệu đã gửi vẫn còn trong bảng tính.
 
-Khi kết nối, iPhone gửi lại toàn bộ giao dịch với mã ngẫu nhiên, thời gian, ngân hàng, chiều, số tiền, nội dung đã che dãy từ 9 chữ số (chỉ giữ 4 số cuối) và trạng thái. Dòng **Cần xem lại** không gửi số tiền và nội dung. Ứng dụng không gửi tiêu đề, phụ đề, thân thông báo gốc, trường tài khoản hay số dư sau từng giao dịch. Mỗi tài sản đã có số tiền, gồm cả số dư Techcombank đang hiện trong ứng dụng, được gửi với tên, số tiền, tỷ lệ và lúc cập nhật. Chỉ giao dịch bạn xóa rõ ràng trong ứng dụng mới bị xóa khỏi bảng tính. Cài lại ứng dụng không xóa các dòng cũ và không tải dữ liệu về máy.
+Trên trang **Giao dịch**, giữ nguyên vị trí và tiêu đề các cột **A–H**, kể cả cột A ẩn chứa mã giao dịch. Nếu tiêu đề thay đổi, ứng dụng dừng đồng bộ trước khi ghi dữ liệu. Bạn có thể dùng các cột **từ I trở đi** để ghi chú hoặc đặt công thức. Khi xóa một giao dịch trong ứng dụng, lần đồng bộ tiếp theo sẽ xóa cả dòng tương ứng, kể cả ghi chú trên dòng đó. Ứng dụng bỏ qua các dòng không có mã và chỉ tính mỗi mã một lần trong báo cáo.
+
+Mỗi lần đồng bộ, iPhone gửi lại toàn bộ giao dịch với mã ngẫu nhiên, thời gian, ngân hàng, chiều, số tiền, nội dung và trạng thái. Ứng dụng loại bỏ các trường tài khoản và số dư trong nội dung, đồng thời che dãy từ 9 chữ số trở lên (chỉ giữ 4 số cuối). Dòng **Cần xem lại** không gửi số tiền và nội dung. Ứng dụng không gửi tiêu đề, phụ đề hay thân thông báo gốc. Báo cáo và biểu đồ dùng múi giờ do iPhone gửi, hoặc múi giờ của bảng tính nếu múi giờ gửi lên bị thiếu hoặc không hợp lệ.
+
+Ứng dụng gửi tên, số tiền, tỷ lệ và lúc cập nhật của từng tài sản đã có số tiền, kể cả số dư Techcombank đang hiện trong ứng dụng. Khi ví hoàn toàn trống, trang **Tài sản** giữ dữ liệu của lần cập nhật trước.
+
+iPhone lưu và gửi lại mã các giao dịch đã xóa mỗi lần đồng bộ, kể cả khi chuyển sang bảng tính khác. Sau khi cài lại ứng dụng, bạn cần kết nối lại. Các dòng cũ vẫn còn trên bảng tính và không được tải về máy.
 
 ## Tạo IPA, chụp màn hình và cài trên Windows
 
