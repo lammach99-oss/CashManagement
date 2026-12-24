@@ -21,6 +21,7 @@ struct NoticeSnapshot: Identifiable, Hashable {
     let categoryID: String?
     let categoryName: String?
     let isManual: Bool
+    let cardID: PersistentIdentifier?
     let cardName: String?
 
     init(_ record: StoredNotice) {
@@ -41,6 +42,7 @@ struct NoticeSnapshot: Identifiable, Hashable {
         categoryID = record.categoryID
         categoryName = record.categoryName
         isManual = record.isManual
+        cardID = record.card?.persistentModelID
         cardName = record.card?.name
     }
 

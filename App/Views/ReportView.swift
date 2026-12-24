@@ -353,6 +353,7 @@ struct ReportView: View {
         do {
             snapshots = try NoticeSnapshotQueries.fetchAll(in: context)
             outgoingCategories = (try? EntryStore.categories(.outgoing, in: context)) ?? Categories.builtIn
+            pruneNavigationPath()
         } catch {
             errorMessage = "Không đọc được danh sách thông báo."
         }
@@ -362,6 +363,17 @@ struct ReportView: View {
     private func deleteNotice(id: PersistentIdentifier) throws {
         try NoticeSnapshotQueries.delete(id: id, in: context)
         snapshots.removeAll { $0.id == id }
+        pruneNavigationPath()
+    }
+
+    private func pruneNavigationPath() {
+        let existingIDs = Set(snapshots.map(\.id))
+        navigationPath.removeAll { destination in
+            if case .transaction(let snapshot) = destination {
+                return !existingIDs.contains(snapshot.id)
+            }
+            return false
+        }
     }
 
     @MainActor

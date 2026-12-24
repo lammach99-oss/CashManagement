@@ -2,6 +2,7 @@ import CashCore
 import Foundation
 import Observation
 import SwiftData
+import UIKit
 
 struct QuickEntryTarget: Identifiable {
     enum Mode {
@@ -18,9 +19,53 @@ struct QuickEntryTarget: Identifiable {
     let mode: Mode
 }
 
+struct SavedEntrySnapshot: Equatable {
+    let amount: Int64
+    let direction: Direction
+    let categoryID: String?
+    let content: String
+    let date: Date
+    let cardID: PersistentIdentifier?
+
+    init(
+        amount: Int64,
+        direction: Direction,
+        categoryID: String?,
+        content: String,
+        date: Date,
+        cardID: PersistentIdentifier?
+    ) {
+        self.amount = amount
+        self.direction = direction
+        self.categoryID = categoryID
+        self.content = content
+        self.date = date
+        self.cardID = cardID
+    }
+
+    init?(record: StoredNotice) {
+        guard let amount = record.amount,
+              let direction = record.direction.flatMap(Direction.init(rawValue:)) else {
+            return nil
+        }
+        self.amount = amount
+        self.direction = direction
+        self.categoryID = record.categoryID
+        self.content = record.memo ?? ""
+        self.date = record.receivedAt
+        self.cardID = record.card?.persistentModelID
+    }
+
+    func matches(_ record: StoredNotice) -> Bool {
+        guard let current = SavedEntrySnapshot(record: record) else { return false }
+        return current == self
+    }
+}
+
 struct SavedEntryToast: Identifiable, Equatable {
     let id: UUID
     let noticeID: PersistentIdentifier
+    let snapshot: SavedEntrySnapshot
     let message: String
     let autoDismiss: Bool
 }
@@ -30,6 +75,8 @@ struct SavedEntryToast: Identifiable, Equatable {
 final class QuickEntryRouter {
     static let shared = QuickEntryRouter()
 
+    private static let autoDismissDuration: TimeInterval = 5
+
     var target: QuickEntryTarget?
     var savedToast: SavedEntryToast?
     var saveFeedbackCount = 0
@@ -38,7 +85,11 @@ final class QuickEntryRouter {
     // Shortcuts can ask for the form before the tabs exist on a cold launch.
     @ObservationIgnored private var isViewReady = false
     @ObservationIgnored private var pendingTarget: QuickEntryTarget?
+    @ObservationIgnored private var pendingToast: SavedEntryToast?
     @ObservationIgnored private var dismissTask: Task<Void, Never>?
+    @ObservationIgnored private var announcementTask: Task<Void, Never>?
+    @ObservationIgnored private var dismissDeadline: Date?
+    @ObservationIgnored private var remainingAutoDismiss: TimeInterval?
 
     private init() {}
 
@@ -63,23 +114,91 @@ final class QuickEntryRouter {
 
     func notifyNewEntrySaved(
         noticeID: PersistentIdentifier,
-        amount: Int64,
-        direction: Direction,
+        snapshot: SavedEntrySnapshot,
         categoryName: String?
     ) {
         saveFeedbackCount += 1
-        showToast(
+        let toast = makeToast(
             noticeID: noticeID,
-            amount: amount,
-            direction: direction,
+            snapshot: snapshot,
             categoryName: categoryName,
             autoDismiss: true
         )
+        cancelTimers()
+        remainingAutoDismiss = nil
+
+        if target != nil {
+            savedToast = nil
+            pendingToast = toast
+        } else {
+            pendingToast = nil
+            activateToast(toast)
+        }
+    }
+
+    func handleEntrySheetDismissed(in context: ModelContext) {
+        if let pending = pendingToast {
+            pendingToast = nil
+            if let record = try? NoticeSnapshotQueries.fetchRecord(id: pending.noticeID, in: context),
+               pending.snapshot.matches(record) {
+                activateToast(pending)
+            }
+            return
+        }
+
+        reconcileSavedToast(in: context)
+        guard let toast = savedToast,
+              toast.autoDismiss,
+              !UIAccessibility.isVoiceOverRunning,
+              let remaining = remainingAutoDismiss else {
+            return
+        }
+        remainingAutoDismiss = nil
+        if remaining <= 0 {
+            dismissSavedToast()
+        } else {
+            scheduleAutoDismiss(for: toast.id, after: remaining)
+        }
+    }
+
+    func handleVoiceOverStatusChanged() {
+        if UIAccessibility.isVoiceOverRunning {
+            cancelDismissTimer()
+            remainingAutoDismiss = nil
+        } else if let toast = savedToast, toast.autoDismiss, target == nil, dismissTask == nil {
+            scheduleAutoDismiss(for: toast.id, after: Self.autoDismissDuration)
+        }
+    }
+
+    func reconcileSavedToast(in context: ModelContext) {
+        if let pending = pendingToast {
+            do {
+                if let record = try NoticeSnapshotQueries.fetchRecord(id: pending.noticeID, in: context),
+                   pending.snapshot.matches(record) {
+                    // Pending toast is still valid.
+                } else {
+                    pendingToast = nil
+                }
+            } catch {
+                pendingToast = nil
+            }
+        }
+
+        guard let toast = savedToast else { return }
+        do {
+            guard let record = try NoticeSnapshotQueries.fetchRecord(id: toast.noticeID, in: context),
+                  toast.snapshot.matches(record) else {
+                dismissSavedToast()
+                return
+            }
+        } catch {
+            dismissSavedToast()
+        }
     }
 
     func dismissSavedToast() {
-        dismissTask?.cancel()
-        dismissTask = nil
+        cancelTimers()
+        remainingAutoDismiss = nil
         savedToast = nil
     }
 
@@ -87,9 +206,11 @@ final class QuickEntryRouter {
         guard let toast = savedToast else { return }
         dismissSavedToast()
         do {
-            if let record = try NoticeSnapshotQueries.fetchRecord(id: toast.noticeID, in: context) {
-                try NoticeStore.delete(record, in: context)
+            guard let record = try NoticeSnapshotQueries.fetchRecord(id: toast.noticeID, in: context),
+                  toast.snapshot.matches(record) else {
+                return
             }
+            try NoticeStore.delete(record, in: context)
         } catch {
             undoErrorMessage = error.localizedDescription
         }
@@ -106,31 +227,28 @@ final class QuickEntryRouter {
 
     func showDemoSavedToast(
         noticeID: PersistentIdentifier,
-        amount: Int64,
-        direction: Direction,
+        snapshot: SavedEntrySnapshot,
         categoryName: String?
     ) {
-        showToast(
+        cancelTimers()
+        remainingAutoDismiss = nil
+        pendingToast = nil
+        savedToast = makeToast(
             noticeID: noticeID,
-            amount: amount,
-            direction: direction,
+            snapshot: snapshot,
             categoryName: categoryName,
             autoDismiss: false
         )
     }
     #endif
 
-    private func showToast(
+    private func makeToast(
         noticeID: PersistentIdentifier,
-        amount: Int64,
-        direction: Direction,
+        snapshot: SavedEntrySnapshot,
         categoryName: String?,
         autoDismiss: Bool
-    ) {
-        dismissTask?.cancel()
-        dismissTask = nil
-
-        let signed = LedgerFormat.signedAmount(amount, direction: direction)
+    ) -> SavedEntryToast {
+        let signed = LedgerFormat.signedAmount(snapshot.amount, direction: snapshot.direction)
         let message: String
         if let categoryName, !categoryName.isEmpty {
             message = "Đã ghi \(signed) · \(categoryName)"
@@ -138,27 +256,71 @@ final class QuickEntryRouter {
             message = "Đã ghi \(signed)"
         }
 
-        let toast = SavedEntryToast(
+        return SavedEntryToast(
             id: UUID(),
             noticeID: noticeID,
+            snapshot: snapshot,
             message: message,
             autoDismiss: autoDismiss
         )
+    }
+
+    private func activateToast(_ toast: SavedEntryToast) {
+        cancelTimers()
+        remainingAutoDismiss = nil
         savedToast = toast
 
-        guard autoDismiss else { return }
-        let toastID = toast.id
+        if UIAccessibility.isVoiceOverRunning {
+            let toastID = toast.id
+            let announcement = "\(toast.message). Có thể hoàn tác."
+            announcementTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(200))
+                guard !Task.isCancelled,
+                      self.savedToast?.id == toastID,
+                      UIAccessibility.isVoiceOverRunning else {
+                    return
+                }
+                UIAccessibility.post(notification: .announcement, argument: announcement)
+            }
+            return
+        }
+
+        guard toast.autoDismiss else { return }
+        scheduleAutoDismiss(for: toast.id, after: Self.autoDismissDuration)
+    }
+
+    private func scheduleAutoDismiss(for toastID: UUID, after duration: TimeInterval) {
+        cancelDismissTimer()
+        dismissDeadline = Date().addingTimeInterval(duration)
         dismissTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(5))
+            try? await Task.sleep(for: .seconds(duration))
             guard !Task.isCancelled else { return }
             if self.savedToast?.id == toastID {
                 self.savedToast = nil
                 self.dismissTask = nil
+                self.dismissDeadline = nil
+                self.remainingAutoDismiss = nil
             }
         }
     }
 
+    private func cancelDismissTimer() {
+        dismissTask?.cancel()
+        dismissTask = nil
+        dismissDeadline = nil
+    }
+
+    private func cancelTimers() {
+        cancelDismissTimer()
+        announcementTask?.cancel()
+        announcementTask = nil
+    }
+
     private func present(_ newTarget: QuickEntryTarget) {
+        if let deadline = dismissDeadline {
+            remainingAutoDismiss = max(0, deadline.timeIntervalSinceNow)
+            cancelDismissTimer()
+        }
         if isViewReady {
             target = newTarget
         } else {

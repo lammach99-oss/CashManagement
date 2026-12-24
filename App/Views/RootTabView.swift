@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UIKit
 
 enum AppTab: Hashable {
     case wallet
@@ -8,6 +9,8 @@ enum AppTab: Hashable {
 }
 
 struct RootTabView: View {
+    @Environment(\.modelContext) private var context
+
     @State private var selectedTab: AppTab = Self.initialTab()
     @State private var quickEntryRouter = QuickEntryRouter.shared
 
@@ -22,20 +25,20 @@ struct RootTabView: View {
         TabView(selection: $selectedTab) {
             Tab("Tài sản", systemImage: "wallet.bifold", value: AppTab.wallet) {
                 WalletView()
-                    .savedEntryToast(router: quickEntryRouter)
             }
 
             Tab("Giao dịch", systemImage: "arrow.up.arrow.down", value: AppTab.transactions) {
                 TransactionsView()
-                    .savedEntryToast(router: quickEntryRouter)
             }
 
             Tab("Báo cáo", systemImage: "chart.bar.fill", value: AppTab.report) {
                 ReportView()
-                    .savedEntryToast(router: quickEntryRouter)
             }
         }
-        .sheet(item: $quickEntryRouter.target) { target in
+        .savedEntryToast(router: quickEntryRouter)
+        .sheet(item: $quickEntryRouter.target, onDismiss: {
+            quickEntryRouter.handleEntrySheetDismissed(in: context)
+        }) { target in
             QuickEntrySheet(target: target)
         }
         .alert("Lỗi dữ liệu", isPresented: hasUndoError) {
@@ -46,6 +49,15 @@ struct RootTabView: View {
         .sensoryFeedback(.success, trigger: quickEntryRouter.saveFeedbackCount)
         .onAppear {
             quickEntryRouter.markViewReady()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NoticeStore.didChange)) { _ in
+            quickEntryRouter.reconcileSavedToast(in: context)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AssetStore.didChange)) { _ in
+            quickEntryRouter.reconcileSavedToast(in: context)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.voiceOverStatusDidChangeNotification)) { _ in
+            quickEntryRouter.handleVoiceOverStatusChanged()
         }
     }
 
@@ -83,24 +95,29 @@ private struct SavedEntryToastOverlay: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .overlay(alignment: .bottom) {
-                if let toast = router.savedToast {
-                    SavedEntryToastBar(message: toast.message) {
-                        router.undoSavedToast(in: context)
+            .overlay(alignment: .top) {
+                ZStack(alignment: .top) {
+                    if let toast = router.savedToast {
+                        SavedEntryToastBar(
+                            message: toast.message,
+                            onUndo: { router.undoSavedToast(in: context) },
+                            onDismiss: { router.dismissSavedToast() }
+                        )
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .transition(toastTransition)
+                        .zIndex(1)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 12)
-                    .transition(toastTransition)
                 }
+                .animation(toastAnimation, value: router.savedToast)
             }
-            .animation(toastAnimation, value: router.savedToast)
     }
 
     private var toastTransition: AnyTransition {
         if reduceMotion {
             return .opacity
         }
-        return .move(edge: .bottom).combined(with: .opacity)
+        return .move(edge: .top).combined(with: .opacity)
     }
 
     private var toastAnimation: Animation {
@@ -116,24 +133,33 @@ private struct SavedEntryToastBar: View {
 
     let message: String
     let onUndo: @MainActor () -> Void
+    let onDismiss: @MainActor () -> Void
 
     var body: some View {
         Group {
             if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 6) {
                     messageText
-                    undoButton
+                    HStack(spacing: 8) {
+                        undoButton
+                        Spacer(minLength: 8)
+                        dismissButton
+                    }
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
             } else {
-                HStack(spacing: 12) {
+                HStack(spacing: 4) {
                     messageText
-                    Spacer(minLength: 8)
+                    Spacer(minLength: 4)
                     undoButton
+                    dismissButton
                 }
+                .padding(.leading, 16)
+                .padding(.trailing, 4)
+                .padding(.vertical, 6)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             LedgerColors.pocket,
@@ -162,8 +188,21 @@ private struct SavedEntryToastBar: View {
                     LedgerColors.onPocket.opacity(0.18),
                     in: Capsule()
                 )
-                .contentShape(Capsule())
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(TactilePressStyle(pressedScale: 0.96, pressedOpacity: 0.85))
+    }
+
+    private var dismissButton: some View {
+        Button(action: onDismiss) {
+            Image(systemName: "xmark")
+                .font(AppFont.labelStrong)
+                .foregroundStyle(LedgerColors.pocketSecondary)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(TactilePressStyle(pressedScale: 0.92, pressedOpacity: 0.75))
+        .accessibilityLabel("Đóng")
     }
 }

@@ -25,8 +25,6 @@ public struct AmountExpression: Equatable {
     }
 
     public mutating func append(_ key: String) {
-        // A trailing operation after the twelfth number must not redirect keys to it.
-        guard operations.count < 12 else { return }
         entries[operations.count].append(key)
     }
 
@@ -34,10 +32,15 @@ public struct AmountExpression: Equatable {
         if entries[operations.count].value == nil {
             guard !operations.isEmpty else { return }
             operations[operations.count - 1] = operation
-        } else {
+        } else if operations.count < 11 {
             operations.append(operation)
             entries.append(AmountEntry())
         }
+    }
+
+    /// False once the twelfth number is being typed, and before the first digit.
+    public var canAppendOperation: Bool {
+        entries[operations.count].value == nil ? !operations.isEmpty : operations.count < 11
     }
 
     public mutating func deleteLast() {

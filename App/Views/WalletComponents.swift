@@ -127,9 +127,9 @@ struct WalletSegmentedControl<Option: Hashable>: View {
                     .foregroundStyle(isSelected ? LedgerColors.onAccent : .primary)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                     .minimumScaleFactor(0.8)
-                    .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
                     .padding(.horizontal, 6)
+                    .frame(maxWidth: .infinity, minHeight: 44)
                     .background {
                         if isSelected {
                             RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -258,6 +258,7 @@ private struct KeypadKeyButton: View {
 
 struct CalculatorKeypad: View {
     let keyHeight: CGFloat
+    let operationsEnabled: Bool
     let onKey: (String) -> Void
     let onOperation: (AmountExpression.Operation) -> Void
     let onDelete: () -> Void
@@ -267,12 +268,14 @@ struct CalculatorKeypad: View {
 
     init(
         keyHeight: CGFloat = 44,
+        operationsEnabled: Bool = true,
         onKey: @escaping (String) -> Void,
         onOperation: @escaping (AmountExpression.Operation) -> Void,
         onDelete: @escaping () -> Void,
         onClear: @escaping () -> Void
     ) {
         self.keyHeight = keyHeight
+        self.operationsEnabled = operationsEnabled
         self.onKey = onKey
         self.onOperation = onOperation
         self.onDelete = onDelete
@@ -319,7 +322,7 @@ struct CalculatorKeypad: View {
                     onClear()
                 }
 
-                CalculatorOperationButton(operation: .add, height: keyHeight) {
+                CalculatorOperationButton(operation: .add, height: keyHeight, isEnabled: operationsEnabled) {
                     onOperation(.add)
                 }
             }
@@ -334,7 +337,7 @@ struct CalculatorKeypad: View {
                     onKey(key)
                 }
             }
-            CalculatorOperationButton(operation: operation, height: keyHeight) {
+            CalculatorOperationButton(operation: operation, height: keyHeight, isEnabled: operationsEnabled) {
                 onOperation(operation)
             }
         }
@@ -344,6 +347,7 @@ struct CalculatorKeypad: View {
 private struct CalculatorOperationButton: View {
     let operation: AmountExpression.Operation
     let height: CGFloat
+    let isEnabled: Bool
     let action: () -> Void
 
     private var symbol: String {
@@ -370,15 +374,16 @@ private struct CalculatorOperationButton: View {
                 .font(AppFont.heading)
                 .lineLimit(1)
                 .minimumScaleFactor(0.65)
-                .foregroundStyle(LedgerColors.accent)
+                .foregroundStyle(LedgerColors.accent.opacity(isEnabled ? 1 : 0.35))
                 .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
                 .background(
-                    LedgerColors.accent.opacity(0.14),
+                    LedgerColors.accent.opacity(isEnabled ? 0.14 : 0.06),
                     in: RoundedRectangle(cornerRadius: 16, style: .continuous)
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(TactilePressStyle(pressedScale: 0.96, pressedOpacity: 0.85))
+        .disabled(!isEnabled)
         .accessibilityLabel(voiceOverLabel)
     }
 }

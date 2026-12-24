@@ -113,11 +113,16 @@ final class AmountExpressionTests: XCTestCase {
 
         expression.clear()
         expression.append("1")
-        for _ in 0..<12 {
+        for _ in 0..<11 {
+            XCTAssertTrue(expression.canAppendOperation)
             expression.append(.add)
             expression.append("1")
         }
+        XCTAssertFalse(expression.canAppendOperation)
+        expression.append(.add)
         XCTAssertEqual(expression.value, 12)
+        expression.deleteLast()
+        XCTAssertTrue(expression.canAppendOperation)
         expression.clear()
         XCTAssertFalse(expression.isCalculation)
         XCTAssertNil(expression.value)

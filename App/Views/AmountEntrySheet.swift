@@ -258,13 +258,13 @@ struct AmountEntrySheet: View {
                             Button(role: .destructive) {
                                 showingDeleteConfirm = true
                             } label: {
-                                Label("Xóa danh mục", systemImage: "trash")
+                                Label("Xóa thẻ", systemImage: "trash")
                             }
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
-                    .accessibilityLabel("Tùy chọn danh mục")
+                    .accessibilityLabel("Tùy chọn thẻ")
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
@@ -273,8 +273,8 @@ struct AmountEntrySheet: View {
                     }
                 }
             }
-            .alert("Đổi tên danh mục", isPresented: $showingRenameAlert) {
-                TextField("Tên danh mục", text: $renameText)
+            .alert("Đổi tên thẻ", isPresented: $showingRenameAlert) {
+                TextField("Tên thẻ", text: $renameText)
                 Button("Đổi tên") {
                     handleRename()
                 }
@@ -285,14 +285,14 @@ struct AmountEntrySheet: View {
                 isPresented: $showingDeleteConfirm,
                 titleVisibility: .visible
             ) {
-                Button("Xóa danh mục", role: .destructive) {
+                Button("Xóa thẻ", role: .destructive) {
                     handleDelete()
                 }
                 Button("Hủy", role: .cancel) {}
             } message: {
                 Text(SheetSync.shared.status != .disconnected
-                     ? "Danh mục này sẽ bị xóa khỏi iPhone và cập nhật trong Google Sheet."
-                     : "Số tiền của danh mục này sẽ bị xóa khỏi iPhone.")
+                     ? "Thẻ này sẽ bị xóa khỏi iPhone và cập nhật trong Google Sheet."
+                     : "Số tiền của thẻ này sẽ bị xóa khỏi iPhone.")
             }
             .sheet(isPresented: $showingCoinPicker) {
                 CoinPickerSheet(

@@ -55,8 +55,8 @@ struct WalletView: View {
                 .navigationDestination(for: GoldTradesRoute.self) { route in
                     GoldTradesView(autoOpenNewForm: route.autoOpenForm)
                 }
-                .alert("Thêm danh mục", isPresented: $showingAddAlert) {
-                    TextField("Tên danh mục", text: $newAssetName)
+                .alert("Thêm thẻ", isPresented: $showingAddAlert) {
+                    TextField("Tên thẻ", text: $newAssetName)
                     Button("Thêm") {
                         addAsset()
                     }
@@ -399,7 +399,7 @@ private enum AssetRenameLookupError: LocalizedError {
     case notFound
 
     var errorDescription: String? {
-        "Không tìm thấy danh mục vừa đổi tên."
+        "Không tìm thấy thẻ vừa đổi tên."
     }
 }
 
@@ -667,6 +667,7 @@ private struct WalletPocketView: View {
             VStack(spacing: 3) {
                 Image(systemName: symbol)
                     .font(AppFont.labelStrong)
+                    .frame(minHeight: 18)
                     .accessibilityHidden(true)
                 Text(title)
                     .font(isPrimary ? AppFont.captionStrong : AppFont.caption)
@@ -675,9 +676,9 @@ private struct WalletPocketView: View {
                     .multilineTextAlignment(.center)
             }
             .foregroundStyle(foreground)
-            .frame(maxWidth: .infinity, minHeight: 52)
             .padding(.horizontal, 6)
             .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 52)
             .background(
                 background,
                 in: RoundedRectangle(cornerRadius: 12, style: .continuous)

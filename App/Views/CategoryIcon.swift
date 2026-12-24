@@ -48,16 +48,6 @@ struct CategoryIcon: View {
         Self.color(for: categoryID)
     }
 
-    private var iconFont: Font {
-        if size >= 34 {
-            return AppFont.strong
-        }
-        if size <= 24 {
-            return AppFont.caption
-        }
-        return AppFont.labelStrong
-    }
-
     private var cornerRadius: CGFloat {
         (size * 0.28).rounded()
     }
@@ -101,7 +91,8 @@ struct CategoryIcon: View {
 
     private var badge: some View {
         Image(systemName: symbol)
-            .font(iconFont)
+            // Sized from the tile, not from Dynamic Type, so the symbol never outgrows it.
+            .font(.system(size: size * 0.45, weight: .semibold))
             .foregroundStyle(LedgerColors.onNote)
             .frame(width: size, height: size)
             .background(
@@ -166,6 +157,11 @@ struct CategoryIcon: View {
     static func color(for categoryID: String?) -> Color {
         guard let categoryID else { return LedgerColors.categoryNeutral }
         return LedgerColors.note(colorIndex(for: categoryID))
+    }
+
+    static func barColor(for categoryID: String?) -> Color {
+        guard let categoryID else { return LedgerColors.categoryNeutralBar }
+        return LedgerColors.categoryBar(colorIndex(for: categoryID))
     }
 
     static func resolvedSymbol(for categoryID: String?, explicit: String? = nil) -> String {

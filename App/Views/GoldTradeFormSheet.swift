@@ -43,6 +43,32 @@ struct GoldTradeFormSheet: View {
         case note
     }
 
+    private enum PriceValidation: Equatable {
+        case empty
+        case valid(Int64)
+        case notPositive
+        case tooLarge
+        case invalidFormat
+
+        var value: Int64? {
+            if case .valid(let amount) = self { return amount }
+            return nil
+        }
+
+        var errorMessage: String? {
+            switch self {
+            case .empty, .valid:
+                return nil
+            case .notPositive:
+                return "Đơn giá phải lớn hơn 0."
+            case .tooLarge:
+                return "Đơn giá tối đa \(LedgerFormat.unsignedAmount(Portfolio.maximumAmount))."
+            case .invalidFormat:
+                return "Đơn giá không hợp lệ. Chỉ nhập chữ số hoặc nhóm hàng nghìn bằng dấu chấm, dấu phẩy hoặc dấu cách."
+            }
+        }
+    }
+
     private var editingTrade: GoldTrade? {
         if case .edit(let trade) = target.mode {
             return trade
@@ -56,8 +82,16 @@ struct GoldTradeFormSheet: View {
         return Quantity.parse(trimmed)
     }
 
+    private var priceValidation: PriceValidation {
+        Self.validatePrice(priceText)
+    }
+
     private var parsedPrice: Int64? {
-        Self.parsePrice(priceText)
+        priceValidation.value
+    }
+
+    private var priceError: String? {
+        priceValidation.errorMessage
     }
 
     private var liveTotal: Int64? {
@@ -209,7 +243,18 @@ struct GoldTradeFormSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 priceInputRow
 
-                if priceIsSuggested, suggestedPrice != nil {
+                if let priceError {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .accessibilityHidden(true)
+                        Text(verbatim: priceError)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(AppFont.labelMedium)
+                    .foregroundStyle(LedgerColors.moneyOut)
+                }
+
+                if priceIsSuggested, suggestedPrice != nil, priceError == nil {
                     Text(isBuy
                          ? "Đang điền theo giá tiệm bán ra gần nhất."
                          : "Đang điền theo giá tiệm mua vào gần nhất.")
@@ -218,7 +263,7 @@ struct GoldTradeFormSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                 } else if let suggestedPrice, parsedPrice != suggestedPrice {
                     Button {
-                        priceText = LedgerFormat.plainAmount(suggestedPrice)
+                        priceText = formattedPriceForFocusState(suggestedPrice)
                         priceIsSuggested = true
                         storeError = nil
                     } label: {
@@ -313,15 +358,35 @@ struct GoldTradeFormSheet: View {
             )
             .accessibilityLabel("Giá mỗi chỉ")
             .onChange(of: priceText) { _, newValue in
-                let formatted = Self.formatPriceText(newValue)
-                if formatted != newValue {
-                    priceText = formatted
+                let validation = Self.validatePrice(newValue)
+                if focusedField == .price,
+                   case .valid(let value) = validation,
+                   !Self.isPlainASCIIDigits(newValue) {
+                    let plain = String(value)
+                    if priceText != plain {
+                        priceText = plain
+                    }
                 }
                 storeError = nil
-                if let suggested = suggestedPrice, Self.parsePrice(formatted) == suggested {
+                if let suggested = suggestedPrice, validation.value == suggested {
                     return
                 }
                 priceIsSuggested = false
+            }
+            .onChange(of: focusedField) { oldValue, newValue in
+                if newValue == .price {
+                    if case .valid(let value) = Self.validatePrice(priceText),
+                       !Self.isPlainASCIIDigits(priceText) {
+                        priceText = String(value)
+                    }
+                } else if oldValue == .price {
+                    if case .valid(let value) = Self.validatePrice(priceText) {
+                        let grouped = LedgerFormat.plainAmount(value)
+                        if priceText != grouped {
+                            priceText = grouped
+                        }
+                    }
+                }
             }
     }
 
@@ -480,13 +545,17 @@ struct GoldTradeFormSheet: View {
         suggestedPrice = fetched
         if replaceFieldIfSuggested && priceIsSuggested {
             if let fetched {
-                priceText = LedgerFormat.plainAmount(fetched)
+                priceText = formattedPriceForFocusState(fetched)
                 priceIsSuggested = true
             } else {
                 priceText = ""
                 priceIsSuggested = false
             }
         }
+    }
+
+    private func formattedPriceForFocusState(_ amount: Int64) -> String {
+        focusedField == .price ? String(amount) : LedgerFormat.plainAmount(amount)
     }
 
     @MainActor
@@ -509,26 +578,78 @@ struct GoldTradeFormSheet: View {
         }
     }
 
-    private static func formatPriceText(_ raw: String) -> String {
-        let digits = raw.filter { $0 >= "0" && $0 <= "9" }
-        guard !digits.isEmpty else { return "" }
-        let capped = String(digits.prefix(12))
-        guard let value = Int64(capped) else { return capped }
-        return LedgerFormat.plainAmount(value)
+    private static func isPlainASCIIDigits(_ text: String) -> Bool {
+        !text.isEmpty && text.unicodeScalars.allSatisfy { $0.value >= 48 && $0.value <= 57 }
     }
 
-    private static func parsePrice(_ text: String) -> Int64? {
-        var digits = ""
+    private static func validatePrice(_ text: String) -> PriceValidation {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .empty }
+
+        let digits: String
+        if isPlainASCIIDigits(trimmed) {
+            digits = trimmed
+        } else if let groupedDigits = parseGroupedDigits(trimmed) {
+            digits = groupedDigits
+        } else {
+            return .invalidFormat
+        }
+
+        let stripped = String(digits.drop { $0 == "0" })
+        guard !stripped.isEmpty else { return .notPositive }
+        guard stripped.count <= 12,
+              let value = Int64(stripped),
+              value <= Portfolio.maximumAmount else {
+            return .tooLarge
+        }
+        return .valid(value)
+    }
+
+    private static func parseGroupedDigits(_ text: String) -> String? {
+        var separator: Unicode.Scalar?
         for scalar in text.unicodeScalars {
             if scalar.value >= 48 && scalar.value <= 57 {
-                digits.unicodeScalars.append(scalar)
-            } else if scalar == "." || scalar == "," || scalar == " " || scalar == "\u{00A0}" || scalar == "₫" {
                 continue
+            }
+            let normalizedSep: Unicode.Scalar
+            if scalar == "." || scalar == "," {
+                normalizedSep = scalar
+            } else if scalar == " " || scalar == "\u{00A0}" {
+                normalizedSep = " "
             } else {
                 return nil
             }
+            if let existing = separator, existing != normalizedSep {
+                return nil
+            }
+            separator = normalizedSep
         }
-        guard !digits.isEmpty, let value = Int64(digits), value > 0 else { return nil }
-        return value
+        guard let separator else { return nil }
+
+        var groups: [String] = []
+        var current = ""
+        for scalar in text.unicodeScalars {
+            let isSep = (separator == " ")
+                ? (scalar == " " || scalar == "\u{00A0}")
+                : (scalar == separator)
+            if isSep {
+                groups.append(current)
+                current = ""
+            } else {
+                current.unicodeScalars.append(scalar)
+            }
+        }
+        groups.append(current)
+
+        guard groups.count >= 2,
+              let first = groups.first,
+              (1...3).contains(first.count),
+              first.first != "0" else {
+            return nil
+        }
+        for group in groups.dropFirst() {
+            guard group.count == 3 else { return nil }
+        }
+        return groups.joined()
     }
 }
