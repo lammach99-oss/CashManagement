@@ -92,7 +92,7 @@ struct QuickCardQuery: EntityQuery {
             QuickCard(id: try encoder.encode(asset.id).base64EncodedString(),
                       name: asset.name, assetID: asset.id)
         }
-        return cards + [QuickCard(id: "none", name: "Không đổi ví", assetID: nil)]
+        return cards + [QuickCard(id: "none", name: "Chỉ ghi lại", assetID: nil)]
     }
 }
 
@@ -147,7 +147,7 @@ struct RecordQuickEntryIntent: AppIntent {
         }
         try EntryStore.save(draft, editing: nil, accepting: accepted, in: context)
         let verb = direction == .outgoing ? "chi" : "thu"
-        let summary = asset.map { "\($0.name) còn \(LedgerFormat.unsignedAmount($0.amount))" } ?? "Không đổi ví"
+        let summary = asset.map { "\($0.name) còn \(LedgerFormat.unsignedAmount($0.amount))" } ?? "Ví giữ nguyên"
         await SheetSync.shared.syncAfterCapture()
         return .result(dialog: "Đã ghi \(verb) \(money). \(summary).")
     }
