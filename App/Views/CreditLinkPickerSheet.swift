@@ -62,14 +62,14 @@ struct CreditLinkPickerSheet: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Không gắn khoản vay nợ")
+                    .accessibilityLabel("Không gắn khoản tín dụng")
                     .accessibilityAddTraits(selectedCreditID == nil ? .isSelected : [])
                 }
                 .listRowBackground(LedgerColors.surface)
 
                 Section {
                     if choices.isEmpty {
-                        Text("Chưa có khoản vay nợ phù hợp để gắn.")
+                        Text("Chưa có khoản tín dụng phù hợp để gắn.")
                             .font(AppFont.label)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .center)
@@ -123,7 +123,7 @@ struct CreditLinkPickerSheet: View {
                         }
                     }
                 } header: {
-                    Text("Khoản vay nợ phù hợp")
+                    Text("Khoản tín dụng phù hợp")
                         .font(AppFont.labelStrong)
                         .textCase(nil)
                 }
@@ -132,7 +132,7 @@ struct CreditLinkPickerSheet: View {
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .background(LedgerColors.canvas)
-            .navigationTitle("Khoản vay nợ")
+            .navigationTitle("Khoản tín dụng")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

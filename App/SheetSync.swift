@@ -23,7 +23,7 @@ enum SheetSyncError: LocalizedError {
         case .outdated: return "Hãy dán tập lệnh mới vào Apps Script và triển khai phiên bản mới rồi đồng bộ lại."
         case .refused(let code):
             switch code {
-            case "creditLayout": return "Cột A đến G của trang Cho vay và nợ đã bị đổi. Hãy đưa về như cũ."
+            case "creditLayout": return "Cột A đến G của trang Tín dụng đã bị đổi. Hãy đưa về như cũ."
             case "goldLayout": return "Cột A đến I hoặc phần tổng hợp K–L của trang Vàng đã bị đổi. Hãy đưa về như cũ."
             case "layout": return "Cột A đến I của trang Giao dịch đã bị đổi. Hãy đưa về như cũ rồi đồng bộ lại."
             case "token": return "Mã kết nối không còn đúng. Hãy tạo mã mới trong Google Sheet rồi kết nối lại."

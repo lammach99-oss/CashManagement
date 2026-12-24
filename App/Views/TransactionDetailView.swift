@@ -408,7 +408,7 @@ private struct DetailInfoSection: View {
                     ?? snapshot.creditName
                     ?? "Không"
                 Button(action: onPickCreditLink) {
-                    LabeledContent("Khoản vay nợ") {
+                    LabeledContent("Khoản tín dụng") {
                         HStack(spacing: 6) {
                             Text(verbatim: linkedText)
                                 .font(AppFont.body)
@@ -422,10 +422,10 @@ private struct DetailInfoSection: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Khoản vay nợ: \(linkedText)")
-                .accessibilityHint("Chạm để gắn hoặc bỏ gắn khoản vay nợ")
+                .accessibilityLabel("Khoản tín dụng: \(linkedText)")
+                .accessibilityHint("Chạm để gắn hoặc bỏ gắn khoản tín dụng")
             } else if let transferCaption = CreditFormat.transferCaption(for: snapshot) {
-                LabeledContent("Khoản vay nợ", value: transferCaption)
+                LabeledContent("Khoản tín dụng", value: transferCaption)
             } else if let creditName = snapshot.creditName, !creditName.isEmpty {
                 LabeledContent("Thẻ tín dụng", value: creditName)
             }

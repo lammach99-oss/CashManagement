@@ -275,7 +275,7 @@ test('every managed copy follows the phone after sorting and reports count once'
   assert.equal(trades.rows.at(-1)[9], 'receipt');
 });
 
-for (const tabName of ['Giao dịch', 'Vàng', 'Cho vay và nợ']) {
+for (const tabName of ['Giao dịch', 'Vàng', 'Tín dụng']) {
   test(tabName + ' stops a write if a column is inserted while formatting', () => {
     const { sync, post, sheet } = setup();
     const gold = goldBook(), credits = [{ kind: 'loan', name: 'Xe', owed: 100, updated: 0 }];
@@ -314,7 +314,7 @@ for (const name of ['Giao dịch', 'Vàng']) {
 test('credits recheck before clearing stale rows', () => {
   const { sync, post, sheet } = setup();
   sync({ credits: [{ kind: 'loan', name: 'Xe', owed: 100, updated: 0 }] });
-  const tab = sheet('Cho vay và nợ');
+  const tab = sheet('Tín dụng');
   tab.setFrozenRows = () => { tab.rows[0].unshift('receipt'); };
   assert.equal(post({ credits: [] }).code, 'busy');
   assert.equal(tab.rows[1][2], 100);
@@ -1005,7 +1005,7 @@ test('all transfers stay in the ledger and out of every report', () => {
 
 test('credit snapshot owns A:G only, preserves omitted snapshots and clears the last deletion', () => {
   const { sync, sheet, book } = setup();
-  const name = 'Cho vay và nợ';
+  const name = 'Tín dụng';
   sync({ credits: [] });
   assert.equal(sheet(name), undefined);
   const original = book.insertSheet(name);
@@ -1035,7 +1035,7 @@ test('credit dates stay on the phone day across zones and a snapshot grows beyon
   const due = Date.parse('2026-03-01T00:00:00+09:00');
   const credits = Array.from({ length: 24 }, (_, i) => ({ name: 'Xe ' + i, kind: 'loan', owed: 10, due, updated: due }));
   sync({ credits, timeZone: 'Asia/Tokyo' });
-  const tab = sheet('Cho vay và nợ');
+  const tab = sheet('Tín dụng');
   assert.deepEqual(tab.rows[24].slice(5), [new Date('2026-03-01T00:00:00+07:00'), new Date(due)]);
   assert.deepEqual(tab.formats[24].slice(2), ['#,##0', '#,##0', '#,##0', 'dd/MM/yyyy', 'dd/MM/yyyy HH:mm:ss']);
 });
@@ -1049,7 +1049,7 @@ test('bad credit data or a changed layout blocks all writes', () => {
   }
   assert.equal(sheet('Giao dịch'), undefined);
   sync({ credits: [row] });
-  const tab = sheet('Cho vay và nợ');
+  const tab = sheet('Tín dụng');
   tab.rows[0][4] = 'Sửa';
   assert.equal(post({ credits: [], notices: [notice('x')] }).code, 'creditLayout');
   assert.equal(sheet('Giao dịch').getLastRow(), 1);

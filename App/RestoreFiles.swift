@@ -171,7 +171,7 @@ enum RestoreFiles {
         let staged = try pending()
         if try !exists(store), try !exists(installed) {
             let hasPrevious = try exists(previous) || exists(older)
-            guard RestoreState.canCreate(hadStore: exists(hadStore),
+            guard try RestoreState.canCreate(hadStore: exists(hadStore),
                                          previous: hasPrevious, staged: staged) else { throw BackupError.storage }
         }
         if !staged {

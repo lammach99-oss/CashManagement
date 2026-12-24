@@ -40,7 +40,7 @@ struct RootTabView: View {
             Tab(value: AppTab.credits) {
                 CreditsView()
             } label: {
-                tabLabel("Vay nợ", symbol: "creditcard")
+                tabLabel("Tín dụng", symbol: "creditcard")
             }
 
             Tab(value: AppTab.report) {

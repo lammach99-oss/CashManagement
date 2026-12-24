@@ -162,7 +162,7 @@ struct CreditsView: View {
                 .padding(.bottom, 24)
             }
             .background(LedgerColors.canvas.ignoresSafeArea())
-            .navigationTitle("Cho vay và nợ")
+            .navigationTitle("Tín dụng")
             .navigationBarTitleDisplayMode(.large)
             .navigationDestination(for: CreditRoute.self) { route in
                 switch route {

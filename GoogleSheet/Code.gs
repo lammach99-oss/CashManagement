@@ -4,7 +4,7 @@ const LEDGER = 'Giao dịch';
 const LEDGER_HEADER = ['Mã', 'Ngày giờ', 'Ngân hàng', 'Loại', 'Tiền vào', 'Tiền ra', 'Nội dung', 'Trạng thái', 'Danh mục'];
 const REPORT = 'Báo cáo';
 const ASSETS = 'Tài sản';
-const CREDITS = 'Cho vay và nợ';
+const CREDITS = 'Tín dụng';
 const CREDIT_HEADER = ['Tên', 'Loại', 'Còn lại', 'Hạn mức', 'Cần trả kỳ này', 'Hạn trả', 'Cập nhật'];
 const CREDIT_KINDS = { card: 'Thẻ tín dụng, ví trả sau', loan: 'Khoản vay, trả góp', lent: 'Cho vay' };
 const GOLD = 'Vàng';
@@ -122,7 +122,7 @@ function doPost(event) {
     const creditSheet = findSheet_(book, props, CREDITS);
     const creditBlank = !creditSheet || !creditSheet.getLastRow();
     if (data.credits && creditSheet && !hasHeader_(creditSheet, CREDIT_HEADER, creditBlank)) {
-      return json_({ ok: false, code: 'creditLayout', error: 'Các cột của trang Cho vay và nợ đã bị đổi.' });
+      return json_({ ok: false, code: 'creditLayout', error: 'Các cột của trang Tín dụng đã bị đổi.' });
     }
     const goldSheet = findSheet_(book, props, GOLD);
     const goldBlank = !goldSheet || !goldSheet.getLastRow();
