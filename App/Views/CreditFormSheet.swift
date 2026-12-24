@@ -209,8 +209,7 @@ struct CreditFormSheet: View {
                 kindChoiceCard(
                     title: "Thẻ tín dụng, ví trả sau",
                     subtitle: "Theo dõi dư nợ, hạn mức và ngày đến hạn hằng tháng.",
-                    symbol: "creditcard.fill",
-                    colorIndex: 5
+                    symbol: "creditcard"
                 ) {
                     selectNewKind(.card)
                 }
@@ -218,8 +217,7 @@ struct CreditFormSheet: View {
                 kindChoiceCard(
                     title: "Khoản vay",
                     subtitle: "Vay ngân hàng hoặc người thân, trả một lần hay hằng tháng.",
-                    symbol: "banknote.fill",
-                    colorIndex: 1
+                    symbol: "banknote"
                 ) {
                     selectNewKind(.loan)
                 }
@@ -227,8 +225,7 @@ struct CreditFormSheet: View {
                 kindChoiceCard(
                     title: "Trả góp",
                     subtitle: "Tính tiền mỗi tháng, lãi thật rồi lưu thành khoản trả góp.",
-                    symbol: "percent",
-                    colorIndex: 2
+                    symbol: "percent"
                 ) {
                     onOpenInstallment()
                 }
@@ -236,8 +233,7 @@ struct CreditFormSheet: View {
                 kindChoiceCard(
                     title: "Cho người khác vay",
                     subtitle: "Ghi số tiền đã cho vay và ngày hẹn trả lại.",
-                    symbol: "person.2.fill",
-                    colorIndex: 3
+                    symbol: "person.2"
                 ) {
                     selectNewKind(.lent)
                 }
@@ -252,20 +248,11 @@ struct CreditFormSheet: View {
         title: String,
         subtitle: String,
         symbol: String,
-        colorIndex: Int,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             HStack(alignment: .center, spacing: 14) {
-                Image(systemName: symbol)
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(LedgerColors.onNote)
-                    .frame(width: 40, height: 40)
-                    .background(
-                        LedgerColors.note(colorIndex),
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    )
-                    .accessibilityHidden(true)
+                IconTile(symbol: symbol, size: 40)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: title)

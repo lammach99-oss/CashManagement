@@ -356,7 +356,7 @@ struct CreditsView: View {
 
     private var deniedLabel: some View {
         HStack(spacing: 8) {
-            Image(systemName: "bell.slash.fill")
+            Image(systemName: "bell.slash")
                 .font(AppFont.labelStrong)
                 .foregroundStyle(LedgerColors.attention)
                 .accessibilityHidden(true)

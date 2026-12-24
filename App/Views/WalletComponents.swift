@@ -123,7 +123,7 @@ struct WalletSegmentedControl<Option: Hashable>: View {
                 onSelect(option)
             } label: {
                 Text(title(option))
-                    .font(AppFont.labelStrong)
+                    .font(AppFont.segment)
                     .foregroundStyle(isSelected ? LedgerColors.onAccent : .primary)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                     .minimumScaleFactor(0.8)

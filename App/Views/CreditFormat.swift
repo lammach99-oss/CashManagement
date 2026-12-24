@@ -23,9 +23,9 @@ enum CreditFormat {
 
     static func kindSymbol(_ kind: CreditKind) -> String {
         switch kind {
-        case .card: return "creditcard.fill"
-        case .loan: return "banknote.fill"
-        case .lent: return "person.2.fill"
+        case .card: return "creditcard"
+        case .loan: return "banknote"
+        case .lent: return "person.2"
         }
     }
 

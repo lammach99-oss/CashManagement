@@ -1,8 +1,30 @@
 import CashCore
 import SwiftUI
 
-/// Single category icon component: white symbol on a filled rounded square from `LedgerColors.note`,
-/// paired with its caption beside or below (or as a badge inside rows that show the caption beside it).
+/// The one icon style of the app: a thin outline symbol in the text colour on a faint tile.
+/// The chosen one is dark. Colour stays reserved for amounts, warnings and wallet notes.
+struct IconTile: View {
+    let symbol: String
+    let size: CGFloat
+    var tint: Color = .primary
+    var isSelected = false
+
+    var body: some View {
+        Image(systemName: symbol)
+            // Sized from the tile, not from Dynamic Type, so the symbol never outgrows it.
+            .font(.system(size: size * 0.48))
+            .foregroundStyle(isSelected ? LedgerColors.onAccent : tint)
+            .frame(width: size, height: size)
+            .background(
+                isSelected ? LedgerColors.action : Color.primary.opacity(0.06),
+                in: RoundedRectangle(cornerRadius: (size * 0.28).rounded(), style: .continuous)
+            )
+            .accessibilityHidden(true)
+    }
+}
+
+/// Category icon paired with its caption beside or below
+/// (or as a badge inside rows that show the caption beside it).
 struct CategoryIcon: View {
     enum CaptionPlacement {
         case below
@@ -16,7 +38,6 @@ struct CategoryIcon: View {
     let placement: CaptionPlacement
     let size: CGFloat
     let isSelected: Bool
-    let showsSelectionRing: Bool
     let captionFont: Font?
     let captionColor: Color
 
@@ -29,7 +50,6 @@ struct CategoryIcon: View {
         placement: CaptionPlacement = .beside,
         size: CGFloat = 32,
         isSelected: Bool = false,
-        showsSelectionRing: Bool = false,
         captionFont: Font? = nil,
         captionColor: Color = .primary
     ) {
@@ -39,28 +59,15 @@ struct CategoryIcon: View {
         self.placement = placement
         self.size = size
         self.isSelected = isSelected
-        self.showsSelectionRing = showsSelectionRing
         self.captionFont = captionFont
         self.captionColor = captionColor
-    }
-
-    private var fillColor: Color {
-        Self.color(for: categoryID)
-    }
-
-    private var cornerRadius: CGFloat {
-        (size * 0.28).rounded()
     }
 
     var body: some View {
         switch placement {
         case .below:
             VStack(spacing: 4) {
-                if showsSelectionRing {
-                    badgeWithRing
-                } else {
-                    badge
-                }
+                badge
                 if let caption {
                     Text(verbatim: caption)
                         .font(captionFont ?? (isSelected ? AppFont.captionStrong : AppFont.caption))
@@ -72,11 +79,7 @@ struct CategoryIcon: View {
             }
         case .beside:
             HStack(spacing: 10) {
-                if showsSelectionRing {
-                    badgeWithRing
-                } else {
-                    badge
-                }
+                badge
                 if let caption {
                     Text(verbatim: caption)
                         .font(captionFont ?? (isSelected ? AppFont.captionStrong : AppFont.body))
@@ -90,34 +93,8 @@ struct CategoryIcon: View {
     }
 
     private var badge: some View {
-        Image(systemName: symbol)
-            // Sized from the tile, not from Dynamic Type, so the symbol never outgrows it.
-            .font(.system(size: size * 0.45, weight: .semibold))
-            .foregroundStyle(LedgerColors.onNote)
-            .frame(width: size, height: size)
-            .background(
-                fillColor,
-                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            )
-            .accessibilityHidden(true)
-    }
-
-    private var badgeWithRing: some View {
-        let ringSize = size + 6
-        let ringRadius = cornerRadius + 3
-        return badge
-            .frame(width: ringSize, height: ringSize)
-            .overlay {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: ringRadius, style: .continuous)
-                        .strokeBorder(fillColor, lineWidth: 2)
-                }
-            }
-            .scaleEffect(isSelected && !reduceMotion ? 1.05 : 1)
-            .animation(
-                reduceMotion ? nil : .spring(duration: 0.25, bounce: 0.35),
-                value: isSelected
-            )
+        IconTile(symbol: symbol, size: size, isSelected: isSelected)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isSelected)
     }
 
     // MARK: - Stable Colour & Symbol Lookup
@@ -154,11 +131,6 @@ struct CategoryIcon: View {
         return categoryID.utf8.reduce(0) { ($0 + Int($1)) % LedgerColors.noteCount }
     }
 
-    static func color(for categoryID: String?) -> Color {
-        guard let categoryID else { return LedgerColors.categoryNeutral }
-        return LedgerColors.note(colorIndex(for: categoryID))
-    }
-
     static func barColor(for categoryID: String?) -> Color {
         guard let categoryID else { return LedgerColors.categoryNeutralBar }
         return LedgerColors.categoryBar(colorIndex(for: categoryID))
@@ -169,8 +141,8 @@ struct CategoryIcon: View {
             return builtIn
         }
         if let explicit, !explicit.isEmpty {
-            return explicit == "tag" ? "tag.fill" : explicit
+            return explicit
         }
-        return categoryID == nil ? "tag.slash.fill" : "tag.fill"
+        return categoryID == nil ? "tag.slash" : "tag"
     }
 }
