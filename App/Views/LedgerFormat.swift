@@ -8,6 +8,34 @@ enum LedgerColors {
     static let onAccent = Color(uiColor: .systemBackground)
     static let moneyIn = Color("MoneyIn")
     static let attention = Color("Attention")
+
+    static let canvas = Color("Canvas")
+    static let surface = Color("Surface")
+    static let pocket = Color("Pocket")
+    static let pocketStitch = Color("PocketStitch")
+    static let pocketSecondary = Color("PocketSecondary")
+    static let pocketMoneyIn = Color("PocketMoneyIn")
+    static let segmentTrack = Color("SegmentTrack")
+
+    static let onPocket = Color.white
+    static let onNote = Color.white
+    static let noteShadow = Color.black.opacity(0.22)
+    static let pocketShadow = Color.black.opacity(0.35)
+    static let destructive = Color(uiColor: .systemRed)
+    static let neutralBadgeFill = Color.primary.opacity(0.08)
+
+    static let noteCount = 8
+
+    static func note(_ index: Int) -> Color {
+        let normalized = ((index % noteCount) + noteCount) % noteCount
+        return Color("Note\(normalized)")
+    }
+}
+
+enum WalletTypography {
+    static func amount(_ style: Font.TextStyle) -> Font {
+        Font.system(style, design: .serif).weight(.semibold)
+    }
 }
 
 enum LedgerFormat {
@@ -23,8 +51,21 @@ enum LedgerFormat {
         return calendar
     }
 
+    static func plainAmount(_ value: Int64) -> String {
+        value.formatted(.number.locale(locale))
+    }
+
     static func unsignedAmount(_ value: Int64) -> String {
-        value.formatted(.number.locale(locale)) + currencySuffix
+        plainAmount(value) + currencySuffix
+    }
+
+    static func entryAmount(_ value: Int64, mode: EntryMode) -> String {
+        let formatted = unsignedAmount(value)
+        switch mode {
+        case .set: return formatted
+        case .add: return "+" + formatted
+        case .subtract: return minusSign + formatted
+        }
     }
 
     static func signedAmount(_ value: Int64, direction: Direction) -> String {

@@ -19,6 +19,7 @@ struct SetupGuideSheet: View {
                     Text("iPhone không cho ứng dụng đọc thông báo của ứng dụng khác. Phím tắt sẽ chuyển thông báo ngân hàng vào sổ này, ngay trên máy của bạn.")
                         .font(.body)
                 }
+                .listRowBackground(LedgerColors.surface)
 
                 Section {
                     ForEach(Array(Self.steps.enumerated()), id: \.offset) { index, step in
@@ -28,6 +29,7 @@ struct SetupGuideSheet: View {
                     Text("Thực hiện một lần cho mỗi ngân hàng")
                         .textCase(nil)
                 }
+                .listRowBackground(LedgerColors.surface)
 
                 Section {
                     Button {
@@ -48,8 +50,11 @@ struct SetupGuideSheet: View {
                 } footer: {
                     Text("MoMo hiện chỉ lưu thông báo gốc, chưa tự đọc số tiền.")
                 }
+                .listRowBackground(LedgerColors.surface)
             }
             .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(LedgerColors.canvas)
             .navigationTitle("Kết nối ngân hàng")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

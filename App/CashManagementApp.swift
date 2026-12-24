@@ -19,7 +19,7 @@ private struct StoreRoot: View {
     var body: some View {
         Group {
             if let container {
-                TransactionsView()
+                RootTabView()
                     .modelContainer(container)
             } else if let errorMessage {
                 ContentUnavailableView {
@@ -38,8 +38,12 @@ private struct StoreRoot: View {
                     }
                     .buttonStyle(.borderedProminent)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(LedgerColors.canvas.ignoresSafeArea())
             } else {
                 ProgressView("Đang mở dữ liệu…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(LedgerColors.canvas.ignoresSafeArea())
             }
         }
         .task { open() }

@@ -1,0 +1,481 @@
+import CashCore
+import Combine
+import SwiftData
+import SwiftUI
+import UIKit
+
+struct WalletView: View {
+    @Environment(\.modelContext) private var context
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var assets: [AssetSnapshot] = []
+    @State private var monthSummary: MonthSummary?
+    @State private var referenceNow = Date()
+    @State private var viewportHeight: CGFloat = 0
+    @State private var sheetTarget: AmountSheetTarget?
+    @State private var showingAddAlert = false
+    @State private var newAssetName = ""
+    @State private var errorMessage: String?
+    @State private var saveFeedbackCount = 0
+    #if DEBUG
+    @State private var didApplyDemoScreen = false
+    #endif
+
+    private var hasAnyEntered: Bool {
+        assets.contains { $0.updatedAt != nil }
+    }
+
+    private var totalAmount: Int64 {
+        Portfolio.total(assets.filter { $0.updatedAt != nil }.map(\.amount))
+    }
+
+    private var monthNumber: Int {
+        LedgerFormat.calendar.component(.month, from: referenceNow)
+    }
+
+    private var hasError: Binding<Bool> {
+        Binding(
+            get: { errorMessage != nil },
+            set: { if !$0 { errorMessage = nil } }
+        )
+    }
+
+    var body: some View {
+        NavigationStack {
+            walletContent
+                .background(LedgerColors.canvas.ignoresSafeArea())
+                .navigationTitle("Tài sản")
+                .navigationBarTitleDisplayMode(.large)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            newAssetName = ""
+                            showingAddAlert = true
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                        .accessibilityLabel("Thêm danh mục")
+                    }
+                }
+                .alert("Thêm danh mục", isPresented: $showingAddAlert) {
+                    TextField("Tên danh mục", text: $newAssetName)
+                    Button("Thêm") {
+                        addAsset()
+                    }
+                    Button("Hủy", role: .cancel) {}
+                }
+        }
+        .sheet(item: $sheetTarget) { target in
+            AmountEntrySheet(
+                target: target,
+                onSave: saveAmount,
+                onRename: renameAsset,
+                onDelete: deleteAsset
+            )
+        }
+        .alert("Lỗi dữ liệu", isPresented: hasError) {
+            Button("Đóng", role: .cancel) {}
+        } message: {
+            Text(errorMessage ?? "")
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: saveFeedbackCount)
+        .onAppear {
+            reload(animate: false)
+            #if DEBUG
+            applyDemoScreenIfNeeded()
+            #endif
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                reload(animate: false)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AssetStore.didChange)) { _ in
+            reload(animate: true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NoticeStore.didChange)) { _ in
+            reload(animate: true)
+        }
+        .onReceive(Publishers.Merge3(
+            NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange),
+            NotificationCenter.default.publisher(for: .NSCalendarDayChanged),
+            NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
+        ).receive(on: DispatchQueue.main)) { _ in
+            referenceNow = Date()
+            reload(animate: false)
+        }
+    }
+
+    @ViewBuilder
+    private var walletContent: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            accessibilityWalletScroll
+        } else {
+            standardWalletScroll
+        }
+    }
+
+    private var standardWalletScroll: some View {
+        ScrollView {
+            VStack(spacing: -WalletCardButton.skirtHeight) {
+                ForEach(Array(assets.enumerated()), id: \.element.id) { index, asset in
+                    WalletCardButton(asset: asset, isStacked: true) {
+                        sheetTarget = AmountSheetTarget(asset: asset)
+                    }
+                    .zIndex(Double(index))
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, assets.isEmpty ? 0 : -WalletCardButton.skirtHeight)
+            .frame(maxWidth: .infinity, minHeight: viewportHeight, alignment: .bottom)
+        }
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            max(0, geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom)
+        } action: { _, newHeight in
+            if abs(newHeight - viewportHeight) > 0.5 {
+                viewportHeight = newHeight
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            pocketView
+                .padding(.horizontal, 8)
+                .padding(.bottom, 8)
+        }
+    }
+
+    private var accessibilityWalletScroll: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                ForEach(assets) { asset in
+                    WalletCardButton(asset: asset, isStacked: false) {
+                        sheetTarget = AmountSheetTarget(asset: asset)
+                    }
+                    .padding(.horizontal, 16)
+                }
+
+                pocketView
+                    .padding(.horizontal, 8)
+                    .padding(.top, 4)
+            }
+            .padding(.top, 8)
+            .padding(.bottom, 16)
+        }
+    }
+
+    private var pocketView: some View {
+        WalletPocketView(
+            totalAmount: totalAmount,
+            hasAnyEntered: hasAnyEntered,
+            monthNumber: monthNumber,
+            outgoing: monthSummary?.outgoing ?? 0,
+            incoming: monthSummary?.incoming ?? 0
+        )
+    }
+
+    @MainActor
+    private func reload(animate: Bool) {
+        referenceNow = Date()
+        let calendar = LedgerFormat.calendar
+        do {
+            let loadedAssets = try AssetStore.load(in: context)
+            let loadedSummary = try AssetStore.monthSummary(now: referenceNow, calendar: calendar, in: context)
+            let shouldAnimate = animate && !reduceMotion && loadedAssets != assets
+            if shouldAnimate {
+                withAnimation(.spring(duration: 0.35, bounce: 0.15)) {
+                    assets = loadedAssets
+                    monthSummary = loadedSummary
+                }
+            } else {
+                assets = loadedAssets
+                monthSummary = loadedSummary
+            }
+        } catch {
+            presentError(error.localizedDescription)
+        }
+    }
+
+    @MainActor
+    private func addAsset() {
+        let candidate = newAssetName
+        do {
+            let createdID = try AssetStore.add(name: candidate, in: context)
+            reload(animate: false)
+            if let created = assets.first(where: { $0.id == createdID }) {
+                sheetTarget = AmountSheetTarget(asset: created)
+            }
+        } catch {
+            presentError(error.localizedDescription)
+        }
+    }
+
+    @MainActor
+    private func saveAmount(id: PersistentIdentifier, amount: Int64) throws {
+        try AssetStore.setAmount(amount, id: id, in: context)
+        saveFeedbackCount += 1
+        reload(animate: true)
+    }
+
+    @MainActor
+    private func renameAsset(id: PersistentIdentifier, name: String) throws -> AssetSnapshot {
+        try AssetStore.rename(name, id: id, in: context)
+        reload(animate: true)
+        guard let updated = assets.first(where: { $0.id == id }) else {
+            throw AssetRenameLookupError.notFound
+        }
+        return updated
+    }
+
+    @MainActor
+    private func deleteAsset(id: PersistentIdentifier) throws {
+        try AssetStore.delete(id: id, in: context)
+        reload(animate: true)
+    }
+
+    @MainActor
+    private func presentError(_ message: String) {
+        Task { @MainActor in
+            errorMessage = message
+        }
+    }
+
+    #if DEBUG
+    @MainActor
+    private func applyDemoScreenIfNeeded() {
+        guard !didApplyDemoScreen, let screen = DemoScreen.current else { return }
+        didApplyDemoScreen = true
+        if screen == .entry, let gold = assets.first(where: { $0.name == "Vàng" }) {
+            sheetTarget = AmountSheetTarget(asset: gold, prefill: "100000000")
+        }
+    }
+    #endif
+}
+
+private enum AssetRenameLookupError: LocalizedError {
+    case notFound
+
+    var errorDescription: String? {
+        "Không tìm thấy danh mục vừa đổi tên."
+    }
+}
+
+private struct WalletCardButton: View {
+    static let cornerRadius: CGFloat = 16
+    static let headerMinHeight: CGFloat = 64
+    static let skirtHeight: CGFloat = 56
+
+    let asset: AssetSnapshot
+    let isStacked: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            cardContent
+                .background {
+                    ZStack {
+                        LedgerColors.note(asset.colorIndex)
+                        GuillochePattern(colorIndex: asset.colorIndex)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
+                .shadow(color: LedgerColors.noteShadow, radius: 3, x: 0, y: -1)
+                .contentShape(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
+        }
+        .buttonStyle(TactilePressStyle(pressedScale: 0.985, pressedOpacity: 0.95))
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(voiceOverLabel)
+    }
+
+    @ViewBuilder
+    private var cardContent: some View {
+        if isStacked {
+            VStack(spacing: 0) {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: asset.name)
+                            .font(.headline)
+                            .foregroundStyle(LedgerColors.onNote)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+
+                        if let subtitle {
+                            Text(verbatim: subtitle)
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(LedgerColors.onNote)
+                                .lineLimit(1)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    trailingAmount
+                        .layoutPriority(1)
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .frame(minHeight: Self.headerMinHeight)
+
+                Color.clear
+                    .frame(height: Self.skirtHeight)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(verbatim: asset.name)
+                    .font(.headline)
+                    .foregroundStyle(LedgerColors.onNote)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if let subtitle {
+                    Text(verbatim: subtitle)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(LedgerColors.onNote)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                trailingAmount
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 16)
+        }
+    }
+
+    @ViewBuilder
+    private var trailingAmount: some View {
+        if asset.updatedAt != nil {
+            AmountText(value: LedgerFormat.plainAmount(asset.amount))
+                .font(WalletTypography.amount(.title3))
+                .foregroundStyle(LedgerColors.onNote)
+        } else {
+            Text("Chưa nhập")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(LedgerColors.onNote)
+        }
+    }
+
+    private var subtitle: String? {
+        if asset.updatedAt == nil {
+            return asset.isAutomatic ? "Tự cập nhật" : nil
+        }
+        let percentText: String
+        if asset.percent > 0 {
+            percentText = "\(asset.percent)%"
+        } else if asset.amount > 0 {
+            percentText = "<1%"
+        } else {
+            percentText = "0%"
+        }
+        return asset.isAutomatic ? "\(percentText) · Tự cập nhật" : percentText
+    }
+
+    private var voiceOverLabel: String {
+        if asset.updatedAt == nil {
+            return asset.isAutomatic
+                ? "\(asset.name), chưa nhập, tự cập nhật"
+                : "\(asset.name), chưa nhập"
+        }
+        let amountSpoken = "\(LedgerFormat.plainAmount(asset.amount)) đồng"
+        let percentSpoken: String
+        if asset.percent > 0 {
+            percentSpoken = "\(asset.percent) phần trăm"
+        } else if asset.amount > 0 {
+            percentSpoken = "dưới 1 phần trăm"
+        } else {
+            percentSpoken = "0 phần trăm"
+        }
+        if asset.isAutomatic {
+            return "\(asset.name), \(amountSpoken), \(percentSpoken), tự cập nhật"
+        }
+        return "\(asset.name), \(amountSpoken), \(percentSpoken)"
+    }
+}
+
+private struct WalletPocketView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let totalAmount: Int64
+    let hasAnyEntered: Bool
+    let monthNumber: Int
+    let outgoing: Int64
+    let incoming: Int64
+
+    var body: some View {
+        PocketContainer {
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Tổng tài sản")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(LedgerColors.pocketSecondary)
+
+                    AmountText(value: LedgerFormat.unsignedAmount(totalAmount))
+                        .font(WalletTypography.amount(.largeTitle))
+                        .foregroundStyle(LedgerColors.onPocket)
+                        .contentTransition(reduceMotion ? .identity : .numericText())
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: totalAmount)
+                }
+                .accessibilityElement(children: .combine)
+
+                Group {
+                    if hasAnyEntered {
+                        monthFigures
+                    } else {
+                        Text("Chạm vào một thẻ để nhập số tiền.")
+                            .font(.subheadline)
+                            .foregroundStyle(LedgerColors.pocketSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.top, 18)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var monthFigures: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 12) {
+                outgoingColumn
+                incomingColumn
+            }
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 16) {
+                    outgoingColumn
+                    Spacer(minLength: 12)
+                    incomingColumn
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    outgoingColumn
+                    incomingColumn
+                }
+            }
+        }
+    }
+
+    private var outgoingColumn: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: "Chi tháng \(monthNumber)")
+                .font(.footnote)
+                .foregroundStyle(LedgerColors.pocketSecondary)
+            AmountText(value: LedgerFormat.unsignedAmount(outgoing))
+                .font(.headline)
+                .foregroundStyle(LedgerColors.onPocket)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var incomingColumn: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: "Nhận tháng \(monthNumber)")
+                .font(.footnote)
+                .foregroundStyle(LedgerColors.pocketSecondary)
+            AmountText(value: LedgerFormat.unsignedAmount(incoming))
+                .font(.headline)
+                .foregroundStyle(LedgerColors.pocketMoneyIn)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}

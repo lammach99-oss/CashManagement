@@ -59,8 +59,11 @@ struct TransactionDetailView: View {
                         .contentShape(Rectangle())
                 }
             }
+            .listRowBackground(LedgerColors.surface)
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(LedgerColors.canvas)
         .navigationTitle("Chi tiết")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: latestSnapshot) { _, updated in
@@ -124,7 +127,7 @@ private struct DetailAmountHeader: View {
             VStack(spacing: 6) {
                 if let amount = snapshot.amount, let direction = snapshot.direction {
                     AmountText(value: LedgerFormat.signedAmount(amount, direction: direction))
-                        .font(.largeTitle.weight(.semibold))
+                        .font(WalletTypography.amount(.largeTitle))
                         .foregroundStyle(direction == .incoming ? LedgerColors.moneyIn : .primary)
                         .multilineTextAlignment(.center)
 
@@ -189,6 +192,7 @@ private struct DetailAttentionSection: View {
                 )
             }
         }
+        .listRowBackground(LedgerColors.surface)
     }
 }
 
@@ -269,6 +273,7 @@ private struct DetailInfoSection: View {
             Text("Thông tin")
                 .textCase(nil)
         }
+        .listRowBackground(LedgerColors.surface)
     }
 }
 
@@ -284,6 +289,7 @@ private struct DetailRawNoticeSection: View {
                 RawNoticeField(label: "Nội dung", value: snapshot.body)
             }
         }
+        .listRowBackground(LedgerColors.surface)
     }
 }
 

@@ -130,9 +130,9 @@ struct TransactionsView: View {
                     .controlSize(.large)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+                .background(LedgerColors.canvas.ignoresSafeArea())
             } else {
-                Color.clear
+                LedgerColors.canvas.ignoresSafeArea()
             }
         } else {
             transactionsList(
@@ -229,10 +229,11 @@ struct TransactionsView: View {
                                     Button("Xóa") {
                                         pendingDeletion = snapshot
                                     }
-                                    .tint(.red)
+                                    .tint(LedgerColors.destructive)
                                 }
                             }
                         }
+                        .listRowBackground(LedgerColors.surface)
                     } header: {
                         Text(LedgerFormat.dayHeader(dayGroup.day, now: referenceNow, calendar: calendar))
                             .textCase(nil)
@@ -242,6 +243,8 @@ struct TransactionsView: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(8)
+        .scrollContentBackground(.hidden)
+        .background(LedgerColors.canvas)
         .overlay {
             if isSearching && groupedDays.isEmpty {
                 ContentUnavailableView.search(text: searchText)
@@ -324,8 +327,6 @@ struct TransactionsView: View {
         guard !didApplyDemoScreen, let screen = DemoScreen.current else { return }
         didApplyDemoScreen = true
         switch screen {
-        case .list, .empty:
-            break
         case .guide:
             showingGuide = true
         case .detail:
@@ -343,6 +344,8 @@ struct TransactionsView: View {
             if let target = snapshots.first(where: { $0.possibleDuplicate }) {
                 navigationPath = [target]
             }
+        default:
+            break
         }
     }
     #endif
@@ -356,46 +359,54 @@ private struct MonthSummarySection: View {
 
     var body: some View {
         Section {
-            Menu {
-                Picker("Chọn tháng", selection: $selectedMonth) {
-                    ForEach(availableMonths, id: \.self) { month in
-                        Text(LedgerFormat.monthTitle(month, calendar: calendar))
-                            .tag(month)
+            PocketContainer(showsShadow: false, horizontalPadding: 20, verticalPadding: 18) {
+                VStack(alignment: .leading, spacing: 14) {
+                    Menu {
+                        Picker("Chọn tháng", selection: $selectedMonth) {
+                            ForEach(availableMonths, id: \.self) { month in
+                                Text(LedgerFormat.monthTitle(month, calendar: calendar))
+                                    .tag(month)
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(LedgerFormat.monthTitle(selectedMonth, calendar: calendar))
+                                .font(.headline)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.footnote.weight(.semibold))
+                            Spacer()
+                        }
+                        .foregroundStyle(LedgerColors.onPocket)
+                        .frame(minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
+                    .tint(LedgerColors.onPocket)
+                    .padding(.vertical, -8)
+                    .accessibilityLabel("Chọn tháng")
+                    .accessibilityValue(LedgerFormat.monthTitle(selectedMonth, calendar: calendar))
+
+                    MonthSummaryRow(
+                        label: "Tiền ra",
+                        amount: summary.outgoing > 0
+                            ? LedgerFormat.signedAmount(summary.outgoing, direction: .outgoing)
+                            : LedgerFormat.unsignedAmount(0),
+                        amountFont: WalletTypography.amount(.title),
+                        amountColor: LedgerColors.onPocket
+                    )
+
+                    MonthSummaryRow(
+                        label: "Tiền vào",
+                        amount: summary.incoming > 0
+                            ? LedgerFormat.signedAmount(summary.incoming, direction: .incoming)
+                            : LedgerFormat.unsignedAmount(0),
+                        amountFont: .headline,
+                        amountColor: summary.incoming > 0 ? LedgerColors.pocketMoneyIn : LedgerColors.pocketSecondary
+                    )
                 }
-            } label: {
-                HStack(spacing: 6) {
-                    Text(LedgerFormat.monthTitle(selectedMonth, calendar: calendar))
-                        .font(.headline)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.footnote.weight(.semibold))
-                    Spacer()
-                }
-                .frame(minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
             }
-            // The 44 pt menu already has room; keep the system's horizontal inset.
-            .padding(.vertical, -8)
-            .accessibilityLabel("Chọn tháng")
-            .accessibilityValue(LedgerFormat.monthTitle(selectedMonth, calendar: calendar))
-
-            MonthSummaryRow(
-                label: "Tiền ra",
-                amount: summary.outgoing > 0
-                    ? LedgerFormat.signedAmount(summary.outgoing, direction: .outgoing)
-                    : LedgerFormat.unsignedAmount(0),
-                amountFont: .title.weight(.semibold),
-                amountColor: .primary
-            )
-
-            MonthSummaryRow(
-                label: "Tiền vào",
-                amount: summary.incoming > 0
-                    ? LedgerFormat.signedAmount(summary.incoming, direction: .incoming)
-                    : LedgerFormat.unsignedAmount(0),
-                amountFont: .body.weight(.medium),
-                amountColor: summary.incoming > 0 ? LedgerColors.moneyIn : .secondary
-            )
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         } footer: {
             if let footer = LedgerFormat.exclusionFooter(
                 reviewCount: summary.reviewCount,
@@ -430,7 +441,6 @@ private struct MonthSummaryRow: View {
                 }
             }
         }
-        .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
     }
 
@@ -444,7 +454,7 @@ private struct MonthSummaryRow: View {
     private var labelView: some View {
         Text(label)
             .font(.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(LedgerColors.pocketSecondary)
     }
 
     private var amountView: some View {
@@ -584,7 +594,7 @@ private struct TransactionRow: View {
         }
         switch snapshot.direction {
         case .incoming: return LedgerColors.moneyIn.opacity(0.14)
-        case .outgoing: return Color.primary.opacity(0.08)
+        case .outgoing: return LedgerColors.neutralBadgeFill
         case nil: return LedgerColors.attention.opacity(0.14)
         }
     }
