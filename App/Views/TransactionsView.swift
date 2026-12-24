@@ -239,6 +239,7 @@ struct TransactionsView: View {
                         .listRowBackground(LedgerColors.surface)
                     } header: {
                         Text(LedgerFormat.dayHeader(dayGroup.day, now: referenceNow, calendar: calendar))
+                            .font(AppFont.labelStrong)
                             .textCase(nil)
                     }
                 }
@@ -402,6 +403,7 @@ private struct MonthSummarySection: View {
                 duplicateCount: summary.duplicateCount
             ) {
                 Text(footer)
+                    .font(AppFont.label)
             }
         }
     }

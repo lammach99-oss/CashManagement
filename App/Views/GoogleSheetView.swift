@@ -107,6 +107,7 @@ struct GoogleSheetView: View {
             }
         } header: {
             Text("Cách kết nối")
+                .font(AppFont.labelStrong)
                 .textCase(nil)
         }
         .listRowBackground(LedgerColors.surface)

@@ -393,7 +393,7 @@ private enum AssetRenameLookupError: LocalizedError {
 
 private struct WalletCardButton: View {
     static let cornerRadius: CGFloat = 16
-    static let headerMinHeight: CGFloat = 64
+    static let headerMinHeight: CGFloat = 72
     static let skirtHeight: CGFloat = 56
 
     let asset: AssetSnapshot

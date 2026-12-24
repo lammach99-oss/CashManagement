@@ -273,6 +273,7 @@ private struct DetailInfoSection: View {
             }
         } header: {
             Text("Thông tin")
+                .font(AppFont.labelStrong)
                 .textCase(nil)
         }
         .listRowBackground(LedgerColors.surface)

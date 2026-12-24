@@ -29,6 +29,7 @@ struct SetupGuideSheet: View {
                     }
                 } header: {
                     Text("Thực hiện một lần cho mỗi ngân hàng")
+                        .font(AppFont.labelStrong)
                         .textCase(nil)
                 }
                 .listRowBackground(LedgerColors.surface)
@@ -51,6 +52,7 @@ struct SetupGuideSheet: View {
                     }
                 } footer: {
                     Text("MoMo hiện chỉ lưu thông báo gốc, chưa tự đọc số tiền.")
+                        .font(AppFont.label)
                 }
                 .listRowBackground(LedgerColors.surface)
             }
