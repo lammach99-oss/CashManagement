@@ -99,7 +99,8 @@ enum NoticeStore {
                         $0.receivedAt >= start && $0.receivedAt <= end
                     })
                     record.possibleDuplicate = try context.fetch(nearby).contains { other in
-                        guard other.persistentModelID != record.persistentModelID,
+                        // An unprocessed original counts nowhere yet, so its repeat must not be excluded too.
+                        guard other.processed, other.persistentModelID != record.persistentModelID,
                               let previous = other.input else { return false }
                         return DuplicateRule.matches(input, previous: previous, parsedBalance: transaction.balance)
                     }
@@ -133,7 +134,10 @@ enum NoticeStore {
                     $0.receivedAt >= start && $0.receivedAt <= end
                 }))
                 if let id = DuplicateRule.promoted(afterDeleting: deleted, among: nearby.compactMap(candidate)) {
-                    nearby.first { $0.persistentModelID == id }?.possibleDuplicate = false
+                    let survivor = nearby.first { $0.persistentModelID == id }
+                    survivor?.possibleDuplicate = false
+                    // Same transaction: keep its first time, or an old balance would look like the newest one.
+                    survivor?.receivedAt = min(deleted.notice.receivedAt, survivor?.receivedAt ?? .distantFuture)
                 }
             }
             context.delete(record)
