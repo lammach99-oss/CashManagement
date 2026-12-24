@@ -42,104 +42,66 @@ final class EntryTests: XCTestCase {
                        ["luong", "thuong", "ban-hang", "hoan-tien", "khac-thu"])
     }
 
-    func testManualMatchRequiresSameDirectionAndAmountWithinOneDayEitherWay() {
-        let date = Date(timeIntervalSince1970: 100_000)
-        func matches(_ seconds: TimeInterval, _ amount: Int64? = 50, _ direction: Direction? = .outgoing) -> Bool {
-            DuplicateRule.manualMatch(date: date, amount: 50, direction: .outgoing,
-                                      otherDate: date.addingTimeInterval(seconds),
-                                      otherAmount: amount, otherDirection: direction)
-        }
-        XCTAssertTrue(matches(-86_400))
-        XCTAssertTrue(matches(86_400))
-        XCTAssertFalse(matches(86_401))
-        XCTAssertFalse(matches(-86_401))
-        XCTAssertFalse(matches(0, 51))
-        XCTAssertFalse(matches(0, 50, .incoming))
-        XCTAssertFalse(matches(0, nil, nil))
+    private func time(_ seconds: Double) -> Date { Date(timeIntervalSince1970: seconds) }
+
+    func testEditingSpentIncomeAndDeletingInEitherOrder() {
+        let credit = (time(1), Int64(100_000))
+        let debit = (time(2), Int64(-80_000))
+        let spent = WalletBalance(entries: [debit, credit])
+        XCTAssertEqual(spent.amount, 20_000)
+        XCTAssertEqual(spent.updatedAt, time(2))
+        let withoutIncome = WalletBalance(entries: [debit])
+        XCTAssertEqual(withoutIncome.amount, 0)
+        XCTAssertEqual(withoutIncome.posting(70_000, .incoming, at: time(1))?.preview, .missing(10_000))
+        XCTAssertEqual(WalletBalance(entries: [(time(1), 70_000), debit]).amount, 0)
+        XCTAssertEqual(withoutIncome.posting(100_000, .incoming, at: time(1))?.preview, .remaining(20_000))
+        XCTAssertEqual(WalletBalance(entries: [credit]).amount, 100_000)
+        XCTAssertEqual(WalletBalance(entries: []).amount, 0)
+        XCTAssertNil(WalletBalance(entries: []).updatedAt)
+        XCTAssertEqual(WalletBalance(entries: [debit, (time(3), 10_000)]).amount, 0)
+        XCTAssertEqual(WalletBalance(entries: [(time(3), 10_000)]).amount, 10_000)
     }
 
-    func testClosestFreeEntryAndOverlappingPaymentWindows() {
-        let monday = Date(timeIntervalSince1970: 0)
-        let entries = ["A": monday, "B": monday.addingTimeInterval(1_800)]
-        let first = monday.addingTimeInterval(3_600)
-        let second = monday.addingTimeInterval(86_400 + 900)
-        XCTAssertEqual(DuplicateRule.matchPath(for: first, entries: entries, claims: [:]), ["B"])
-        XCTAssertEqual(DuplicateRule.matchPath(for: first, entries: entries, claims: ["B": first]), ["A"])
-        // Tuesday can use only B. Move Monday's claim to the still-free A.
-        XCTAssertEqual(DuplicateRule.matchPath(for: second, entries: entries, claims: ["B": first]), ["B", "A"])
-        XCTAssertTrue(DuplicateRule.matchPath(for: second, entries: entries, claims: ["A": first, "B": second]).isEmpty)
-        XCTAssertTrue(DuplicateRule.matchPath(for: second, entries: ["B": entries["B"]!], claims: ["B": first]).isEmpty)
+    func testBankCorrectionDeletionAndMoveToAnotherCard() throws {
+        let bank = Portfolio.bankBalance([BalanceReading(account: nil, balance: 500_000, date: time(3))])
+        let debit = (time(2), Int64(-80_000))
+        let corrected = WalletBalance(bank: bank, entries: [debit])
+        XCTAssertEqual(corrected.amount, 500_000)
+        XCTAssertEqual(corrected.updatedAt, time(3))
+        let old = try XCTUnwrap(corrected.posting(600_000, .outgoing, at: time(2)))
+        XCTAssertEqual(old.delta, -600_000)
+        XCTAssertNil(old.preview)
+        let later = (time(4), Int64(10_000))
+        XCTAssertEqual(WalletBalance(bank: bank, entries: [debit, later]).amount, 510_000)
+        XCTAssertEqual(WalletBalance(entries: [debit, later]).amount, 0)
+        XCTAssertEqual(WalletBalance(entries: [debit]).amount, 0)
+        XCTAssertEqual(WalletBalance(entries: []).amount, 0)
+
+        let destination = WalletBalance(typed: 5, updatedAt: time(2), entries: [])
+        let moved = try XCTUnwrap(destination.posting(100_000, .incoming, at: time(3)))
+        XCTAssertEqual(moved.preview, .remaining(100_005))
+        XCTAssertEqual(WalletBalance(typed: 5, updatedAt: time(2), entries: [(time(3), moved.delta)]).amount, 100_005)
     }
 
-    func testOnlyCorrectionsSinceApplyingTheEntryBlockUndo() {
-        let saved = Date(timeIntervalSince1970: 100)
-        let earlier = saved.addingTimeInterval(-1)
-        let later = saved.addingTimeInterval(1)
-        XCTAssertFalse(CardEffect.corrected(since: saved, typedAt: earlier, bankAt: nil))
-        XCTAssertFalse(CardEffect.corrected(since: saved, typedAt: nil, bankAt: earlier))
-        XCTAssertTrue(CardEffect.corrected(since: saved, typedAt: earlier, bankAt: later))
-        XCTAssertTrue(CardEffect.corrected(since: saved, typedAt: later, bankAt: earlier))
+    func testTypedOrFrozenBalanceSupersedesEarlierEntriesAndWinsOverOlderBank() {
+        let bank = Portfolio.bankBalance([BalanceReading(account: nil, balance: 500, date: time(2))])
+        let entries: [(Date, Int64)] = [(time(1), -50), (time(2), 90), (time(4), -10)]
+        let typed = WalletBalance(typed: 300, updatedAt: time(3), bank: bank, entries: entries)
+        XCTAssertEqual(typed.amount, 290)
+        XCTAssertEqual(typed.updatedAt, time(4))
+        XCTAssertEqual(WalletBalance(typed: 300, updatedAt: time(3), entries: [entries[2]]).amount, 290)
+        XCTAssertEqual(WalletBalance(typed: 300, updatedAt: time(2), bank: bank, entries: entries).amount, 490)
     }
 
-    func testEditingSpentIncomeDoesNotCreateCashByClampingTheIntermediateBalance() throws {
-        // 100 credited, 80 subsequently spent. Reducing income by 10 leaves 10.
-        let edit = try XCTUnwrap(CardEffect(balance: 20, amount: 90, direction: .incoming, replacing: 100))
-        XCTAssertEqual(edit.balance, 10)
-        XCTAssertEqual(edit.delta, 90)
-        XCTAssertFalse(edit.notEnough)
-        let short = try XCTUnwrap(CardEffect(balance: 20, amount: 70, direction: .incoming, replacing: 100))
-        XCTAssertTrue(short.notEnough)
-        XCTAssertEqual(short.balance, 0)
-        XCTAssertEqual(short.shortfall, 10)
-        XCTAssertEqual(short.delta, 70)
-        let debit = try XCTUnwrap(CardEffect(balance: 0, amount: 10, direction: .outgoing, replacing: -30))
-        XCTAssertEqual(debit.balance, 20)
-        XCTAssertEqual(debit.delta, -10)
-    }
-
-    func testReversingSpentIncomeInEitherOrderAndMovingItToAnotherCard() throws {
-        let income = try XCTUnwrap(CardEffect(balance: 0, amount: 100_000, direction: .incoming))
-        let expense = try XCTUnwrap(CardEffect(balance: income.balance, amount: 80_000, direction: .outgoing))
-        for first in [income, expense] {
-            let reversal = try XCTUnwrap(CardEffect.undo(first.delta, balance: expense.balance, corrected: false))
-            let incomeFirst = first.delta > 0
-            XCTAssertEqual(reversal.balance, incomeFirst ? 0 : 100_000)
-            XCTAssertEqual(reversal.shortfall, incomeFirst ? 80_000 : 0)
-            let second = incomeFirst ? expense : income
-            let result = try XCTUnwrap(CardEffect.undo(second.delta, balance: reversal.balance,
-                                                       shortfall: reversal.shortfall, corrected: false))
-            XCTAssertEqual(result.balance, 0)
-            XCTAssertEqual(result.shortfall, 0)
-        }
-        let moved = try XCTUnwrap(CardEffect.undo(income.delta, balance: expense.balance, corrected: false))
-        let other = try XCTUnwrap(CardEffect(balance: 5, amount: income.delta, direction: .incoming))
-        XCTAssertEqual(other.balance, 100_005)
-        let fresh = try XCTUnwrap(CardEffect(balance: moved.balance, amount: 10, direction: .incoming,
-                                             shortfall: moved.shortfall))
-        XCTAssertEqual(fresh.balance, 10)
-        XCTAssertEqual(fresh.shortfall, 80_000)
-        let restored = try XCTUnwrap(CardEffect.undo(expense.delta, balance: fresh.balance,
-                                                     shortfall: fresh.shortfall, corrected: false))
-        XCTAssertEqual(restored.balance, 10)
-        XCTAssertEqual(restored.shortfall, 0)
-    }
-
-    func testCardEffectRecordsOnlyWhatWasDebitedAndRespectsCorrections() throws {
-        let payment = try XCTUnwrap(CardEffect(balance: 30, amount: 50, direction: .outgoing))
-        XCTAssertTrue(payment.notEnough)
-        XCTAssertEqual(payment.balance, 0)
-        XCTAssertEqual(payment.delta, -30)
-        XCTAssertEqual(CardEffect.undo(payment.delta, balance: 5, corrected: false)?.balance, 35)
-        XCTAssertNil(CardEffect.undo(payment.delta, balance: 5, corrected: true))
-        let credit = try XCTUnwrap(CardEffect(balance: 30, amount: 50, direction: .incoming))
-        XCTAssertFalse(credit.notEnough)
-        XCTAssertEqual(credit.balance, 80)
-        XCTAssertEqual(CardEffect.undo(credit.delta, balance: 80, corrected: false)?.balance, 30)
-        let exact = try XCTUnwrap(CardEffect(balance: 30, amount: 30, direction: .outgoing))
-        XCTAssertFalse(exact.notEnough)
-        XCTAssertEqual(exact.balance, 0)
-        XCTAssertNil(CardEffect(balance: .max, amount: 1, direction: .incoming))
-        XCTAssertNil(CardEffect(balance: 0, amount: 0, direction: .outgoing))
-        XCTAssertNil(CardEffect(balance: 0, amount: -1, direction: .outgoing))
+    func testPartialDebitAndDeletion() throws {
+        let before = WalletBalance(typed: 30_000, updatedAt: time(1), entries: [])
+        let payment = try XCTUnwrap(before.posting(50_000, .outgoing, at: time(2)))
+        XCTAssertEqual(payment.delta, -30_000)
+        XCTAssertEqual(payment.preview, .missing(20_000))
+        let after = WalletBalance(typed: 30_000, updatedAt: time(1), entries: [(time(2), payment.delta)])
+        XCTAssertEqual(after.amount, 0)
+        XCTAssertEqual(before.amount, 30_000)
+        XCTAssertEqual(before.posting(30_000, .outgoing, at: time(2))?.preview, .remaining(0))
+        XCTAssertNil(before.posting(.max, .incoming, at: time(2)))
     }
 }

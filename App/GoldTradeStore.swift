@@ -104,8 +104,6 @@ enum GoldTradeStore {
             let assets = try context.fetch(FetchDescriptor<StoredAsset>())
             if let card = assets.first(where: { $0.usesGoldTrades }) {
                 card.usesGoldTrades = false
-                card.lastTypedAt = Date()
-                card.shortfall = 0
             }
         }
         context.insert(PendingGoldDeletion(id))
@@ -144,8 +142,6 @@ enum GoldTradeStore {
             context.insert(card)
         }
         card.usesGoldTrades = true
-        card.lastTypedAt = Date()
-        card.shortfall = 0
     }
 
     static func sheetGold(in context: ModelContext) throws -> SheetGold? {

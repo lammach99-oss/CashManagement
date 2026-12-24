@@ -36,7 +36,6 @@ enum AssetStore {
 
     static func load(in context: ModelContext) throws -> [AssetSnapshot] {
         var assets = try context.fetch(FetchDescriptor<StoredAsset>())
-        // Keep the manual entry intact so removing a notice can reveal it again.
         let bank = try bankBalance(in: context)
         if assets.isEmpty {
             assets = initialCards()
@@ -48,8 +47,8 @@ enum AssetStore {
             var holdings = try asset.holdings()
             var value: HoldingValue?
             var positions = [GoldPosition]()
-            var amount = asset.amount
-            var updatedAt = asset.updatedAt
+            let amount: Int64
+            let updatedAt: Date?
             if asset.usesGoldTrades {
                 let gold = try GoldTradeStore.wallet(in: context)
                 holdings = [.gold(chi: gold.chi)]
@@ -61,9 +60,10 @@ enum AssetStore {
                 value = try PriceStore.shared.value(of: holdings, in: context)
                 amount = value?.amount ?? 0
                 updatedAt = value?.priceDate
-            } else if asset.isAutomatic, let bank, asset.updatedAt.map({ $0 <= bank.date }) ?? true {
-                amount = bank.amount
-                updatedAt = bank.date
+            } else {
+                let wallet = asset.wallet(bank: bank)
+                amount = wallet.amount
+                updatedAt = wallet.updatedAt
             }
             return (asset: asset, amount: amount, updatedAt: updatedAt, holdings: holdings, value: value, positions: positions)
         }.sorted { lhs, rhs in
@@ -100,7 +100,7 @@ enum AssetStore {
         let notices = try context.fetch(descriptor)
         return Portfolio.bankBalance(notices.compactMap { notice in
             // A late repeat must not bring back an older balance.
-            guard !notice.possibleDuplicate || notice.matchedEntryID != nil, let balance = notice.balance else { return nil }
+            guard !notice.possibleDuplicate || notice.matchesEntry, let balance = notice.balance else { return nil }
             return BalanceReading(account: notice.accountLast4, balance: balance, date: notice.receivedAt)
         })
     }
@@ -128,9 +128,7 @@ enum AssetStore {
         guard !asset.usesGoldTrades else { throw AssetError.linkedGold }
         asset.holdingsData = nil
         asset.amount = amount
-        asset.shortfall = 0
         asset.updatedAt = Date()
-        asset.lastTypedAt = asset.updatedAt
         try save(in: context)
     }
 
@@ -154,14 +152,11 @@ enum AssetStore {
         let value = try PriceStore.shared.value(of: holdings.isEmpty ? previous : holdings, in: context)
         if holdings.isEmpty {
             asset.holdingsData = nil
+            asset.amount = value.amount ?? 0
+            asset.updatedAt = Date()
         } else {
             asset.holdingsData = try JSONEncoder().encode(holdings)
         }
-        if previous.isEmpty || holdings.isEmpty {
-            asset.lastTypedAt = Date()
-            asset.shortfall = 0
-        }
-        asset.remember(value)
         try save(in: context)
         if !holdings.isEmpty && (value.amount == nil || holdings.coinIDs != previous.coinIDs) {
             Task { await PriceStore.shared.refresh(force: true) }

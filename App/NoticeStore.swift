@@ -68,7 +68,19 @@ enum NoticeStore {
         let schema = Self.schema
         let config = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
         let container = try ModelContainer(for: schema, configurations: [config])
-        container.mainContext.autosaveEnabled = false
+        let context = container.mainContext
+        context.autosaveEnabled = false
+        // Seed groups once for parsed notices from releases that only stored a duplicate flag.
+        let legacy = try context.fetch(FetchDescriptor<StoredNotice>(predicate: #Predicate {
+            $0.processed && !$0.isManual && $0.reviewReason == nil && $0.repeatGroup == nil
+        }))
+        for (amount, rows) in Dictionary(grouping: legacy, by: \.amount) {
+            guard let amount else { continue }
+            for direction in Set(rows.compactMap(\.direction)) {
+                EntryStore.recount(amount, direction: direction, in: rows)
+            }
+        }
+        if context.hasChanges { try context.save() }
         return container
     }
 
@@ -93,41 +105,20 @@ enum NoticeStore {
             guard let input = record.input else { throw NoticeError.resultSave }
             switch BankParser.parse(input) {
             case .needsReview(let reason):
+                record.processed = true
                 switch reason {
                 case .noTemplate: record.reviewReason = "Chưa có mẫu thông báo MoMo."
                 case .invalidTitle: record.reviewReason = "Tiêu đề không khớp mẫu số tiền có dấu của Techcombank."
                 }
             case .parsed(let transaction):
-                if transaction.balance != nil {
-                    let start = input.receivedAt.addingTimeInterval(-DuplicateRule.window)
-                    let end = input.receivedAt.addingTimeInterval(DuplicateRule.window)
-                    let nearby = FetchDescriptor<StoredNotice>(predicate: #Predicate {
-                        $0.receivedAt >= start && $0.receivedAt <= end
-                    })
-                    record.possibleDuplicate = try context.fetch(nearby).contains { other in
-                        // An unprocessed original counts nowhere yet, so its repeat must not be excluded too.
-                        guard other.processed, !other.isManual, other.persistentModelID != record.persistentModelID,
-                              let previous = other.input else { return false }
-                        return DuplicateRule.matches(input, previous: previous, parsedBalance: transaction.balance)
-                    }
-                }
-                // A real bank balance still corrects the wallet when only the cash flow is in doubt.
-                if !record.possibleDuplicate {
-                    try EntryStore.match(record, amount: transaction.amount, direction: transaction.direction, in: context)
-                }
+                let rows = try EntryStore.peers(transaction.amount, in: context)
                 record.direction = transaction.direction.rawValue
                 record.amount = transaction.amount
                 record.balance = transaction.balance
                 record.accountLast4 = transaction.accountLast4
                 record.memo = transaction.description
-            }
-            record.processed = true
-            if record.balance != nil, !record.possibleDuplicate || record.matchedEntryID != nil {
-                let query = FetchDescriptor<StoredAsset>(predicate: #Predicate { $0.isAutomatic && $0.shortfall > 0 })
-                if let card = try context.fetch(query).first, let bank = try AssetStore.bankBalance(in: context),
-                   bank.date >= (card.updatedAt ?? .distantPast) {
-                    card.shortfall = 0
-                }
+                record.processed = true
+                EntryStore.recount(transaction.amount, direction: transaction.direction.rawValue, in: rows + [record])
             }
             try context.save()
         } catch {
@@ -137,30 +128,10 @@ enum NoticeStore {
     }
 
     static func delete(_ record: StoredNotice, in context: ModelContext) throws {
-        func candidate(_ notice: StoredNotice) -> DuplicateRule.Candidate<PersistentIdentifier>? {
-            guard !notice.isManual, let input = notice.input else { return nil }
-            return .init(id: notice.persistentModelID, notice: input, balance: notice.balance,
-                         isFlagged: notice.possibleDuplicate && notice.matchedEntryID == nil)
-        }
-
         do {
-            if let deleted = candidate(record), !deleted.isFlagged, deleted.balance != nil {
-                let start = deleted.notice.receivedAt.addingTimeInterval(-DuplicateRule.window)
-                let end = deleted.notice.receivedAt.addingTimeInterval(DuplicateRule.window)
-                let nearby = try context.fetch(FetchDescriptor<StoredNotice>(predicate: #Predicate {
-                    $0.receivedAt >= start && $0.receivedAt <= end
-                }))
-                if let id = DuplicateRule.promoted(afterDeleting: deleted, among: nearby.compactMap(candidate)) {
-                    let survivor = nearby.first { $0.persistentModelID == id }
-                    survivor?.matchedEntryID = record.matchedEntryID
-                    survivor?.possibleDuplicate = record.matchedEntryID != nil
-                    // Same transaction: keep its first time, or an old balance would look like the newest one.
-                    survivor?.receivedAt = min(deleted.notice.receivedAt, survivor?.receivedAt ?? .distantFuture)
-                }
-            }
-            try EntryStore.undo(record, in: context)
-            if record.isManual {
-                try EntryStore.releaseNotice(for: record, in: context)
+            if let amount = record.amount, let direction = record.direction {
+                let rows = try EntryStore.peers(amount, in: context)
+                EntryStore.recount(amount, direction: direction, in: rows, deleting: record)
             }
             if let id = record.syncID { context.insert(PendingSheetDeletion(id)) }
             context.delete(record)
