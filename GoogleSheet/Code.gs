@@ -1,6 +1,7 @@
 // Dán toàn bộ tệp vào Apps Script của bảng tính riêng của bạn.
 const SETUP = 'Kết nối iPhone';
 const LEDGER = 'Giao dịch';
+const LEDGER_HEADER = ['Mã', 'Ngày giờ', 'Ngân hàng', 'Loại', 'Tiền vào', 'Tiền ra', 'Nội dung', 'Trạng thái', 'Danh mục'];
 const REPORT = 'Báo cáo';
 const ASSETS = 'Tài sản';
 
@@ -99,16 +100,16 @@ function doPost(event) {
 
     // Ứng dụng web không có bảng tính đang mở như khi chạy từ trình đơn.
     const book = SpreadsheetApp.openById(props.getProperty('book'));
-    const header = ['Mã', 'Ngày giờ', 'Ngân hàng', 'Loại', 'Tiền vào', 'Tiền ra', 'Nội dung', 'Trạng thái'];
+    const header = LEDGER_HEADER;
     let ledger = findSheet_(book, props, LEDGER);
     if (ledger) {
-      if (ledger.getMaxColumns() < 8 ||
-          !ledger.getRange(1, 1, 1, 8).getValues()[0].every((value, i) => value === header[i])) {
-        return json_({ ok: false, code: 'layout', error: 'Cột A đến H của trang Giao dịch đã bị đổi.' });
+      if (ledger.getMaxColumns() < header.length ||
+          !ledger.getRange(1, 1, 1, header.length).getValues()[0].every((value, i) => value === header[i])) {
+        return json_({ ok: false, code: 'layout', error: 'Cột A đến I của trang Giao dịch đã bị đổi.' });
       }
     } else {
       ledger = ownedSheet_(book, props, LEDGER);
-      ledger.getRange(1, 1, 1, 8).setValues([header]).setFontWeight('bold');
+      ledger.getRange(1, 1, 1, header.length).setValues([header]).setFontWeight('bold');
       ledger.setFrozenRows(1);
       ledger.hideColumns(1);
       ledger.setColumnWidth(2, 160);
@@ -143,7 +144,7 @@ function ensureRows_(sheet, count) {
 
 function ledgerRows_(sheet) {
   const count = sheet.getLastRow() - 1;
-  return count > 0 ? sheet.getRange(2, 1, count, 8).getValues() : [];
+  return count > 0 ? sheet.getRange(2, 1, count, LEDGER_HEADER.length).getValues() : [];
 }
 
 function cellValue_(value) {
@@ -183,11 +184,12 @@ function updateLedger_(sheet, notices, deletedIDs) {
       literal_(notice.id), new Date(notice.time), literal_(notice.bank),
       incoming ? 'Tiền vào' : outgoing ? 'Tiền ra' : '',
       incoming ? amount : '', outgoing ? amount : '',
-      notice.status === 'Cần xem lại' ? '' : literal_(notice.memo), literal_(notice.status)
+      notice.status === 'Cần xem lại' ? '' : literal_(notice.memo), literal_(notice.status),
+      literal_(notice.category || 'Chưa phân loại')
     ]);
   }
 
-  // Chỉ ghi từng nhóm dòng liên tiếp thuộc ứng dụng, không đụng tới cột từ I trở đi.
+  // Chỉ ghi từng nhóm dòng liên tiếp thuộc ứng dụng, không đụng tới cột từ J trở đi.
   const changes = rows.map(row => {
     const id = cellValue_(row[0]);
     const value = updates.get(id);
@@ -197,7 +199,8 @@ function updateLedger_(sheet, notices, deletedIDs) {
   ensureRows_(sheet, rows.length + updates.size + 1);
   function write(start, values) {
     const count = values.length;
-    sheet.getRange(start + 2, 1, count, 8).setValues(values);
+    sheet.getRange(start + 2, 9, count, 1).setNumberFormat('@');
+    sheet.getRange(start + 2, 1, count, LEDGER_HEADER.length).setValues(values);
     sheet.getRange(start + 2, 2, count, 1).setNumberFormat('dd/MM/yyyy HH:mm:ss');
     sheet.getRange(start + 2, 5, count, 2).setNumberFormat('#,##0');
   }
@@ -244,6 +247,9 @@ function writeReport_(sheet, rows, zone) {
   const months = new Map();
   const quarters = new Map();
   const years = new Map();
+  const current = Utilities.formatDate(new Date(), zone, 'yyyy-MM');
+  const byMonth = new Map();
+  const byYear = new Map();
   function add(table, key, incoming, outgoing) {
     const pair = table.get(key) || [0, 0];
     if (typeof incoming === 'number') pair[0] += incoming;
@@ -253,7 +259,7 @@ function writeReport_(sheet, rows, zone) {
 
   // Tính cả các giao dịch cũ còn trên bảng tính khi cài lại ứng dụng.
   const seen = new Set();
-  for (const [rawID, date, , , incoming, outgoing, , status] of rows) {
+  for (const [rawID, date, , , incoming, outgoing, , status, category] of rows) {
     const id = cellValue_(rawID);
     if (!id || seen.has(id)) continue;
     seen.add(id);
@@ -263,12 +269,17 @@ function writeReport_(sheet, rows, zone) {
     add(months, key, incoming, outgoing);
     add(quarters, year + '-Q' + Math.ceil(Number(key.slice(5)) / 3), incoming, outgoing);
     add(years, year, incoming, outgoing);
+    if (typeof outgoing === 'number' && year === current.slice(0, 4)) {
+      const name = cellValue_(category) || 'Chưa phân loại';
+      add(byYear, name, null, outgoing);
+      if (key === current) add(byMonth, name, null, outgoing);
+    }
   }
 
   const height = sheet.getMaxRows();
   for (const column of [1, 6, 11]) sheet.getRange(1, column, height, 4).clearContent();
-  sheet.getRange(1, 16, height, 3).clearContent();
-  ensureRows_(sheet, Math.max(13, months.size + 1));
+  for (const column of [16, 20, 24]) sheet.getRange(1, column, height, 3).clearContent();
+  ensureRows_(sheet, Math.max(13, months.size + 1, byYear.size + 1));
   sheet.setFrozenRows(1);
   const label = key => key.includes('-') ? key.slice(5) + '/' + key.slice(0, 4) : key;
   function writeTable(column, title, table) {
@@ -287,8 +298,32 @@ function writeReport_(sheet, rows, zone) {
   writeTable(6, 'Quý', quarters);
   writeTable(11, 'Năm', years);
 
+  function writeCategories(column, period, table) {
+    const header = ['Chi theo danh mục ' + period, 'Tiền ra', 'Tỷ lệ'];
+    sheet.getRange(1, column, 1, 3).setValues([header]).setFontWeight('bold');
+    sheet.setColumnWidth(column, 210);
+    if (!table.size) return;
+    const total = Array.from(table.values()).reduce((sum, pair) => sum + pair[1], 0);
+    const values = Array.from(table, ([name, pair]) => [
+      literal_(name), pair[1], total ? Math.floor(pair[1] * 100 / total) : 0
+    ]).sort((a, b) => b[1] - a[1]);
+    // Chia phần trăm còn thiếu cho các dòng có phần dư lớn nhất, như trong ứng dụng.
+    if (total > 0) {
+      const missing = 100 - values.reduce((sum, row) => sum + row[2], 0);
+      const order = [...values].sort((a, b) => (b[1] * 100 % total) - (a[1] * 100 % total));
+      for (const row of order.slice(0, missing)) row[2]++;
+    }
+    for (const row of values) row[2] /= 100;
+    sheet.getRange(2, column, values.length, 1).setNumberFormat('@');
+    sheet.getRange(2, column + 1, values.length, 1).setNumberFormat('#,##0');
+    sheet.getRange(2, column + 2, values.length, 1).setNumberFormat('0%');
+    sheet.getRange(2, column, values.length, 3).setValues(values);
+  }
+  writeCategories(20, label(current), byMonth);
+  writeCategories(24, current.slice(0, 4), byYear);
+
   // Vùng nguồn cố định giúp biểu đồ tự cập nhật, kể cả tháng không có giao dịch.
-  const [year, month] = Utilities.formatDate(new Date(), zone, 'yyyy-MM').split('-').map(Number);
+  const [year, month] = current.split('-').map(Number);
   const recent = [['Tháng', 'Tiền vào', 'Tiền ra']];
   for (let i = 11; i >= 0; i--) {
     const key = new Date(Date.UTC(year, month - 1 - i, 1)).toISOString().slice(0, 7);
@@ -300,7 +335,7 @@ function writeReport_(sheet, rows, zone) {
   source.setValues(recent);
   if (!sheet.getCharts().length) {
     const chart = sheet.newChart().setChartType(Charts.ChartType.COLUMN)
-      .addRange(source).setNumHeaders(1).setPosition(15, 16, 0, 0)
+      .addRange(source).setNumHeaders(1).setPosition(15, 16, 0, 0).setOption('width', 380)
       .setOption('title', 'Dòng tiền 12 tháng gần nhất').build();
     sheet.insertChart(chart);
   }

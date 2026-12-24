@@ -7,14 +7,17 @@ public struct LedgerItem<ID: Hashable> {
     public let amount: Int64?
     public let needsReview: Bool
     public let possibleDuplicate: Bool
+    public let categoryID: String?
 
-    public init(id: ID, date: Date, direction: Direction?, amount: Int64?, needsReview: Bool, possibleDuplicate: Bool) {
+    public init(id: ID, date: Date, direction: Direction?, amount: Int64?, needsReview: Bool,
+                possibleDuplicate: Bool, categoryID: String? = nil) {
         self.id = id
         self.date = date
         self.direction = direction
         self.amount = amount
         self.needsReview = needsReview
         self.possibleDuplicate = possibleDuplicate
+        self.categoryID = categoryID
     }
 }
 

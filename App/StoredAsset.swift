@@ -3,10 +3,15 @@ import SwiftData
 
 @Model
 final class StoredAsset {
+    @Relationship(deleteRule: .nullify, inverse: \StoredNotice.card) var entries: [StoredNotice]?
+    @Relationship(deleteRule: .nullify, inverse: \EntryPreference.lastCard) var preferences: [EntryPreference]?
+    var lastTypedAt: Date?
     var name: String
     var isAutomatic: Bool
     var amount: Int64 = 0
     var updatedAt: Date?
+    var holdingsData: Data?
+    var usesGoldTrades: Bool = false
     var colorIndex: Int
     var sortOrder: Int
 

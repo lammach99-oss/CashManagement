@@ -23,7 +23,35 @@ public struct CashFlowReport: Equatable {
     public let duplicateCount: Int
 }
 
+public struct CategoryTotal<ItemID>: Hashable, Identifiable {
+    public let categoryID: String?
+    public let amount: Int64
+    public let percent: Int
+    public var id: String? { categoryID }
+}
+
 public enum Report {
+    public static func outgoingByCategory<ID>(_ items: [LedgerItem<ID>], from start: Date,
+                                              to end: Date) -> [CategoryTotal<ID>] {
+        var amounts: [String?: Int64] = [:]
+        var remaining = Int64.max
+        for item in items where item.date >= start && item.date < end && item.direction == .outgoing {
+            guard !item.needsReview, !item.possibleDuplicate, let amount = item.amount, amount > 0 else { continue }
+            // Attribute only the part included before the report's Int64 saturation point.
+            let counted = min(remaining, amount)
+            amounts[item.categoryID, default: 0] += counted
+            remaining -= counted
+        }
+        let rows = amounts.sorted {
+            if $0.value != $1.value { return $0.value > $1.value }
+            return ($0.key ?? "") < ($1.key ?? "")
+        }
+        let shares = Portfolio.percents(rows.map(\.value))
+        return zip(rows, shares).map { row, share in
+            CategoryTotal<ID>(categoryID: row.key, amount: row.value, percent: share)
+        }
+    }
+
     public static func start(of period: ReportPeriod, containing date: Date, calendar: Calendar) -> Date {
         let month = Ledger.month(of: date, calendar: calendar)
         switch period {

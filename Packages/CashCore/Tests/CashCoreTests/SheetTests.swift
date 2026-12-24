@@ -60,7 +60,8 @@ final class SheetTests: XCTestCase {
         func row(_ id: String, review: Bool = false, duplicate: Bool = false) -> SheetNotice {
             let item = LedgerItem(id: id, date: date, direction: .outgoing, amount: 125,
                                   needsReview: review, possibleDuplicate: duplicate)
-            return SheetNotice(id: id, bank: "Techcombank", item: item, memo: "SỐ DƯ： VND 2,345\nGửi 123.456.789")
+            return SheetNotice(id: id, bank: "Techcombank", item: item, memo: "SỐ DƯ： VND 2,345\nGửi 123.456.789",
+                               category: review ? nil : "Ăn uống")
         }
         let snapshot = SheetPayload(token: "sample", notices: [row("a"), row("b", review: true),
                                     row("c", duplicate: true)], assets: [
@@ -71,7 +72,9 @@ final class SheetTests: XCTestCase {
         XCTAssertEqual(Set(json.keys), ["token", "notices", "assets", "deletedIDs", "timeZone"])
         XCTAssertEqual(json["deletedIDs"] as? [String], ["d"])
         let rows = try XCTUnwrap(json["notices"] as? [[String: Any]])
-        XCTAssertEqual(Set(rows[0].keys), ["id", "time", "bank", "direction", "amount", "memo", "status"])
+        XCTAssertEqual(Set(rows[0].keys), ["id", "time", "bank", "direction", "amount", "memo", "status", "category"])
+        XCTAssertEqual(rows[0]["category"] as? String, "Ăn uống")
+        XCTAssertEqual(rows[1]["category"] as? String, "Chưa phân loại")
         XCTAssertEqual(rows[0]["time"] as? Int64, Int64(123000))
         XCTAssertEqual(rows[0]["memo"] as? String, "Gửi ••••6789")
         XCTAssertEqual(rows[0]["direction"] as? String, "outgoing")

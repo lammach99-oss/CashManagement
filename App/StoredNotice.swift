@@ -19,6 +19,24 @@ final class StoredNotice {
     var memo: String?
     var reviewReason: String?
     var possibleDuplicate = false
+    var matchesEntry = false
+    var categoryID: String?
+    var categoryName: String?
+    var enteredAt: Date?
+    var card: StoredAsset?
+    var cardDelta: Int64 = 0
+
+    // Hand-completed bank notices retain their original source and raw fields.
+    var isManual: Bool { enteredAt != nil || source == "manual" }
+
+    init(manualAt date: Date) {
+        source = "manual"
+        title = ""
+        subtitle = ""
+        body = ""
+        receivedAt = date
+        processed = true
+    }
 
     init(_ notice: BankNotice) {
         source = notice.source.rawValue
@@ -37,7 +55,7 @@ final class StoredNotice {
         switch BankSource(rawValue: source) {
         case .techcombank: return "Techcombank"
         case .momo: return "MoMo"
-        case nil: return source
+        case nil: return source == "manual" ? "Nhập tay" : source
         }
     }
 }

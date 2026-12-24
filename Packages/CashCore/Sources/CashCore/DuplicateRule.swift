@@ -2,6 +2,13 @@ import Foundation
 
 public enum DuplicateRule {
     public static let window: TimeInterval = 10 * 60
+    public static let manualWindow: TimeInterval = 24 * 60 * 60
+
+    public static func manualMatch(date: Date, amount: Int64, direction: Direction,
+                                   otherDate: Date, otherAmount: Int64?, otherDirection: Direction?) -> Bool {
+        amount == otherAmount && direction == otherDirection
+            && abs(date.timeIntervalSince(otherDate)) <= manualWindow
+    }
 
     public static func matches(_ notice: BankNotice, previous: BankNotice, parsedBalance: Int64?) -> Bool {
         parsedBalance != nil

@@ -67,7 +67,7 @@ enum AssetStore {
         }
     }
 
-    private static func bankBalance(in context: ModelContext) throws -> BankBalance? {
+    static func bankBalance(in context: ModelContext) throws -> BankBalance? {
         let source = BankSource.techcombank.rawValue
         let descriptor = FetchDescriptor<StoredNotice>(predicate: #Predicate {
             $0.source == source && $0.processed && $0.reviewReason == nil && $0.balance != nil
@@ -75,7 +75,7 @@ enum AssetStore {
         let notices = try context.fetch(descriptor)
         return Portfolio.bankBalance(notices.compactMap { notice in
             // A late repeat must not bring back an older balance.
-            guard !notice.possibleDuplicate, let balance = notice.balance else { return nil }
+            guard !notice.possibleDuplicate || notice.matchesEntry, let balance = notice.balance else { return nil }
             return BalanceReading(account: notice.accountLast4, balance: balance, date: notice.receivedAt)
         })
     }
@@ -102,6 +102,7 @@ enum AssetStore {
         let asset = try find(id, in: context)
         asset.amount = amount
         asset.updatedAt = Date()
+        asset.lastTypedAt = asset.updatedAt
         try save(in: context)
     }
 

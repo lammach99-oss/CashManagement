@@ -58,8 +58,13 @@ enum NoticeStore {
         }
     }
 
+    static var schema: Schema {
+        Schema([StoredNotice.self, StoredAsset.self, PendingSheetDeletion.self,
+                StoredCategory.self, EntryPreference.self])
+    }
+
     static func openStore(at url: URL) throws -> ModelContainer {
-        let schema = Schema([StoredNotice.self, StoredAsset.self, PendingSheetDeletion.self])
+        let schema = Self.schema
         let config = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
         let container = try ModelContainer(for: schema, configurations: [config])
         container.mainContext.autosaveEnabled = false
@@ -81,7 +86,7 @@ enum NoticeStore {
     }
 
     static func process(_ record: StoredNotice, in context: ModelContext) throws {
-        guard !record.processed else { return }
+        guard !record.processed, !record.isManual else { return }
         defer { NotificationCenter.default.post(name: didChange, object: nil) }
         do {
             guard let input = record.input else { throw NoticeError.resultSave }
@@ -100,10 +105,17 @@ enum NoticeStore {
                     })
                     record.possibleDuplicate = try context.fetch(nearby).contains { other in
                         // An unprocessed original counts nowhere yet, so its repeat must not be excluded too.
-                        guard other.processed, other.persistentModelID != record.persistentModelID,
+                        guard other.processed, !other.isManual, other.persistentModelID != record.persistentModelID,
                               let previous = other.input else { return false }
                         return DuplicateRule.matches(input, previous: previous, parsedBalance: transaction.balance)
                     }
+                }
+                // A real bank balance still corrects the wallet when only the cash flow is in doubt.
+                if !record.possibleDuplicate {
+                    record.matchesEntry = try EntryStore.match(date: input.receivedAt, amount: transaction.amount,
+                                                              direction: transaction.direction, manual: true,
+                                                              in: context) != nil
+                    record.possibleDuplicate = record.matchesEntry
                 }
                 record.direction = transaction.direction.rawValue
                 record.amount = transaction.amount
@@ -121,7 +133,7 @@ enum NoticeStore {
 
     static func delete(_ record: StoredNotice, in context: ModelContext) throws {
         func candidate(_ notice: StoredNotice) -> DuplicateRule.Candidate<PersistentIdentifier>? {
-            guard let input = notice.input else { return nil }
+            guard !notice.isManual, !notice.matchesEntry, let input = notice.input else { return nil }
             return .init(id: notice.persistentModelID, notice: input, balance: notice.balance,
                          isFlagged: notice.possibleDuplicate)
         }
@@ -140,6 +152,7 @@ enum NoticeStore {
                     survivor?.receivedAt = min(deleted.notice.receivedAt, survivor?.receivedAt ?? .distantFuture)
                 }
             }
+            try EntryStore.undo(record, in: context)
             if let id = record.syncID { context.insert(PendingSheetDeletion(id)) }
             context.delete(record)
             try context.save()

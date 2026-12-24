@@ -18,6 +18,10 @@ struct NoticeSnapshot: Identifiable, Hashable {
     let memo: String?
     let reviewReason: String?
     let possibleDuplicate: Bool
+    let categoryID: String?
+    let categoryName: String?
+    let isManual: Bool
+    let cardName: String?
 
     init(_ record: StoredNotice) {
         id = record.persistentModelID
@@ -34,6 +38,10 @@ struct NoticeSnapshot: Identifiable, Hashable {
         memo = record.memo
         reviewReason = record.reviewReason
         possibleDuplicate = record.possibleDuplicate
+        categoryID = record.categoryID
+        categoryName = record.categoryName
+        isManual = record.isManual
+        cardName = record.card?.name
     }
 
     var needsReview: Bool {
@@ -89,7 +97,8 @@ struct NoticeSnapshot: Identifiable, Hashable {
             direction: direction,
             amount: amount,
             needsReview: needsReview,
-            possibleDuplicate: possibleDuplicate
+            possibleDuplicate: possibleDuplicate,
+            categoryID: categoryID
         )
     }
 
