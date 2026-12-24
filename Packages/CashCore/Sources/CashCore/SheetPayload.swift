@@ -26,19 +26,27 @@ public struct SheetPayload: Encodable {
     public let deletedIDs: [String]
     private let timeZone: String
     private let gold: SheetGold?
+    private let credits: [SheetCredit]?
 
     public init(token: String, notices: [SheetNotice], assets: [SheetAsset], deletedIDs: [String],
-                timeZone: String = TimeZone.current.identifier, gold: SheetGold? = nil) {
+                timeZone: String = TimeZone.current.identifier, gold: SheetGold? = nil,
+                credits: [SheetCredit]? = nil) {
         self.token = token
         self.notices = notices
         self.assets = assets
         self.deletedIDs = deletedIDs
         self.timeZone = timeZone
         self.gold = gold
+        self.credits = credits
     }
 }
 
 // Only these value types cross the wire. Dates are Unix milliseconds for JavaScript Date.
+private func milliseconds(_ date: Date) -> Int64 {
+    let value = (date.timeIntervalSince1970 * 1000).rounded(.down)
+    return Int64(exactly: value) ?? (value < 0 ? .min : .max)
+}
+
 public struct SheetNotice: Encodable {
     private let id: String
     private let time: Int64
@@ -52,13 +60,14 @@ public struct SheetNotice: Encodable {
     public init<ID>(id: String, bank: String, item: LedgerItem<ID>, memo: String?, category: String? = nil) {
         let review = item.needsReview || item.direction == nil || item.amount == nil
         self.id = id
-        time = Int64((item.date.timeIntervalSince1970 * 1000).rounded(.down))
+        time = milliseconds(item.date)
         self.bank = bank
-        self.category = category ?? "Chưa phân loại"
+        let transfer = review || item.possibleDuplicate ? nil : item.transfer?.rawValue
+        self.category = transfer ?? category ?? "Chưa phân loại"
         direction = item.direction?.rawValue
         amount = review ? nil : item.amount
         self.memo = review ? nil : memo.map(Self.redactedMemo)
-        status = review ? "Cần xem lại" : (item.possibleDuplicate ? "Có thể trùng" : "Đã tính")
+        status = review ? "Cần xem lại" : (item.possibleDuplicate ? "Có thể trùng" : transfer ?? "Đã tính")
     }
 
     static func redactedMemo(_ text: String) -> String {
@@ -85,6 +94,27 @@ public struct SheetNotice: Encodable {
     }
 }
 
+public struct SheetCredit: Encodable {
+    private let name: String
+    private let kind: String
+    private let owed: Int64
+    private let limit: Int64?
+    private let toPay: Int64?
+    private let due: Int64?
+    private let updated: Int64
+
+    public init(name: String, kind: CreditKind, owed: Int64, limit: Int64? = nil,
+                toPay: Int64? = nil, due: Date? = nil, updated: Date) {
+        self.name = name
+        self.kind = kind.rawValue
+        self.owed = owed
+        self.limit = limit
+        self.toPay = toPay
+        self.due = due.map(milliseconds)
+        self.updated = milliseconds(updated)
+    }
+}
+
 public struct SheetAsset: Encodable {
     private let name: String
     private let amount: Int64
@@ -95,6 +125,6 @@ public struct SheetAsset: Encodable {
         self.name = name
         self.amount = amount
         self.percent = percent
-        self.updated = Int64((updated.timeIntervalSince1970 * 1000).rounded(.down))
+        self.updated = milliseconds(updated)
     }
 }

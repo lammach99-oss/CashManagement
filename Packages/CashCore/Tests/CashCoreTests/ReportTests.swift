@@ -79,6 +79,40 @@ final class ReportTests: XCTestCase {
         XCTAssertEqual(Report.make(items, period: .month, start: day, calendar: calendar).previousOutgoing, Int64(0))
     }
 
+    func testTransfersStayInLedgerAndFlagCountsButOutOfEveryTotal() {
+        let start = date(2024, 2)
+        func transfer(_ id: Int, _ kind: Transfer, _ direction: Direction,
+                      review: Bool = false, duplicate: Bool = false) -> LedgerItem<Int> {
+            LedgerItem(id: id, date: start, direction: direction, amount: 500,
+                       needsReview: review, possibleDuplicate: duplicate, categoryID: "debt", transfer: kind)
+        }
+        let items = [item(1, start), item(2, start, 7, .incoming),
+                     transfer(3, .payDebt, .outgoing), transfer(4, .lend, .outgoing),
+                     transfer(5, .borrow, .incoming), transfer(6, .collect, .incoming),
+                     transfer(7, .borrow, .incoming, review: true), transfer(8, .lend, .outgoing, duplicate: true),
+                     LedgerItem(id: 9, date: date(2024, 1), direction: .outgoing, amount: 99,
+                                needsReview: false, possibleDuplicate: false, transfer: .payDebt)]
+        XCTAssertFalse(items[0].isTransfer)
+        XCTAssertTrue(items[2].isTransfer)
+        XCTAssertEqual(Ledger.days(items, calendar: calendar).first?.ids.sorted(), Array(1...8))
+        let summary = Ledger.summary(items, month: start, calendar: calendar)
+        XCTAssertEqual(summary.incoming, 7)
+        XCTAssertEqual(summary.outgoing, 5)
+        XCTAssertEqual(summary.reviewCount, 1)
+        XCTAssertEqual(summary.duplicateCount, 1)
+        let report = Report.make(items, period: .month, start: start, calendar: calendar)
+        XCTAssertNil(report.previousOutgoing)
+        XCTAssertEqual(report.incoming, 7)
+        XCTAssertEqual(report.outgoing, 5)
+        XCTAssertEqual(report.net, 2)
+        XCTAssertEqual(report.buckets.first?.incoming, 7)
+        XCTAssertEqual(report.buckets.first?.outgoing, 5)
+        XCTAssertEqual(report.reviewCount, 1)
+        XCTAssertEqual(report.duplicateCount, 1)
+        XCTAssertEqual(Report.outgoingByCategory(items, from: start, to: report.end).map(\.amount), [5])
+        XCTAssertEqual(Report.largestOutgoing(items, from: start, to: report.end, limit: 10), [1])
+    }
+
     func testSaturationIncludingNet() {
         let day = date(2024, 1)
         let items = [item(1, day, .max), item(2, day), item(3, day, .min, .incoming),

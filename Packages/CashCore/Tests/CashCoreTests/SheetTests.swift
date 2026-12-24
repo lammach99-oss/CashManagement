@@ -55,6 +55,46 @@ final class SheetTests: XCTestCase {
         }
     }
 
+    func testTransferLabelsRespectReviewAndDuplicatePrecedence() throws {
+        func labels(_ transfer: Transfer, review: Bool = false, duplicate: Bool = false) throws -> [String] {
+            let item = LedgerItem(id: 1, date: Date(), direction: .outgoing, amount: 50,
+                                  needsReview: review, possibleDuplicate: duplicate, transfer: transfer)
+            let row = SheetNotice(id: "1", bank: "VIB", item: item, memo: nil, category: "Khác")
+            let data = try JSONEncoder().encode(row)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            return ["status", "category"].compactMap { json[$0] as? String }
+        }
+        XCTAssertEqual(try labels(.payDebt), ["Trả nợ", "Trả nợ"])
+        XCTAssertEqual(try labels(.borrow), ["Vay thêm", "Vay thêm"])
+        XCTAssertEqual(try labels(.lend), ["Cho vay", "Cho vay"])
+        XCTAssertEqual(try labels(.collect), ["Thu nợ", "Thu nợ"])
+        XCTAssertEqual(try labels(.lend, review: true), ["Cần xem lại", "Khác"])
+        XCTAssertEqual(try labels(.payDebt, duplicate: true), ["Có thể trùng", "Khác"])
+    }
+
+    func testCreditsEncodeRawKindsOptionalFieldsAndUnixMilliseconds() throws {
+        let updated = Date(timeIntervalSince1970: 12.25)
+        let credits = [
+            SheetCredit(name: "VIB", kind: .card, owed: 50, limit: 100, toPay: 25,
+                        due: Date(timeIntervalSince1970: 123), updated: updated),
+            SheetCredit(name: "Minh", kind: .lent, owed: 30, updated: updated)
+        ]
+        let snapshot = SheetPayload(token: "", notices: [], assets: [], deletedIDs: [], credits: credits)
+        let data = try JSONEncoder().encode(snapshot)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let rows = try XCTUnwrap(json["credits"] as? [[String: Any]])
+        XCTAssertEqual(rows.compactMap { $0["kind"] as? String }, ["card", "lent"])
+        let card = try XCTUnwrap(rows.first)
+        XCTAssertEqual(card["name"] as? String, "VIB")
+        XCTAssertEqual(card["owed"] as? Int64, 50)
+        XCTAssertEqual(card["limit"] as? Int64, 100)
+        XCTAssertEqual(card["toPay"] as? Int64, 25)
+        XCTAssertEqual(card["due"] as? Int64, 123000)
+        XCTAssertEqual(card["updated"] as? Int64, 12250)
+        let lent = try XCTUnwrap(rows.last)
+        XCTAssertEqual(Set(lent.keys), ["name", "kind", "owed", "updated"])
+    }
+
     func testSnapshotContainsOnlyAllowedFields() throws {
         let date = Date(timeIntervalSince1970: 123)
         func row(_ id: String, review: Bool = false, duplicate: Bool = false) -> SheetNotice {

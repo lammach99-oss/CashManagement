@@ -1,5 +1,12 @@
 import Foundation
 
+public enum Transfer: String {
+    case payDebt = "Trả nợ"
+    case borrow = "Vay thêm"
+    case lend = "Cho vay"
+    case collect = "Thu nợ"
+}
+
 public struct LedgerItem<ID: Hashable> {
     public let id: ID
     public let date: Date
@@ -8,9 +15,13 @@ public struct LedgerItem<ID: Hashable> {
     public let needsReview: Bool
     public let possibleDuplicate: Bool
     public let categoryID: String?
+    public let transfer: Transfer?
+    public var isTransfer: Bool { transfer != nil }
+
+    var countsInTotals: Bool { !needsReview && !possibleDuplicate && !isTransfer }
 
     public init(id: ID, date: Date, direction: Direction?, amount: Int64?, needsReview: Bool,
-                possibleDuplicate: Bool, categoryID: String? = nil) {
+                possibleDuplicate: Bool, categoryID: String? = nil, transfer: Transfer? = nil) {
         self.id = id
         self.date = date
         self.direction = direction
@@ -18,6 +29,7 @@ public struct LedgerItem<ID: Hashable> {
         self.needsReview = needsReview
         self.possibleDuplicate = possibleDuplicate
         self.categoryID = categoryID
+        self.transfer = transfer
     }
 }
 
@@ -52,8 +64,7 @@ public enum Ledger {
         for item in items where calendar.isDate(item.date, equalTo: month, toGranularity: .month) {
             if item.needsReview { reviews += 1 }
             if item.possibleDuplicate { duplicates += 1 }
-            guard !item.needsReview, !item.possibleDuplicate,
-                  let direction = item.direction, let amount = item.amount else { continue }
+            guard item.countsInTotals, let direction = item.direction, let amount = item.amount else { continue }
             switch direction {
             case .incoming: incoming = adding(incoming, amount)
             case .outgoing: outgoing = adding(outgoing, amount)

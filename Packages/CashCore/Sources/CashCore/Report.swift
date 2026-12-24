@@ -36,7 +36,7 @@ public enum Report {
         var amounts: [String?: Int64] = [:]
         var remaining = Int64.max
         for item in items where item.date >= start && item.date < end && item.direction == .outgoing {
-            guard !item.needsReview, !item.possibleDuplicate, let amount = item.amount, amount > 0 else { continue }
+            guard item.countsInTotals, let amount = item.amount, amount > 0 else { continue }
             // Attribute only the part included before the report's Int64 saturation point.
             let counted = min(remaining, amount)
             amounts[item.categoryID, default: 0] += counted
@@ -105,8 +105,7 @@ public enum Report {
                 if item.needsReview { reviews += 1 }
                 if item.possibleDuplicate { duplicates += 1 }
             }
-            guard !item.needsReview, !item.possibleDuplicate,
-                  let amount = item.amount, let direction = item.direction else { continue }
+            guard item.countsInTotals, let amount = item.amount, let direction = item.direction else { continue }
             if item.date < start {
                 if prior == nil { prior = Totals() }
                 prior?.add(amount, direction)
@@ -128,7 +127,7 @@ public enum Report {
                                            to end: Date, limit: Int) -> [ID] {
         guard limit > 0 else { return [] }
         return items.filter {
-            $0.date >= start && $0.date < end && !$0.needsReview && !$0.possibleDuplicate
+            $0.date >= start && $0.date < end && $0.countsInTotals
                 && $0.direction == .outgoing && $0.amount != nil
         }.sorted {
             if $0.amount == $1.amount { return $0.date > $1.date }
