@@ -1,0 +1,96 @@
+import CashCore
+import Foundation
+import SwiftData
+
+@Model
+final class StoredCredit {
+    @Relationship(deleteRule: .nullify, inverse: \StoredNotice.credit) var entries: [StoredNotice]?
+    var reminderID: String
+    var rawKind: String
+    var name: String
+    var typed: Int64 = 0
+    var typedAt: Date
+    var createdAt: Date
+    var updatedAt: Date
+    var dueDate: Date?
+    var dueDay: Int?
+    var statementDay: Int?
+    var settledDue: Date?
+    var limit: Int64?
+    var installment: Int64?
+    var planData: Data?
+    var paymentsAreSpending = false
+    var spendingCategoryID: String?
+    var note = ""
+    var remindersOn = true
+    var reminderDays: [Int] = []
+    var hour = 9
+    var minute = 0
+    var colorIndex: Int
+
+    init(kind: CreditKind, name: String, colorIndex: Int, now: Date) {
+        reminderID = UUID().uuidString
+        rawKind = kind.rawValue
+        self.name = name
+        self.colorIndex = colorIndex
+        createdAt = now
+        typedAt = now
+        updatedAt = now
+    }
+
+    var kind: CreditKind { CreditKind(rawValue: rawKind) ?? .loan }
+
+    var schedule: CreditSchedule {
+        if let dueDay { return .monthly(dueDay: dueDay, statementDay: statementDay) }
+        if let dueDate { return .once(dueDate) }
+        return .none
+    }
+
+    var terms: CreditTerms { CreditTerms(kind: kind, schedule: schedule, installment: installment) }
+
+    func status(now: Date, excluding row: StoredNotice? = nil, adding extra: CreditEntry? = nil) -> CreditStatus {
+        var movements = (entries ?? []).compactMap { entry -> CreditEntry? in
+            let linked = entry.isManual ? entry.creditAt : entry.receivedAt
+            guard entry !== row, let since = linked else { return nil }
+            return NoticeSnapshot(entry).ledgerItem.creditEntry(for: kind, since: since)
+        }
+        if let extra { movements.append(extra) }
+        return Credit.status(typed: typed, typedAt: typedAt, createdAt: createdAt, terms: terms,
+                             entries: movements, settledDue: settledDue, now: now, calendar: LedgerFormat.calendar)
+    }
+}
+
+@Model
+final class DailyTotal {
+    @Attribute(.unique) var day: Date
+    var assets: Int64
+    var debts: Int64
+    var lent: Int64
+
+    init(day: Date, totals: CreditTotals) {
+        self.day = day
+        assets = totals.assets
+        debts = totals.debts
+        lent = totals.lent
+    }
+
+    // Run only after a successful save. A history write must never undo that save.
+    @MainActor static func record(in context: ModelContext, now: Date = Date()) {
+        let day = LedgerFormat.vietnamCalendar.startOfDay(for: now)
+        do {
+            let totals = try CreditStore.totals(in: context)
+            let query = FetchDescriptor<DailyTotal>(predicate: #Predicate { $0.day == day })
+            if let row = try context.fetch(query).first {
+                guard row.assets != totals.assets || row.debts != totals.debts || row.lent != totals.lent else { return }
+                row.assets = totals.assets
+                row.debts = totals.debts
+                row.lent = totals.lent
+            } else {
+                context.insert(DailyTotal(day: day, totals: totals))
+            }
+            try context.save()
+        } catch {
+            context.rollback()
+        }
+    }
+}

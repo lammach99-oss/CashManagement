@@ -64,6 +64,133 @@ enum EntryDemo {
         try checkWindows(in: context)
         try checkCompletion(card: card, in: context)
         try checkGoldLink(in: context)
+        try checkCredits(wallet: card.id, in: context)
+    }
+
+    static func populateCredits(in context: ModelContext) throws {
+        let calendar = LedgerFormat.calendar
+        let now = Date()
+        func date(_ days: Int) -> Date { calendar.date(byAdding: .day, value: days, to: now) ?? now }
+        func monthly(_ days: Int) -> CreditSchedule {
+            .monthly(dueDay: calendar.component(.day, from: date(days)), statementDay: nil)
+        }
+        let card = try CreditStore.save(CreditDraft(kind: .card, name: "VIB", amount: 3_700_000,
+                                                     schedule: monthly(3), limit: 50_000_000), editing: nil, in: context)
+        try EntryStore.save(EntryDraft(amount: 500_000, categoryID: "mua-sam", content: "Mua sách",
+                                       date: date(-4), card: .credit(card)), editing: nil, accepting: [], in: context)
+        let wallet = try EntryStore.newDraft(in: context).card
+        try CreditStore.record(CreditMoveDraft(creditID: card, transfer: .payDebt, amount: 1_000_000,
+                                                card: wallet, date: date(-2)), accepting: [], in: context)
+        let plan = InstallmentPlan(price: 15_000_000, cashPrice: 14_500_000, downPayment: 3_000_000,
+                                   months: 12, monthlyRate: 1, method: .flat, upfrontFee: .amount(0), monthlyFee: 0)
+        try CreditStore.save(CreditDraft(kind: .loan, name: "Máy tính", schedule: monthly(10), plan: plan,
+                                         paidPeriods: 3, paymentsAreSpending: true, spendingCategoryID: "mua-sam"),
+                             editing: nil, in: context)
+        let minh = try CreditStore.save(CreditDraft(kind: .lent, name: "Minh", amount: 5_000_000,
+                                                     schedule: .once(date(5))), editing: nil, in: context)
+        for day in [-10, -3] {
+            try CreditStore.record(CreditMoveDraft(creditID: minh, transfer: .collect, amount: 750_000,
+                                                    card: wallet, date: date(day)), accepting: [], in: context)
+        }
+        try CreditStore.save(CreditDraft(kind: .lent, name: "Lan", amount: 2_000_000, schedule: .once(date(-2))),
+                             editing: nil, in: context)
+        try CreditStore.save(CreditDraft(kind: .lent, name: "An", amount: 0), editing: nil, in: context)
+    }
+
+    private static func checkCredits(wallet: PersistentIdentifier, in context: ModelContext) throws {
+        try AssetStore.setAmount(10_000, id: wallet, in: context)
+        let base = try CreditStore.totals(in: context)
+        func owed(_ id: PersistentIdentifier) throws -> Int64? {
+            try CreditStore.draft(for: id, in: context).amount
+        }
+        let tooMuch = CreditDraft(kind: .lent, name: "Minh", amount: 10_001, openingCard: .asset(wallet))
+        do {
+            try CreditStore.save(tooMuch, editing: nil, in: context)
+            fatalError("Unconfirmed overdraft saved")
+        } catch EntryError.confirm {}
+        guard !context.hasChanges, try CreditStore.load(in: context).isEmpty,
+              try balance(wallet, in: context) == 10_000 else { fatalError("Partial opening") }
+
+        let loan = try CreditStore.save(CreditDraft(kind: .loan, name: "Xe", amount: 1_500, openingCard: .asset(wallet)),
+                                        editing: nil, in: context)
+        let stored = try CreditStore.find(loan, in: context)
+        guard stored.typed == 0, stored.entries?.count == 1, let opening = stored.entries?.first,
+              opening.transferKind == Transfer.borrow.rawValue, let linked = opening.creditAt, linked > stored.typedAt,
+              try owed(loan) == 1_500, try balance(wallet, in: context) == 11_500 else { fatalError("Wrong opening") }
+        let card = try CreditStore.save(CreditDraft(kind: .card, name: "VIB", amount: 0), editing: nil, in: context)
+        let purchase = EntryDraft(amount: 900, date: Date().addingTimeInterval(-86_400), card: .credit(card))
+        guard try EntryStore.preview(purchase, editing: nil, in: context) == .owed(900) else { fatalError("Preview") }
+        let buy = try save(purchase, in: context)
+        let refund = try save(EntryDraft(direction: .incoming, amount: 100, card: .credit(card)), in: context)
+        guard buy.card == nil, NoticeSnapshot(buy).isCounted, NoticeSnapshot(refund).isCounted,
+              try owed(card) == 800, try balance(wallet, in: context) == 11_500 else { fatalError("Card posting") }
+
+        var move = try CreditStore.newMove(for: card, in: context)
+        guard move.card == .asset(wallet) else { fatalError("Lost wallet preference") }
+        move.amount = 250
+        let payment = try CreditStore.record(move, accepting: [], in: context)
+        var edit = try EntryStore.draft(for: payment, in: context)
+        edit.amount = 300
+        try EntryStore.save(edit, editing: payment, accepting: [], in: context)
+        let manual = try EntryStore.record(payment, in: context)
+        guard manual.credit?.persistentModelID == card, NoticeSnapshot(manual).rowTitle == "Trả nợ · VIB",
+              !NoticeSnapshot(manual).isCounted, try balance(wallet, in: context) == 11_200,
+              try owed(card) == 500 else { fatalError("Payment edit lost its transfer") }
+        let bank = try capture(.techcombank, title: "- VND 300", in: context)
+        try CreditStore.link(notice: bank.persistentModelID, to: card, in: context)
+        guard bank.matchesEntry, bank.possibleDuplicate, try owed(card) == 500 else { fatalError("Double payment") }
+        try NoticeStore.delete(manual, in: context)
+        guard !bank.possibleDuplicate, !NoticeSnapshot(bank).isCounted, try owed(card) == 500,
+              try balance(wallet, in: context) == 11_500 else { fatalError("Lost matched payment") }
+        try CreditStore.link(notice: bank.persistentModelID, to: nil, in: context)
+        guard NoticeSnapshot(bank).isCounted, try owed(card) == 800 else { fatalError("Unlink failed") }
+        var correction = try CreditStore.draft(for: card, in: context)
+        correction.amount = 400
+        try CreditStore.save(correction, editing: card, in: context)
+        try CreditStore.link(notice: bank.persistentModelID, to: card, in: context)
+        guard try owed(card) == 400 else { fatalError("Relinking an older notice changed the correction") }
+        try CreditStore.delete(id: card, in: context)
+        guard bank.credit == nil, NoticeSnapshot(bank).transfer == .payDebt, !NoticeSnapshot(bank).isCounted,
+              NoticeSnapshot(buy).isCounted else { fatalError("Deletion reclassified payments") }
+
+        let lent = try CreditStore.save(CreditDraft(kind: .lent, name: "Minh", amount: 1_200, openingCard: .asset(wallet)),
+                                        editing: nil, in: context)
+        for amount in [Int64(200), 300] {
+            let collection = CreditMoveDraft(creditID: lent, transfer: .collect, amount: amount, card: .asset(wallet))
+            try CreditStore.record(collection, accepting: [], in: context)
+        }
+        guard try owed(lent) == 700, try balance(wallet, in: context) == 10_800,
+              try CreditStore.entries(of: lent, in: context).count == 3 else { fatalError("Partial collections") }
+        let plan = InstallmentPlan(price: 1_200, cashPrice: 1_200, downPayment: 0, months: 3, monthlyRate: 0,
+                                   method: .flat, upfrontFee: .amount(0), monthlyFee: 10)
+        let draft = CreditDraft(kind: .loan, name: "Máy tính", schedule: .monthly(dueDay: 10, statementDay: nil),
+                                plan: plan, paidPeriods: 1)
+        let id = try CreditStore.save(draft, editing: nil, in: context)
+        let part = CreditMoveDraft(creditID: id, transfer: .payDebt, amount: 100)
+        let first = try CreditStore.record(part, accepting: [], in: context)
+        let row = try EntryStore.record(first, in: context)
+        guard NoticeSnapshot(row).transfer == .payDebt, try owed(id) == 720 else { fatalError("Instalment transfer") }
+        var settings = try CreditStore.draft(for: id, in: context)
+        settings.paymentsAreSpending = true
+        settings.spendingCategoryID = "mua-sam"
+        try CreditStore.save(settings, editing: id, in: context)
+        let rest = CreditMoveDraft(creditID: id, transfer: .payDebt, amount: 310)
+        try CreditStore.record(rest, accepting: [], in: context)
+        let payments = try CreditStore.entries(of: id, in: context)
+        guard payments.count == 2, payments.allSatisfy({ $0.isCounted && $0.categoryID == "mua-sam" }),
+              try owed(id) == 410, try CreditStore.draft(for: id, in: context).paidPeriods == 2
+        else { fatalError("Instalment spending or progress") }
+        settings = try CreditStore.draft(for: id, in: context)
+        settings.paymentsAreSpending = false
+        try CreditStore.save(settings, editing: id, in: context)
+        let totals = try CreditStore.totals(in: context)
+        let history = try context.fetch(FetchDescriptor<DailyTotal>())
+        guard try CreditStore.entries(of: id, in: context).allSatisfy({ $0.transfer == .payDebt && !$0.isCounted }),
+              totals == CreditTotals(debts: 1_910, lent: 700, assets: base.assets + 800),
+              totals.net == base.assets - 410, history.count == 1, let daily = history.first,
+              daily.day == LedgerFormat.vietnamCalendar.startOfDay(for: Date()),
+              daily.debts == totals.debts, daily.lent == totals.lent, daily.assets == totals.assets
+        else { fatalError("Credit or daily totals") }
     }
 
     private static func checkGoldLink(in context: ModelContext) throws {

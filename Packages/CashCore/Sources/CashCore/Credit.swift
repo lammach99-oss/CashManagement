@@ -22,6 +22,37 @@ public struct CreditTerms: Equatable {
     }
 }
 
+extension Transfer {
+    public var direction: Direction {
+        switch self {
+        case .payDebt, .lend: return .outgoing
+        case .borrow, .collect: return .incoming
+        }
+    }
+
+    public static func move(for kind: CreditKind, direction: Direction) -> Transfer? {
+        switch kind {
+        case .card: return direction == .outgoing ? .payDebt : nil
+        case .loan: return direction == .outgoing ? .payDebt : .borrow
+        case .lent: return direction == .outgoing ? .lend : .collect
+        }
+    }
+}
+
+extension LedgerItem {
+    public func creditEntry(for kind: CreditKind, since: Date) -> CreditEntry? {
+        guard !needsReview, !possibleDuplicate, let amount, amount > 0, let direction else { return nil }
+        let increases: Bool
+        switch transfer {
+        case .payDebt, .collect: increases = false
+        case .borrow, .lend: increases = true
+        // A loan payment booked as spending has no transfer label.
+        case nil: increases = kind == .card && direction == .outgoing
+        }
+        return CreditEntry(amount: increases ? amount : -amount, date: date, since: since)
+    }
+}
+
 public struct CreditEntry {
     public let amount: Int64
     public let date: Date

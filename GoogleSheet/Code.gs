@@ -4,6 +4,9 @@ const LEDGER = 'Giao dịch';
 const LEDGER_HEADER = ['Mã', 'Ngày giờ', 'Ngân hàng', 'Loại', 'Tiền vào', 'Tiền ra', 'Nội dung', 'Trạng thái', 'Danh mục'];
 const REPORT = 'Báo cáo';
 const ASSETS = 'Tài sản';
+const CREDITS = 'Cho vay và nợ';
+const CREDIT_HEADER = ['Tên', 'Loại', 'Còn lại', 'Hạn mức', 'Cần trả kỳ này', 'Hạn trả', 'Cập nhật'];
+const CREDIT_KINDS = { card: 'Thẻ tín dụng, ví trả sau', loan: 'Khoản vay, trả góp', lent: 'Cho vay' };
 const GOLD = 'Vàng';
 const GOLD_HEADER = ['Mã', 'Ngày', 'Loại', 'Loại vàng', 'Chỉ', 'Giá mỗi chỉ', 'Thành tiền', 'Lãi/lỗ đã chốt', 'Ghi chú'];
 const GOLD_LABELS = ['Trên iPhone', 'SJC (chỉ)', 'Nhẫn 9999 (chỉ)', 'Giá vốn', 'Giá trị hiện tại',
@@ -106,10 +109,15 @@ function doPost(event) {
       return invalid();
     }
 
+    if (data.credits !== undefined && (!Array.isArray(data.credits) || !data.credits.every(validCredit_))) return invalid();
     if (data.gold !== undefined && !validGold_(data.gold)) return invalid();
 
     // Ứng dụng web không có bảng tính đang mở như khi chạy từ trình đơn.
     const book = SpreadsheetApp.openById(props.getProperty('book'));
+    const creditSheet = findSheet_(book, props, CREDITS);
+    if (data.credits && creditSheet && !creditLayout_(creditSheet)) {
+      return json_({ ok: false, code: 'creditLayout', error: 'Các cột của trang Cho vay và nợ đã bị đổi.' });
+    }
     const goldSheet = findSheet_(book, props, GOLD);
     const goldLayout = goldSheet ? goldLayout_(goldSheet) : 'blank';
     if (!goldLayout) {
@@ -133,6 +141,9 @@ function doPost(event) {
     const zone = reportZone_(data.timeZone, book.getSpreadsheetTimeZone());
     writeReport_(ownedSheet_(book, props, REPORT), managedRows_(ledger, LEDGER_HEADER.length), zone);
     if (data.assets.length) writeAssets_(ownedSheet_(book, props, ASSETS), data.assets);
+    if (data.credits && (data.credits.length || creditSheet)) {
+      writeCredits_(creditSheet || ownedSheet_(book, props, CREDITS), data.credits, zone, book.getSpreadsheetTimeZone());
+    }
     if (data.gold && (data.gold.trades.length || goldSheet)) {
       writeGold_(goldSheet || ownedSheet_(book, props, GOLD), data.gold, book.getSpreadsheetTimeZone(), goldLayout);
     }
@@ -263,6 +274,43 @@ function writeAssets_(sheet, assets) {
   sheet.getRange(2, 4, assets.length, 1).setNumberFormat('dd/MM/yyyy HH:mm:ss');
   sheet.getRange(rows.length + 1, 1, 1, 4).setFontWeight('bold');
   sheet.setFrozenRows(1);
+}
+
+function validCredit_(row) {
+  const timestamp = n => Number.isSafeInteger(n) && Number.isFinite(new Date(n).getTime());
+  const amount = n => n == null || (Number.isSafeInteger(n) && n >= 0);
+  return row && typeof row.name === 'string' && row.name.trim() && Object.keys(CREDIT_KINDS).includes(row.kind) &&
+    Number.isSafeInteger(row.owed) && amount(row.limit) && amount(row.toPay) &&
+    (row.due == null || timestamp(row.due)) && timestamp(row.updated);
+}
+
+function creditLayout_(sheet) {
+  const width = CREDIT_HEADER.length;
+  return sheet.getMaxColumns() >= width && (!sheet.getLastRow() ||
+    sheet.getRange(1, 1, 1, width).getValues()[0].every((cell, i) => cell === CREDIT_HEADER[i]));
+}
+
+function writeCredits_(sheet, credits, zone, sheetZone) {
+  const width = CREDIT_HEADER.length;
+  if (!creditLayout_(sheet)) throw BUSY;
+  const rows = credits.map(c => {
+    const due = c.due == null ? '' : Utilities.parseDate(
+      Utilities.formatDate(new Date(c.due), zone, 'yyyy-MM-dd'), sheetZone, 'yyyy-MM-dd');
+    return [literal_(c.name), CREDIT_KINDS[c.kind], c.owed, c.limit ?? '', c.toPay ?? '', due, new Date(c.updated)];
+  });
+  ensureRows_(sheet, rows.length + 1);
+  sheet.getRange(1, 1, 1, width).setValues([CREDIT_HEADER]).setFontWeight('bold');
+  sheet.setFrozenRows(1);
+  const stale = sheet.getLastRow() - rows.length - 1;
+  if (stale > 0) sheet.getRange(rows.length + 2, 1, stale, width).clearContent();
+  if (!rows.length) return;
+  sheet.setColumnWidth(2, 190);
+  sheet.setColumnWidth(7, 160);
+  sheet.getRange(2, 1, rows.length, 1).setNumberFormat('@');
+  sheet.getRange(2, 3, rows.length, 3).setNumberFormat('#,##0');
+  sheet.getRange(2, 6, rows.length, 1).setNumberFormat('dd/MM/yyyy');
+  sheet.getRange(2, 7, rows.length, 1).setNumberFormat('dd/MM/yyyy HH:mm:ss');
+  sheet.getRange(2, 1, rows.length, width).setValues(rows);
 }
 
 function reportZone_(zone, fallback) {

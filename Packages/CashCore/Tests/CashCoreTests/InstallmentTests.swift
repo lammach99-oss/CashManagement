@@ -11,6 +11,12 @@ final class InstallmentTests: XCTestCase {
                         upfrontFee: upfront, monthlyFee: fee)
     }
 
+    func testProgressCountsOnlyWholePaymentsIncludingSmallerFinalPayment() throws {
+        let result = try plan(price: 100, months: 3).result().get()
+        XCTAssertEqual([Int64(101), 100, 67, 66, 33, 32, 1, 0, -1].map { result.paidPeriods(owed: $0) },
+                       [0, 0, 0, 1, 1, 2, 2, 3, 3])
+    }
+
     func testReducingAnnuity() throws {
         // Python Fraction: 10,000,000 / sum((200/203)^k for k = 1...12)
         // gives 916,799.929062... before rounding up.

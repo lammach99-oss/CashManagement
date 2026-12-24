@@ -23,6 +23,9 @@ struct NoticeSnapshot: Identifiable, Hashable {
     let isManual: Bool
     let cardID: PersistentIdentifier?
     let cardName: String?
+    let creditID: PersistentIdentifier?
+    let creditName: String?
+    let transfer: Transfer?
 
     init(_ record: StoredNotice) {
         id = record.persistentModelID
@@ -44,6 +47,9 @@ struct NoticeSnapshot: Identifiable, Hashable {
         isManual = record.isManual
         cardID = record.card?.persistentModelID
         cardName = record.card?.name
+        creditID = record.credit?.persistentModelID
+        creditName = record.credit?.name
+        transfer = record.transferKind.flatMap(Transfer.init(rawValue:))
     }
 
     var needsReview: Bool {
@@ -59,7 +65,7 @@ struct NoticeSnapshot: Identifiable, Hashable {
     }
 
     var isCounted: Bool {
-        !needsReview && !possibleDuplicate && isParsed
+        !needsReview && !possibleDuplicate && isParsed && transfer == nil
     }
 
     var trimmedMemo: String? {
@@ -83,6 +89,9 @@ struct NoticeSnapshot: Identifiable, Hashable {
     }
 
     var rowTitle: String {
+        if let transfer {
+            return creditName.map { "\(transfer.rawValue) · \($0)" } ?? transfer.rawValue
+        }
         if let direction, amount != nil {
             if let singleLineMemo {
                 return singleLineMemo
@@ -100,7 +109,7 @@ struct NoticeSnapshot: Identifiable, Hashable {
             amount: amount,
             needsReview: needsReview,
             possibleDuplicate: possibleDuplicate,
-            categoryID: categoryID
+            categoryID: categoryID, transfer: transfer
         )
     }
 

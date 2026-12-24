@@ -211,7 +211,7 @@ enum AssetStore {
     static func save(in context: ModelContext) throws {
         do {
             try context.save()
-            NotificationCenter.default.post(name: didChange, object: nil)
+            CreditStore.changed(in: context, source: didChange)
         } catch {
             context.rollback()
             throw AssetError.save

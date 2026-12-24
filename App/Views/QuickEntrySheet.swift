@@ -536,7 +536,7 @@ struct QuickEntrySheet: View {
                 let categoryName = categories.first(where: { $0.id == draft.categoryID })?.name
                 let cardID: PersistentIdentifier?
                 switch draft.card {
-                case .none: cardID = nil
+                case .none, .credit: cardID = nil
                 case .asset(let id): cardID = id
                 }
                 let savedRecord = try? NoticeSnapshotQueries.fetchRecord(id: savedID, in: context)
@@ -895,7 +895,7 @@ private struct WalletNoteButton: View {
             return "Còn \(LedgerFormat.unsignedAmount(remaining))"
         case .missing(let missing):
             return "Thiếu \(LedgerFormat.unsignedAmount(missing))"
-        case nil:
+        case nil, .owed:
             return balanceText
         }
     }
@@ -1000,7 +1000,7 @@ private struct WalletNoteButton: View {
             }
             .foregroundStyle(LedgerColors.onNote)
 
-        case nil:
+        case nil, .owed:
             Text(verbatim: balanceText)
                 .font(AppFont.caption)
                 .monospacedDigit()

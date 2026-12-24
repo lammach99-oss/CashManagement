@@ -14,6 +14,7 @@ struct EntryDraft {
 enum CardChoice: Hashable {
     case none
     case asset(PersistentIdentifier)
+    case credit(PersistentIdentifier)
 }
 
 enum EntryWarning: Equatable {
@@ -62,6 +63,10 @@ enum EntryStore {
         try AssetStore.load(in: context).filter { $0.holdings.isEmpty && !$0.usesGoldTrades }
     }
 
+    static func creditCards(in context: ModelContext) throws -> [CreditSnapshot] {
+        try CreditStore.load(in: context).filter { $0.kind == .card }
+    }
+
     static func newDraft(in context: ModelContext) throws -> EntryDraft {
         let choices = try cards(in: context)
         if let last = try context.fetch(FetchDescriptor<EntryPreference>()).first {
@@ -76,7 +81,7 @@ enum EntryStore {
         return .asset(id)
     }
 
-    private static func record(_ id: PersistentIdentifier, in context: ModelContext) throws -> StoredNotice {
+    static func record(_ id: PersistentIdentifier, in context: ModelContext) throws -> StoredNotice {
         let query = FetchDescriptor<StoredNotice>(predicate: #Predicate { $0.persistentModelID == id })
         guard let row = try context.fetch(query).first else { throw EntryError.unavailable }
         return row
@@ -91,7 +96,9 @@ enum EntryStore {
     static func draft(for id: PersistentIdentifier, in context: ModelContext) throws -> EntryDraft {
         let row = try editable(id, in: context)
         let card: CardChoice
-        if row.isManual {
+        if let credit = row.credit, credit.kind == .card, row.transferKind == nil {
+            card = .credit(credit.persistentModelID)
+        } else if row.isManual {
             card = choice(for: row.card, among: try cards(in: context))
         } else {
             card = try newDraft(in: context).card
@@ -125,6 +132,9 @@ enum EntryStore {
         let index = notices.firstIndex { $0 === deleting }
         let decisions = DuplicateRule.recount(banks, manual: manual, deleting: index)
         for (row, decision) in zip(notices, decisions) where row !== deleting {
+            if row.possibleDuplicate != decision.possibleDuplicate || row.receivedAt != decision.receivedAt {
+                row.credit?.updatedAt = Date()
+            }
             if row.arrivedAt == nil { row.arrivedAt = row.receivedAt }
             if row.repeatGroup != decision.group { row.repeatGroup = decision.group }
             if row.receivedAt != decision.receivedAt { row.receivedAt = decision.receivedAt }
@@ -137,6 +147,8 @@ enum EntryStore {
         let record: StoredNotice?
         let amount: Int64
         var card: StoredAsset?
+        var purchase: StoredCredit?
+        var creditAt: Date?
         var enteredAt: Date?
         var delta: Int64 = 0
         var preview: WalletPreview?
@@ -149,6 +161,25 @@ enum EntryStore {
         guard draft.date <= Date() else { throw EntryError.invalidDate }
         let row = try id.map { try editable($0, in: context) }
         var change = Change(record: row, amount: amount)
+        // Payments and borrowing use a wallet independently of the linked credit.
+        let isMove = row?.transferKind != nil || (row?.credit != nil && row?.credit?.kind != .card)
+        if isMove {
+            guard row?.direction == draft.direction.rawValue else { throw CreditError.move }
+            if case .credit = draft.card { throw CreditError.move }
+        }
+        if case .credit(let creditID) = draft.card {
+            let credit = try CreditStore.find(creditID, in: context)
+            guard credit.kind == .card else { throw CreditError.move }
+            let now = Date()
+            let since = (row?.credit === credit ? row?.creditAt : nil) ?? now
+            let item = LedgerItem(id: creditID, date: draft.date, direction: draft.direction, amount: amount,
+                                  needsReview: false, possibleDuplicate: false)
+            let extra = item.creditEntry(for: .card, since: since)
+            change.purchase = credit
+            change.creditAt = since
+            change.preview = .owed(credit.status(now: now, excluding: row, adding: extra).owed)
+            return change
+        }
         if case .asset(let cardID) = draft.card {
             let query = FetchDescriptor<StoredAsset>(predicate: #Predicate { $0.persistentModelID == cardID })
             guard let card = try context.fetch(query).first, card.selectableForEntry else { throw AssetError.missing }
@@ -208,7 +239,18 @@ enum EntryStore {
     @discardableResult
     static func save(_ draft: EntryDraft, editing id: PersistentIdentifier?, accepting: [EntryWarning],
                      in context: ModelContext) throws -> PersistentIdentifier {
+        let row = try stage(draft, editing: id, accepting: accepting, move: nil, in: context)
+        try commit(in: context)
+        return row.persistentModelID
+    }
+
+    // Validate first. The caller saves the entry and any opening credit in one transaction.
+    @discardableResult
+    static func stage(_ draft: EntryDraft, editing id: PersistentIdentifier?, accepting: [EntryWarning],
+                      move: StoredCredit?, in context: ModelContext) throws -> StoredNotice {
         let change = try prepare(draft, editing: id, in: context)
+        let transfer = move.flatMap { Transfer.move(for: $0.kind, direction: draft.direction) }
+        if move != nil && transfer == nil { throw CreditError.move }
         let category = try resolveCategory(draft.categoryID, direction: draft.direction, in: context)
         var rows = try peers(change.amount, previous: change.record?.amount, in: context)
         let required = try warnings(draft, change: change, peers: rows, in: context)
@@ -218,8 +260,10 @@ enum EntryStore {
         let oldAmount = row.amount, oldDirection = row.direction
 
         if change.record == nil { context.insert(row) }
-        if preference.modelContext == nil { context.insert(preference) }
-        preference.lastCard = change.card
+        if change.purchase == nil {
+            if preference.modelContext == nil { context.insert(preference) }
+            preference.lastCard = change.card
+        }
         if row.syncID == nil { row.syncID = UUID().uuidString }
         row.card = change.card
         row.enteredAt = change.enteredAt
@@ -228,8 +272,21 @@ enum EntryStore {
         row.amount = change.amount
         row.direction = draft.direction.rawValue
         row.memo = draft.content
-        row.categoryID = category?.id
-        row.categoryName = category?.name
+        let now = Date()
+        row.credit?.updatedAt = now
+        if let move, let transfer {
+            row.credit = move
+            row.creditAt = now
+            CreditStore.classify(row, as: transfer, on: move, category: category)
+        } else if row.transferKind == nil {
+            if row.credit == nil || row.credit?.kind == .card {
+                row.credit = change.purchase
+                row.creditAt = change.creditAt
+            }
+            row.categoryID = category?.id
+            row.categoryName = category?.name
+        }
+        row.credit?.updatedAt = now
         row.isManual = true
         row.processed = true
         row.reviewReason = nil
@@ -238,8 +295,7 @@ enum EntryStore {
         }
         if !rows.contains(where: { $0 === row }) { rows.append(row) }
         recount(change.amount, direction: draft.direction.rawValue, in: rows)
-        try commit(in: context)
-        return row.persistentModelID
+        return row
     }
 
     static func countDuplicate(id: PersistentIdentifier, in context: ModelContext) throws {
@@ -259,7 +315,7 @@ enum EntryStore {
         }
     }
 
-    private static func resolveCategory(_ id: String?, direction: Direction?, in context: ModelContext) throws -> SpendingCategory? {
+    static func resolveCategory(_ id: String?, direction: Direction?, in context: ModelContext) throws -> SpendingCategory? {
         guard let id else { return nil }
         guard let direction, let category = try categories(direction, in: context).first(where: { $0.id == id })
         else { throw EntryError.category }
@@ -294,14 +350,17 @@ enum EntryStore {
             row.categoryID = nil
             row.categoryName = nil
         }
+        for credit in try context.fetch(FetchDescriptor<StoredCredit>()) where credit.spendingCategoryID == id {
+            credit.spendingCategoryID = nil
+        }
         context.delete(own)
         try commit(in: context)
     }
 
-    private static func commit(in context: ModelContext) throws {
+    static func commit(in context: ModelContext) throws {
         do {
             try context.save()
-            NotificationCenter.default.post(name: NoticeStore.didChange, object: nil)
+            CreditStore.changed(in: context, source: NoticeStore.didChange)
         } catch {
             context.rollback()
             throw AssetError.save

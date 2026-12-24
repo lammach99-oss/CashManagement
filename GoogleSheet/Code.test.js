@@ -128,6 +128,7 @@ function setup(now) {
         return new Date(date + 'T00:00:00+07:00');
       },
       formatDate(date, zone, format) {
+        if (format === 'yyyy-MM-dd') return new Intl.DateTimeFormat('sv-SE', { timeZone: zone }).format(date);
         assert.equal(format, 'yyyy-MM');
         return new Intl.DateTimeFormat('sv-SE', {
           timeZone: zone, year: 'numeric', month: '2-digit'
@@ -887,4 +888,69 @@ test('a sorted row with a receipt cannot be cleared under a stale ID', () => {
   assert.equal(post({ deletedIDs: ['a'] }).code, 'busy');
   assert.equal(tab.rows[1][0], 'b');
   assert.equal(tab.rows[2][0], 'a');
+});
+
+test('all transfers stay in the ledger and out of every report', () => {
+  const { sync, sheet } = setup(Date.parse('2026-01-10'));
+  const moves = ['Trả nợ', 'Cho vay', 'Thu nợ', 'Vay thêm'].map((status, i) =>
+    notice('move' + i, 100, { status, category: status, direction: i < 2 ? 'outgoing' : 'incoming' }));
+  sync({ notices: [...moves, notice('purchase', 15, { direction: 'outgoing', category: 'Sách' })] });
+  assert.equal(sheet('Giao dịch').getLastRow(), 6);
+  const report = sheet('Báo cáo');
+  for (const column of [2, 7, 12]) assert.deepEqual(report.getRange(2, column, 1, 3).getValues(), [[0, 15, -15]]);
+  for (const column of [20, 24]) assert.deepEqual(report.getRange(2, column, 2, 2).getValues(), [['Sách', 15], ['', '']]);
+  assert.deepEqual(report.getRange(13, 17, 1, 2).getValues(), [[0, 15]]);
+});
+
+test('credit snapshot owns A:G only, preserves omitted snapshots and clears the last deletion', () => {
+  const { sync, sheet, book } = setup();
+  const name = 'Cho vay và nợ';
+  sync({ credits: [] });
+  assert.equal(sheet(name), undefined);
+  const original = book.insertSheet(name);
+  const card = { name: '=1+1', kind: 'card', owed: -10, limit: 100, toPay: 0, due: 0, updated: 1000 };
+  const loan = { name: 'Xe', kind: 'loan', owed: 90, updated: 1000 };
+  sync({ credits: [card, loan, { ...loan, name: 'Minh', kind: 'lent' }] });
+  const tab = sheet(name + ' (app)');
+  assert.equal(original.getLastRow(), 0);
+  assert.deepEqual(tab.rows[0], ['Tên', 'Loại', 'Còn lại', 'Hạn mức', 'Cần trả kỳ này', 'Hạn trả', 'Cập nhật']);
+  assert.deepEqual(tab.rows[1], ["'=1+1", 'Thẻ tín dụng, ví trả sau', -10, 100, 0, new Date('1970-01-01T00:00:00+07:00'), new Date(1000)]);
+  assert.deepEqual(tab.rows[2], ['Xe', 'Khoản vay, trả góp', 90, '', '', '', new Date(1000)]);
+  assert.equal(tab.rows[3][1], 'Cho vay');
+  tab.name = 'Đổi tên';
+  tab.rows[3][7] = 'Ghi chú';
+  sync();
+  assert.equal(tab.rows[1][2], -10);
+  sync({ credits: [loan] });
+  assert.equal(tab.rows[1][2], 90);
+  assert.equal(tab.rows[2][0], '');
+  sync({ credits: [] });
+  assert.ok(tab.getRange(2, 1, 3, 7).isBlank());
+  assert.equal(tab.rows[3][7], 'Ghi chú');
+});
+
+test('credit dates stay on the phone day across zones and a snapshot grows beyond the tab capacity', () => {
+  const { sync, sheet } = setup();
+  const due = Date.parse('2026-03-01T00:00:00+09:00');
+  const credits = Array.from({ length: 24 }, (_, i) => ({ name: 'Xe ' + i, kind: 'loan', owed: 10, due, updated: due }));
+  sync({ credits, timeZone: 'Asia/Tokyo' });
+  const tab = sheet('Cho vay và nợ');
+  assert.deepEqual(tab.rows[24].slice(5), [new Date('2026-03-01T00:00:00+07:00'), new Date(due)]);
+  assert.deepEqual(tab.formats[24].slice(2), ['#,##0', '#,##0', '#,##0', 'dd/MM/yyyy', 'dd/MM/yyyy HH:mm:ss']);
+});
+
+test('bad credit data or a changed layout blocks all writes', () => {
+  const { post, sync, sheet } = setup();
+  const row = { name: 'Minh', kind: 'lent', owed: 100, updated: 0 };
+  for (const credits of [null, {}, [null], ...[{ name: ' ' }, { kind: 'other' }, { owed: '1' },
+    { due: 1e18 }, { limit: -1 }, { updated: null }, { toPay: -1 }].map(change => [{ ...row, ...change }])]) {
+    assert.equal(post({ credits }).code, 'data');
+  }
+  assert.equal(sheet('Giao dịch'), undefined);
+  sync({ credits: [row] });
+  const tab = sheet('Cho vay và nợ');
+  tab.rows[0][4] = 'Sửa';
+  assert.equal(post({ credits: [], notices: [notice('x')] }).code, 'creditLayout');
+  assert.equal(sheet('Giao dịch').getLastRow(), 1);
+  assert.equal(tab.rows[1][0], 'Minh');
 });

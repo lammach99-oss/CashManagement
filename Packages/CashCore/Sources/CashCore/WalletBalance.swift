@@ -3,6 +3,7 @@ import Foundation
 public enum WalletPreview: Equatable {
     case remaining(Int64)
     case missing(Int64)
+    case owed(Int64)
 }
 
 public struct WalletBalance {

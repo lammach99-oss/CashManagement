@@ -53,6 +53,15 @@ public struct InstallmentResult: Equatable {
     public let effectiveMonthlyRate: Decimal?
     public let periods: [InstallmentPeriod]
 
+    public func paidPeriods(owed: Int64) -> Int {
+        var remaining: Int64 = 0
+        for period in periods.reversed() {
+            if remaining >= owed { return period.number }
+            remaining += period.payment
+        }
+        return 0
+    }
+
     public func open(afterPaid: Int) -> Int64 {
         periods.dropFirst(min(max(afterPaid, 0), periods.count)).reduce(0) { $0 + $1.payment }
     }

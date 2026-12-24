@@ -74,7 +74,7 @@ struct QuickCard: AppEntity {
     static let defaultQuery = QuickCardQuery()
     let id: String
     let name: String
-    let assetID: PersistentIdentifier?
+    let choice: CardChoice
     var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)") }
 }
 
@@ -90,9 +90,13 @@ struct QuickCardQuery: EntityQuery {
         encoder.outputFormatting = .sortedKeys
         let cards = try EntryStore.cards(in: context).map { asset in
             QuickCard(id: try encoder.encode(asset.id).base64EncodedString(),
-                      name: asset.name, assetID: asset.id)
+                      name: asset.name, choice: .asset(asset.id))
         }
-        return cards + [QuickCard(id: "none", name: "Chỉ ghi lại", assetID: nil)]
+        let credits = try EntryStore.creditCards(in: context).map { credit in
+            QuickCard(id: "credit." + (try encoder.encode(credit.id).base64EncodedString()),
+                      name: credit.name, choice: .credit(credit.id))
+        }
+        return cards + credits + [QuickCard(id: "none", name: "Chỉ ghi lại", choice: .none)]
     }
 }
 
@@ -124,7 +128,7 @@ struct RecordQuickEntryIntent: AppIntent {
         let draft = EntryDraft(direction: direction.value, amount: Int64(amount),
                                categoryID: category.id == "none" ? nil : category.id,
                                content: content ?? "",
-                               card: card.assetID.map(CardChoice.asset) ?? .none)
+                               card: card.choice)
         let money = LedgerFormat.unsignedAmount(Int64(amount))
         var accepted: [EntryWarning] = []
         // A bank notification can change either warning while the system dialog is open.
@@ -140,15 +144,32 @@ struct RecordQuickEntryIntent: AppIntent {
             }
             accepted.append(next)
         }
-        let asset = try card.assetID.map { id in
+        let asset: StoredAsset?
+        let credit: StoredCredit?
+        if case .asset(let id) = card.choice {
             let query = FetchDescriptor<StoredAsset>(predicate: #Predicate { $0.persistentModelID == id })
-            guard let asset = try context.fetch(query).first else { throw AssetError.missing }
-            return asset
+            guard let found = try context.fetch(query).first else { throw AssetError.missing }
+            asset = found
+        } else {
+            asset = nil
+        }
+        if case .credit(let id) = card.choice {
+            credit = try CreditStore.find(id, in: context)
+        } else {
+            credit = nil
         }
         let bank = asset?.isAutomatic == true ? try AssetStore.bankBalance(in: context) : nil
         try EntryStore.save(draft, editing: nil, accepting: accepted, in: context)
         let verb = direction == .outgoing ? "chi" : "thu"
-        let summary = asset.map { "\($0.name) còn \(LedgerFormat.unsignedAmount($0.wallet(bank: bank).amount))" } ?? "Ví giữ nguyên"
+        let summary: String
+        if let credit {
+            summary = "\(credit.name) nợ \(LedgerFormat.unsignedAmount(credit.status(now: Date()).owed))"
+        } else if let asset {
+            summary = "\(asset.name) còn \(LedgerFormat.unsignedAmount(asset.wallet(bank: bank).amount))"
+        } else {
+            summary = "Ví giữ nguyên"
+        }
+        await CreditReminders.shared.refresh()
         await SheetSync.shared.syncAfterCapture()
         return .result(dialog: "Đã ghi \(verb) \(money). \(summary).")
     }

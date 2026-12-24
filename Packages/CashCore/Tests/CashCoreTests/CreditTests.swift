@@ -26,6 +26,24 @@ final class CreditTests: XCTestCase {
         CreditEntry(amount: amount, date: date, since: since ?? date)
     }
 
+    func testSignedMovementsIgnoreReviewAndDuplicates() {
+        let day = date(1, 6)
+        func movement(_ kind: CreditKind, _ direction: Direction, _ transfer: Transfer? = nil,
+                      review: Bool = false, duplicate: Bool = false) -> Int64? {
+            LedgerItem(id: 1, date: day, direction: direction, amount: 42, needsReview: review,
+                       possibleDuplicate: duplicate, transfer: transfer).creditEntry(for: kind, since: day)?.amount
+        }
+        XCTAssertEqual(movement(.card, .outgoing), 42)
+        XCTAssertEqual(movement(.card, .incoming), -42)
+        XCTAssertEqual(movement(.card, .outgoing, .payDebt), -42)
+        XCTAssertEqual(movement(.loan, .outgoing), -42)
+        XCTAssertEqual(movement(.loan, .incoming, .borrow), 42)
+        XCTAssertEqual(movement(.lent, .outgoing, .lend), 42)
+        XCTAssertEqual(movement(.lent, .incoming, .collect), -42)
+        XCTAssertNil(movement(.loan, .outgoing, .payDebt, review: true))
+        XCTAssertNil(movement(.lent, .incoming, .collect, duplicate: true))
+    }
+
     func testStatementDayClosesAtLocalMidnightAndReplacesOverdueCycle() {
         let before = status(card, date(2, 5, 23, 59))
         XCTAssertEqual(before.due, date(1, 15))

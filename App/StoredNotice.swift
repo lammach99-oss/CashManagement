@@ -28,6 +28,9 @@ final class StoredNotice {
     var enteredAt: Date?
     var card: StoredAsset?
     var cardDelta: Int64 = 0
+    var credit: StoredCredit?
+    var creditAt: Date?
+    var transferKind: String?
 
     // Hand-completed bank notices retain their original source and raw fields.
     var isManual = false

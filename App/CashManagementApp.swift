@@ -1,9 +1,11 @@
 import SwiftData
 import SwiftUI
+import UserNotifications
 
 @main
 struct CashManagementApp: App {
     init() {
+        UNUserNotificationCenter.current().delegate = CreditNotificationDelegate.shared
         AppFont.applyNavigationTitle()
     }
 
@@ -28,7 +30,11 @@ private struct StoreRoot: View {
                 RootTabView()
                     .modelContainer(container)
                     .task(id: scenePhase) {
-                        if scenePhase == .active { await PriceStore.shared.refresh(force: false) }
+                        if scenePhase == .active {
+                            DailyTotal.record(in: container.mainContext)
+                            await CreditReminders.shared.refresh()
+                            await PriceStore.shared.refresh(force: false)
+                        }
                     }
             } else if let errorMessage {
                 ContentUnavailableView {

@@ -61,7 +61,7 @@ enum NoticeStore {
     static var schema: Schema {
         Schema([StoredNotice.self, StoredAsset.self, PendingSheetDeletion.self,
                 StoredGoldDay.self, StoredCoinPrice.self, StoredGoldTrade.self, PendingGoldDeletion.self,
-                StoredCategory.self, EntryPreference.self])
+                StoredCategory.self, EntryPreference.self, StoredCredit.self, DailyTotal.self])
     }
 
     static func openStore(at url: URL) throws -> ModelContainer {
@@ -105,7 +105,7 @@ enum NoticeStore {
 
     static func process(_ record: StoredNotice, in context: ModelContext) throws {
         guard !record.processed, !record.isManual else { return }
-        defer { NotificationCenter.default.post(name: didChange, object: nil) }
+        defer { CreditStore.changed(in: context, source: didChange) }
         do {
             guard let input = record.input else { throw NoticeError.resultSave }
             switch BankParser.parse(input) {
@@ -139,9 +139,10 @@ enum NoticeStore {
                 EntryStore.recount(amount, direction: direction, in: rows, deleting: record)
             }
             if let id = record.syncID { context.insert(PendingSheetDeletion(id)) }
+            record.credit?.updatedAt = Date()
             context.delete(record)
             try context.save()
-            NotificationCenter.default.post(name: didChange, object: nil)
+            CreditStore.changed(in: context, source: didChange)
         } catch {
             context.rollback()
             throw NoticeError.deletion

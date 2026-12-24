@@ -9,6 +9,7 @@ enum DemoScreen: String {
     case wallet, entry, walletEmpty, manyAssets, migrate
     case goldEntry, coinEntry, goldHistory, goldRing
     case goldTrades, goldTradeForm
+    case creditDebts, creditLent, creditForm, creditDetail, creditPay, installment, creditEmpty
     case report, reportQuarter, reportYear, sheetOff, sheetOn
 
     static var current: DemoScreen? {
@@ -32,7 +33,7 @@ enum DemoScreen: String {
         context.autosaveEnabled = false
         try populatePrices(in: context)
         guard self != .empty, self != .migrate else { return container }
-        if self == .walletEmpty {
+        if self == .walletEmpty || self == .creditEmpty {
             _ = try AssetStore.load(in: context)
             return container
         }
@@ -89,6 +90,10 @@ enum DemoScreen: String {
                 "Mua rau củ, trái cây, bánh mì và nước uống cho buổi dã ngoại cuối tuần cùng gia đình tại công viên")
         if [DemoScreen.wallet, .entry, .manyAssets, .goldEntry, .coinEntry, .goldHistory, .goldRing, .quickCalc].contains(self) {
             try populateAssets(in: context)
+        }
+        if [DemoScreen.creditDebts, .creditLent, .creditForm, .creditDetail, .creditPay, .installment].contains(self) {
+            try populateAssets(in: context)
+            try EntryDemo.populateCredits(in: context)
         }
         if self == .goldTrades || self == .goldTradeForm {
             try populateAssets(in: context)
@@ -162,6 +167,7 @@ enum DemoScreen: String {
     @MainActor
     private static func migratedContainer() -> ModelContainer {
         do {
+            try BeforeCredits.checkMigration()
             _ = try migrate(from: .v11)
             _ = try migrate(from: .v12)
             return try migrate(from: .v13)
@@ -227,6 +233,7 @@ enum DemoScreen: String {
         }
         guard notices.count == (version == .v12 ? 3 : 1), let row = notices.first, row.syncID == (version == .v13 ? "saved" : nil),
               row.body == input.body, row.title == input.title, row.processed,
+              row.credit == nil, row.creditAt == nil, row.transferKind == nil,
               !row.isManual, row.categoryID == nil, row.card == nil, row.cardDelta == 0,
               !row.matchesEntry, !row.countedByUser, !row.possibleDuplicate, row.repeatGroup != nil,
               row.amount == 5_000, row.balance == 15_000, row.memo == "Giao dịch mẫu" else {
@@ -346,6 +353,113 @@ private enum Legacy13 {
         init() {
             syncID = "deleted"
         }
+    }
+}
+
+// Last store before the credit relationship. Keep the two wallet inverses in this fixture.
+private enum BeforeCredits {
+    @Model final class StoredNotice {
+        var syncID: String?
+        var source: String
+        var title: String
+        var subtitle: String
+        var body: String
+        var receivedAt: Date
+        var arrivedAt: Date?
+        var processed = false
+        var direction: String?
+        var amount: Int64?
+        var balance: Int64?
+        var accountLast4: String?
+        var memo: String?
+        var reviewReason: String?
+        var possibleDuplicate = false
+        var repeatGroup: String?
+        var countedByUser = false
+        var matchesEntry = false
+        var categoryID: String?
+        var categoryName: String?
+        var enteredAt: Date?
+        var card: StoredAsset?
+        var cardDelta: Int64 = 0
+        var isManual = false
+
+        init() {
+            source = "manual"
+            title = ""
+            subtitle = ""
+            body = ""
+            let now = Date()
+            receivedAt = now
+            enteredAt = now
+            processed = true
+            isManual = true
+            direction = "outgoing"
+            amount = 200
+            cardDelta = -200
+        }
+    }
+
+    @Model final class StoredAsset {
+        @Relationship(deleteRule: .nullify, inverse: \StoredNotice.card) var entries: [StoredNotice]?
+        @Relationship(deleteRule: .nullify, inverse: \EntryPreference.lastCard) var preferences: [EntryPreference]?
+        var name: String
+        var isAutomatic: Bool
+        var amount: Int64 = 0
+        var updatedAt: Date?
+        var holdingsData: Data?
+        var usesGoldTrades = false
+        var colorIndex: Int
+        var sortOrder: Int
+
+        init() {
+            name = "Tiết kiệm"
+            isAutomatic = false
+            amount = 1_000
+            colorIndex = 0
+            sortOrder = 0
+            updatedAt = Date().addingTimeInterval(-60)
+        }
+    }
+
+    @Model final class EntryPreference {
+        var lastCard: StoredAsset?
+        init() {}
+    }
+
+    @MainActor static func checkMigration() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".store")
+        try autoreleasepool {
+            let schema = Schema([StoredNotice.self, StoredAsset.self, PendingSheetDeletion.self,
+                                 StoredGoldDay.self, StoredCoinPrice.self, StoredGoldTrade.self, PendingGoldDeletion.self,
+                                 StoredCategory.self, EntryPreference.self])
+            let config = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
+            let container = try ModelContainer(for: schema, configurations: [config])
+            let context = ModelContext(container)
+            let wallet = StoredAsset()
+            let row = StoredNotice()
+            let preference = EntryPreference()
+            context.insert(wallet)
+            context.insert(row)
+            context.insert(preference)
+            row.card = wallet
+            preference.lastCard = wallet
+            try context.save()
+        }
+        let container = try NoticeStore.openStore(at: url)
+        let context = container.mainContext
+        guard let wallet = try EntryStore.cards(in: context).first, wallet.amount == 800,
+              try EntryStore.newDraft(in: context).card == .asset(wallet.id),
+              let entry = try NoticeSnapshotQueries.fetchAll(in: context).first,
+              entry.creditID == nil, entry.transfer == nil, entry.isCounted, entry.cardID == wallet.id
+        else { fatalError("Migration lost the wallet entry or its preference") }
+
+        let midnight = LedgerFormat.vietnamCalendar.startOfDay(for: Date())
+        DailyTotal.record(in: context, now: midnight.addingTimeInterval(-86_401))
+        DailyTotal.record(in: context, now: midnight)
+        let days = try context.fetch(FetchDescriptor<DailyTotal>(sortBy: [SortDescriptor(\.day)]))
+        guard days.map(\.day) == [midnight.addingTimeInterval(-172_800), midnight]
+        else { fatalError("Daily record filled a missing day or used the wrong time zone") }
     }
 }
 #endif

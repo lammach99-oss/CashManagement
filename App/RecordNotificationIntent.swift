@@ -32,6 +32,7 @@ struct RecordNotificationIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         try NoticeStore.capture(BankNotice(source: source.source, title: notificationTitle ?? "",
                                            subtitle: subtitle ?? "", body: body ?? "", receivedAt: Date()))
+        await CreditReminders.shared.refresh()
         await SheetSync.shared.syncAfterCapture()
         return .result()
     }
