@@ -21,16 +21,20 @@ import UIKit
     private(set) var isEnabled: Bool
     private(set) var isLocked: Bool
     private(set) var isCovered = false
+    private(set) var unlockError: String?
 
-    private var phase: ScenePhase = .inactive
+    private(set) var phase: ScenePhase = .inactive
+    /// False until the first unlock, so nothing is drawn below the lock at a cold start.
+    private(set) var wasUnlocked: Bool
     private var background: ContinuousClock.Instant?
     private var prompt: LAContext?
-    private var covers: [UIView] = []
+    @ObservationIgnored private var cover: UIWindow?
 
     private init() {
         let enabled = !BackupEnvironment.demo && UserDefaults.standard.bool(forKey: "lock.enabled")
         isEnabled = enabled
         isLocked = enabled
+        wasUnlocked = !enabled
     }
 
     func setEnabled(_ on: Bool) async -> String? {
@@ -44,8 +48,12 @@ import UIKit
     }
 
     func unlock() async {
-        guard isLocked, await authenticate() == nil else { return }
+        guard isLocked else { return }
+        unlockError = await authenticate()
+        guard unlockError == nil else { return }
         isLocked = false
+        wasUnlocked = true
+        updateCover()
     }
 
     private func authenticate() async -> String? {
@@ -84,21 +92,39 @@ import UIKit
         updateCover()
     }
 
+    /// A window of its own covers sheets and dialogs too, and keeps what was being typed.
     private func updateCover() {
-        // Cover presented sheets as well as the root view without dismissing drafts.
         isCovered = isEnabled && phase != .active && prompt == nil
-        covers.forEach { $0.removeFromSuperview() }
-        covers.removeAll()
-        guard isCovered else { return }
-        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
-            for window in scene.windows where !window.isHidden && window.windowLevel == .normal {
-                let cover = UIView(frame: window.bounds)
-                cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-                cover.backgroundColor = .systemBackground
-                cover.accessibilityViewIsModal = true
-                window.addSubview(cover)
-                covers.append(cover)
-            }
+        guard isLocked || isCovered else {
+            cover?.isHidden = true
+            cover = nil
+            return
         }
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        // The keyboard has a window above every other one.
+        if isLocked { scene.windows.forEach { $0.endEditing(true) } }
+        guard cover == nil else { return }
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert + 1
+        let host = UIHostingController(rootView: LockGate())
+        host.view.accessibilityViewIsModal = true
+        window.rootViewController = host
+        window.isHidden = false
+        cover = window
+    }
+}
+
+private struct LockGate: View {
+    @State private var lock = AppLock.shared
+
+    var body: some View {
+        Group {
+            if lock.isLocked { LockView() } else { CoverView() }
+        }
+        .font(AppFont.body)
+        .tint(LedgerColors.accent)
+        .environment(\.locale, LedgerFormat.locale)
+        // A window outside the SwiftUI scene does not receive the phase by itself.
+        .environment(\.scenePhase, lock.phase)
     }
 }

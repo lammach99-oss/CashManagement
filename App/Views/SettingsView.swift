@@ -34,8 +34,7 @@ struct SettingsView: View {
                             title: "Google Sheet",
                             state: googleSheetStateText,
                             stateColor: googleSheetStateColor,
-                            symbol: "tablecells",
-                            colorIndex: 3
+                            symbol: "tablecells"
                         )
                     }
 
@@ -44,8 +43,7 @@ struct SettingsView: View {
                             title: "Sao lưu",
                             state: backupStateText(calendar: calendar),
                             stateColor: backupStateColor,
-                            symbol: "externaldrive.fill",
-                            colorIndex: 5
+                            symbol: "externaldrive"
                         )
                     }
                 }
@@ -58,8 +56,7 @@ struct SettingsView: View {
                                 title: "Khóa bằng Face ID",
                                 state: effectiveLockEnabled ? "Đang bật" : "Đang tắt",
                                 stateColor: .secondary,
-                                symbol: "faceid",
-                                colorIndex: 0
+                                symbol: "faceid"
                             )
                         }
                         .disabled(isUpdatingLock)
@@ -83,8 +80,7 @@ struct SettingsView: View {
                             title: "Che số tiền",
                             state: effectiveHidesAmounts ? "Đang bật" : "Đang tắt",
                             stateColor: .secondary,
-                            symbol: "eye.slash.fill",
-                            colorIndex: 6
+                            symbol: "eye.slash"
                         )
                     }
                     .padding(.vertical, 2)
@@ -97,8 +93,7 @@ struct SettingsView: View {
                             title: "Hướng dẫn nhận thông báo",
                             state: "Phím tắt ngân hàng và nhập nhanh",
                             stateColor: .secondary,
-                            symbol: "bell.badge.fill",
-                            colorIndex: 2
+                            symbol: "bell.badge"
                         )
                     }
                 }
@@ -301,21 +296,12 @@ private struct SettingsRowLabel: View {
     let state: String
     let stateColor: Color
     let symbol: String
-    let colorIndex: Int
 
     private let tileSize: CGFloat = 32
 
     var body: some View {
         HStack(alignment: dynamicTypeSize.isAccessibilitySize ? .top : .center, spacing: 12) {
-            Image(systemName: symbol)
-                .font(.system(size: tileSize * 0.45, weight: .semibold))
-                .foregroundStyle(LedgerColors.onNote)
-                .frame(width: tileSize, height: tileSize)
-                .background(
-                    LedgerColors.note(colorIndex),
-                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-                )
-                .accessibilityHidden(true)
+            IconTile(symbol: symbol, size: tileSize)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: title)

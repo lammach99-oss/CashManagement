@@ -1153,8 +1153,8 @@ struct RestorePendingView: View {
                 VStack(spacing: 18) {
                     Spacer(minLength: 48)
 
-                    Image(systemName: "arrow.clockwise.circle.fill")
-                        .font(.system(size: 56, weight: .semibold))
+                    Image(systemName: "arrow.clockwise.circle")
+                        .font(.system(size: 56, weight: .light))
                         .foregroundStyle(LedgerColors.accent)
                         .accessibilityHidden(true)
 

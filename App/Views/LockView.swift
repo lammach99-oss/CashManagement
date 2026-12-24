@@ -24,8 +24,8 @@ struct LockView: View {
                         Spacer(minLength: 48)
 
                         VStack(spacing: 16) {
-                            Image(systemName: "lock.fill")
-                                .font(.system(size: 28, weight: .semibold))
+                            Image(systemName: "lock")
+                                .font(.system(size: 30))
                                 .foregroundStyle(LedgerColors.onPocket)
                                 .frame(width: 68, height: 68)
                                 .background(
@@ -66,6 +66,14 @@ struct LockView: View {
                         .buttonStyle(TactilePressStyle(pressedScale: 0.97, pressedOpacity: 0.9))
                         .disabled(isUnlocking)
                         .padding(.top, 8)
+
+                        if let error = AppLock.shared.unlockError {
+                            Text(verbatim: error)
+                                .font(AppFont.label)
+                                .foregroundStyle(LedgerColors.pocketSecondary)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
 
                         Spacer(minLength: 48)
                     }

@@ -27,15 +27,10 @@ private struct StoreRoot: View {
 
     var body: some View {
         Group {
-            if lock.isLocked {
-                Button("Mở khóa sổ giao dịch") { Task { await lock.unlock() } }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .foregroundStyle(LedgerColors.onAccent)
+            if !lock.wasUnlocked {
+                CoverView()
             } else if BackupStore.shared.restorePending {
-                Text("Đã chuẩn bị khôi phục. Hãy đóng hẳn và mở lại ứng dụng.")
-                    .multilineTextAlignment(.center)
-                    .padding()
+                RestorePendingView()
             } else if let container {
                 RootTabView()
                     .modelContainer(container)
