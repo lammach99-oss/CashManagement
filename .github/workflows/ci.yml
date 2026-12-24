@@ -1,5 +1,17 @@
 name: Cash Management
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Artifacts to build
+        type: choice
+        default: both
+        options: [both, screenshots, ipa]
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
 
 permissions:
   contents: read
@@ -14,10 +26,35 @@ jobs:
           persist-credentials: false
       - run: swift test --package-path Packages/CashCore
 
-  build-ipa:
-    if: github.event_name == 'workflow_dispatch'
+  screenshots:
+    if: github.event_name == 'workflow_dispatch' && inputs.target != 'ipa'
     needs: core-tests
-    runs-on: macos-15
+    runs-on: xcode-27
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Generate Xcode project
+        run: |
+          xcodebuild -version
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+      - name: Capture simulator screenshots
+        run: bash scripts/screenshots.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: CashManagement-screenshots
+          path: screenshots/*.png
+          if-no-files-found: error
+          retention-days: 14
+
+  build-ipa:
+    if: github.event_name == 'workflow_dispatch' && inputs.target != 'screenshots'
+    needs: core-tests
+    runs-on: xcode-27
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,7 +66,8 @@ jobs:
           xcodegen generate
       - name: Build unsigned release for iPhone
         run: |
-          xcodebuild -project CashManagement.xcodeproj -scheme CashManagement \
+          set -euo pipefail
+          xcodebuild -quiet -project CashManagement.xcodeproj -scheme CashManagement \
             -configuration Release -destination 'generic/platform=iOS' \
             -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
       - name: Check Shortcuts metadata and package IPA

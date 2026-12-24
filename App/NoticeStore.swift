@@ -22,6 +22,13 @@ enum NoticeStore {
 
     static func container() throws -> ModelContainer {
         if let cached { return cached }
+        #if DEBUG
+        if let screen = DemoScreen.current {
+            let container = try screen.makeContainer()
+            cached = container
+            return container
+        }
+        #endif
         do {
             let files = FileManager.default
             let support = try files.url(for: .applicationSupportDirectory, in: .userDomainMask,

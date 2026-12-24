@@ -2,10 +2,12 @@
 
 Ứng dụng iPhone lưu thông báo giao dịch vào máy. Techcombank lấy số tiền và chiều giao dịch từ tiêu đề. Dạng ghi nợ `- VND 5,000` là giả định. MoMo luôn vào **Cần xem lại** cho đến khi có mẫu. Hai thông báo giống nhau trong vòng 10 phút chỉ được đánh dấu **Có thể trùng** khi đọc được số dư. Cả hai bản ghi đều được giữ.
 
-## Tạo và cài IPA trên Windows
+## Tạo IPA, chụp màn hình và cài trên Windows
 
-1. Trong kho GitHub, mở **Actions → Cash Management → Run workflow**. Chọn nhánh rồi chạy. Mỗi lần push hoặc mở pull request chỉ chạy kiểm thử CashCore trên Linux.
-2. Sau khi cả hai job thành công, tải artifact **CashManagement-unsigned** (lưu 14 ngày). Giải nén ZIP để lấy `CashManagement-unsigned.ipa`.
+1. Trong kho GitHub, mở **Actions → Cash Management → Run workflow**. Chọn nhánh và chọn `target` rồi chạy. Mặc định `both` tạo cả IPA và ảnh chụp màn hình. Chọn `screenshots` để chỉ chụp ảnh hoặc `ipa` để chỉ tạo IPA. Mỗi lần push hoặc mở pull request chỉ chạy kiểm thử CashCore trên Linux.
+2. Sau khi CashCore vượt qua kiểm thử, các job đã chọn chạy trên macOS với Xcode 27.2. Tải kết quả trong mục **Artifacts** của lần chạy (lưu 14 ngày).
+   - **CashManagement-screenshots** gồm 11 ảnh PNG tiếng Việt với dữ liệu giả trên trình mô phỏng iPhone, ở chế độ sáng, tối và cỡ chữ lớn trợ năng. Nếu job bị lỗi, bạn vẫn có thể tải những ảnh đã chụp được.
+   - **CashManagement-unsigned** chứa bản Release chưa ký. Giải nén ZIP để lấy `CashManagement-unsigned.ipa`.
 3. Kết nối iPhone với Windows, tin cậy máy tính, rồi mở Sideloadly. Chọn iPhone, kéo IPA vào, nhập Apple ID của bạn và chọn **Start**. IPA cần được ký trước khi chạy.
 4. Nếu iOS yêu cầu, tin cậy hồ sơ nhà phát triển trong **Cài đặt → Cài đặt chung → VPN & Quản lý thiết bị** và bật **Chế độ nhà phát triển**. Mở **Sổ giao dịch** một lần.
 5. Với Apple ID miễn phí, chữ ký có hạn 7 ngày. Ký lại và cài đè bằng cùng Apple ID và cùng mã định danh ứng dụng mà Sideloadly đã dùng lần đầu. **Đừng xóa ứng dụng khi ký lại** vì thao tác đó xóa cả dữ liệu.
