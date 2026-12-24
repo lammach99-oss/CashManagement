@@ -3,13 +3,14 @@ import Foundation
 import SwiftData
 
 enum AssetError: LocalizedError {
-    case emptyName, duplicateName, invalidAmount, missing, save
+    case emptyName, duplicateName, invalidAmount, automatic, missing, save
 
     var errorDescription: String? {
         switch self {
         case .emptyName: return "Hãy nhập tên tài sản."
         case .duplicateName: return "Tên tài sản này đã có. Hãy chọn tên khác."
         case .invalidAmount: return "Số tiền không hợp lệ."
+        case .automatic: return "Danh mục này nhận số dư từ thông báo Techcombank nên không xóa được."
         case .missing: return "Không tìm thấy tài sản này."
         case .save: return "Không lưu được thay đổi. Hãy thử lại."
         }
@@ -65,7 +66,8 @@ enum AssetStore {
         })
         let notices = try context.fetch(descriptor)
         return Portfolio.bankBalance(notices.compactMap { notice in
-            guard let balance = notice.balance else { return nil }
+            // A late repeat must not bring back an older balance.
+            guard !notice.possibleDuplicate, let balance = notice.balance else { return nil }
             return BalanceReading(account: notice.accountLast4, balance: balance, date: notice.receivedAt)
         })
     }
@@ -77,6 +79,14 @@ enum AssetStore {
             $0.receivedAt >= month && $0.receivedAt < end
         }))
         return Ledger.summary(notices.map { NoticeSnapshot($0).ledgerItem }, month: month, calendar: calendar)
+    }
+
+    /// Adds and subtracts from the balance at save time, which a new notice may have changed since the sheet opened.
+    static func apply(_ entry: Int64, mode: EntryMode, id: PersistentIdentifier, in context: ModelContext) throws {
+        guard let current = try load(in: context).first(where: { $0.id == id }) else { throw AssetError.missing }
+        guard let amount = Portfolio.result(current: current.amount, entry: entry, mode: mode)
+        else { throw AssetError.invalidAmount }
+        try setAmount(amount, id: id, in: context)
     }
 
     static func setAmount(_ amount: Int64, id: PersistentIdentifier, in context: ModelContext) throws {
@@ -108,7 +118,10 @@ enum AssetStore {
     }
 
     static func delete(id: PersistentIdentifier, in context: ModelContext) throws {
-        context.delete(try find(id, in: context))
+        let asset = try find(id, in: context)
+        // Also keeps the store from becoming empty, which load() treats as a first launch.
+        guard !asset.isAutomatic else { throw AssetError.automatic }
+        context.delete(asset)
         try save(in: context)
     }
 

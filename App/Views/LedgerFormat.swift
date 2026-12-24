@@ -16,6 +16,8 @@ enum LedgerColors {
     static let pocketSecondary = Color("PocketSecondary")
     static let pocketMoneyIn = Color("PocketMoneyIn")
     static let segmentTrack = Color("SegmentTrack")
+    /// Main button: dark in light mode, light in dark mode. Pair with `onAccent`.
+    static let action = Color("Action")
 
     static let onPocket = Color.white
     static let onNote = Color.white

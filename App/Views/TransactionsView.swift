@@ -140,7 +140,8 @@ struct TransactionsView: View {
                 availableMonths: availableMonths,
                 effectiveMonth: effectiveMonth
             )
-            .searchable(text: $searchText, prompt: "Tìm nội dung hoặc số tiền")
+            .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: "Tìm nội dung hoặc số tiền")
         }
     }
 
@@ -359,7 +360,7 @@ private struct MonthSummarySection: View {
 
     var body: some View {
         Section {
-            PocketContainer(showsShadow: false, horizontalPadding: 20, verticalPadding: 18) {
+            PocketContainer(showsShadow: false, horizontalPadding: 20, verticalPadding: 22) {
                 VStack(alignment: .leading, spacing: 14) {
                     Menu {
                         Picker("Chọn tháng", selection: $selectedMonth) {

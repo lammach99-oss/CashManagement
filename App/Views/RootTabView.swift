@@ -10,7 +10,7 @@ struct RootTabView: View {
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            Tab("Tài sản", systemImage: "wallet.pass", value: AppTab.wallet) {
+            Tab("Tài sản", systemImage: "wallet.bifold", value: AppTab.wallet) {
                 WalletView()
             }
 

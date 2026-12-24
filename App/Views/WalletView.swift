@@ -13,7 +13,6 @@ struct WalletView: View {
     @State private var assets: [AssetSnapshot] = []
     @State private var monthSummary: MonthSummary?
     @State private var referenceNow = Date()
-    @State private var viewportHeight: CGFloat = 0
     @State private var sheetTarget: AmountSheetTarget?
     @State private var showingAddAlert = false
     @State private var newAssetName = ""
@@ -70,6 +69,7 @@ struct WalletView: View {
         .sheet(item: $sheetTarget) { target in
             AmountEntrySheet(
                 target: target,
+                latest: assets.first { $0.id == target.id },
                 onSave: saveAmount,
                 onRename: renameAsset,
                 onDelete: deleteAsset
@@ -130,19 +130,19 @@ struct WalletView: View {
             .padding(.horizontal, 16)
             .padding(.top, 8)
             .padding(.bottom, assets.isEmpty ? 0 : -WalletCardButton.skirtHeight)
-            .frame(maxWidth: .infinity, minHeight: viewportHeight, alignment: .bottom)
         }
-        .onScrollGeometryChange(for: CGFloat.self) { geometry in
-            max(0, geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom)
-        } action: { _, newHeight in
-            if abs(newHeight - viewportHeight) > 0.5 {
-                viewportHeight = newHeight
-            }
-        }
+        // Few cards rest against the pocket instead of floating at the top.
+        .defaultScrollAnchor(.bottom, for: .alignment)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             pocketView
                 .padding(.horizontal, 8)
                 .padding(.bottom, 8)
+                .background {
+                    // Cards slide into the pocket and must not reappear below it.
+                    LedgerColors.canvas
+                        .padding(.top, 40)
+                        .ignoresSafeArea(edges: .bottom)
+                }
         }
     }
 
@@ -212,8 +212,8 @@ struct WalletView: View {
     }
 
     @MainActor
-    private func saveAmount(id: PersistentIdentifier, amount: Int64) throws {
-        try AssetStore.setAmount(amount, id: id, in: context)
+    private func saveAmount(id: PersistentIdentifier, entry: Int64, mode: EntryMode) throws {
+        try AssetStore.apply(entry, mode: mode, id: id, in: context)
         saveFeedbackCount += 1
         reload(animate: true)
     }
@@ -263,7 +263,7 @@ private enum AssetRenameLookupError: LocalizedError {
 
 private struct WalletCardButton: View {
     static let cornerRadius: CGFloat = 16
-    static let headerMinHeight: CGFloat = 64
+    static let headerMinHeight: CGFloat = 72
     static let skirtHeight: CGFloat = 56
 
     let asset: AssetSnapshot

@@ -17,7 +17,8 @@ struct AmountSheetTarget: Identifiable {
 struct AmountEntrySheet: View {
     @Environment(\.dismiss) private var dismiss
 
-    let onSave: @MainActor (PersistentIdentifier, Int64) throws -> Void
+    let latest: AssetSnapshot?
+    let onSave: @MainActor (PersistentIdentifier, Int64, EntryMode) throws -> Void
     let onRename: @MainActor (PersistentIdentifier, String) throws -> AssetSnapshot
     let onDelete: @MainActor (PersistentIdentifier) throws -> Void
 
@@ -31,10 +32,12 @@ struct AmountEntrySheet: View {
 
     init(
         target: AmountSheetTarget,
-        onSave: @escaping @MainActor (PersistentIdentifier, Int64) throws -> Void,
+        latest: AssetSnapshot?,
+        onSave: @escaping @MainActor (PersistentIdentifier, Int64, EntryMode) throws -> Void,
         onRename: @escaping @MainActor (PersistentIdentifier, String) throws -> AssetSnapshot,
         onDelete: @escaping @MainActor (PersistentIdentifier) throws -> Void
     ) {
+        self.latest = latest
         self.onSave = onSave
         self.onRename = onRename
         self.onDelete = onDelete
@@ -59,8 +62,8 @@ struct AmountEntrySheet: View {
     }
 
     private var validationError: String? {
-        guard entry.value != nil, computedResult == nil else { return nil }
-        return mode == .subtract
+        guard let typed = entry.value, computedResult == nil else { return nil }
+        return mode == .subtract && typed > currentAmount
             ? "Không thể bớt nhiều hơn số đang có."
             : "Số tiền quá lớn."
     }
@@ -140,10 +143,12 @@ struct AmountEntrySheet: View {
                             Label("Đổi tên", systemImage: "pencil")
                         }
 
-                        Button(role: .destructive) {
-                            showingDeleteConfirm = true
-                        } label: {
-                            Label("Xóa danh mục", systemImage: "trash")
+                        if !asset.isAutomatic {
+                            Button(role: .destructive) {
+                                showingDeleteConfirm = true
+                            } label: {
+                                Label("Xóa danh mục", systemImage: "trash")
+                            }
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
@@ -176,6 +181,9 @@ struct AmountEntrySheet: View {
         } message: {
             Text(errorMessage ?? "")
         }
+        .onChange(of: latest) { _, updated in
+            if let updated { asset = updated }
+        }
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
     }
@@ -186,10 +194,10 @@ struct AmountEntrySheet: View {
         } label: {
             Text("Lưu")
                 .font(.headline)
-                .foregroundStyle(canSave ? LedgerColors.onPocket : LedgerColors.onPocket.opacity(0.75))
+                .foregroundStyle(LedgerColors.onAccent)
                 .frame(maxWidth: .infinity, minHeight: 58, maxHeight: 58)
                 .background(
-                    canSave ? LedgerColors.pocket : LedgerColors.pocket.opacity(0.45),
+                    canSave ? LedgerColors.action : LedgerColors.action.opacity(0.45),
                     in: RoundedRectangle(cornerRadius: 18, style: .continuous)
                 )
         }
@@ -199,9 +207,9 @@ struct AmountEntrySheet: View {
 
     @MainActor
     private func handleSave() {
-        guard let result = computedResult else { return }
+        guard canSave, let typed = entry.value else { return }
         do {
-            try onSave(asset.id, result)
+            try onSave(asset.id, typed, mode)
             dismiss()
         } catch {
             presentError(error.localizedDescription)
@@ -345,7 +353,7 @@ private struct EntryModeSegmentedControl: View {
             } label: {
                 Text(Self.title(for: mode))
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(isSelected ? LedgerColors.onAccent : .primary)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                     .minimumScaleFactor(0.8)
                     .frame(maxWidth: .infinity)
@@ -354,7 +362,7 @@ private struct EntryModeSegmentedControl: View {
                     .background {
                         if isSelected {
                             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .fill(LedgerColors.surface)
+                                .fill(LedgerColors.accent)
                         }
                     }
                     .contentShape(Rectangle())
