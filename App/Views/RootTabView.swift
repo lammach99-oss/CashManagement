@@ -23,16 +23,22 @@ struct RootTabView: View {
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            Tab("Tài sản", systemImage: "wallet.bifold", value: AppTab.wallet) {
+            Tab(value: AppTab.wallet) {
                 WalletView()
+            } label: {
+                tabLabel("Tài sản", symbol: "wallet.bifold")
             }
 
-            Tab("Giao dịch", systemImage: "arrow.up.arrow.down", value: AppTab.transactions) {
+            Tab(value: AppTab.transactions) {
                 TransactionsView()
+            } label: {
+                tabLabel("Giao dịch", symbol: "arrow.up.arrow.down")
             }
 
-            Tab("Báo cáo", systemImage: "chart.bar.fill", value: AppTab.report) {
+            Tab(value: AppTab.report) {
                 ReportView()
+            } label: {
+                tabLabel("Báo cáo", symbol: "chart.bar")
             }
         }
         .savedEntryToast(router: quickEntryRouter)
@@ -59,6 +65,12 @@ struct RootTabView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.voiceOverStatusDidChangeNotification)) { _ in
             quickEntryRouter.handleVoiceOverStatusChanged()
         }
+    }
+
+    /// Outline symbols; the tab bar fills them by default.
+    private func tabLabel(_ title: String, symbol: String) -> some View {
+        Label(title, systemImage: symbol)
+            .environment(\.symbolVariants, .none)
     }
 
     private static func initialTab() -> AppTab {

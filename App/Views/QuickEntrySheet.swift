@@ -727,7 +727,6 @@ private struct QuickEntryCategoryGrid: View {
                 placement: placement,
                 size: iconSize,
                 isSelected: isSelected,
-                showsSelectionRing: true,
                 captionFont: isSelected ? AppFont.captionStrong : AppFont.caption,
                 captionColor: .primary
             )
@@ -782,16 +781,7 @@ private struct QuickEntryCategoryGrid: View {
     }
 
     private var addIconBadge: some View {
-        Image(systemName: "plus")
-            .font(.system(size: iconSize * 0.45, weight: .semibold))
-            .foregroundStyle(LedgerColors.accent)
-            .frame(width: iconSize, height: iconSize)
-            .background(
-                LedgerColors.accent.opacity(0.14),
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-            )
-            .frame(width: iconSize + 6, height: iconSize + 6)
-            .accessibilityHidden(true)
+        IconTile(symbol: "plus", size: iconSize, tint: LedgerColors.accent)
     }
 }
 

@@ -31,8 +31,6 @@ enum LedgerColors {
     static let noteShadow = Color.black.opacity(0.22)
     static let pocketShadow = Color.black.opacity(0.35)
     static let destructive = Color(uiColor: .systemRed)
-    /// Neutral grey for uncategorised badges (#6E6E73, 5.07:1 contrast against white in both modes).
-    static let categoryNeutral = Color(red: 0x6E / 255.0, green: 0x6E / 255.0, blue: 0x73 / 255.0)
     /// Higher-contrast text for the calculator expression line (#475467 on light Canvas 6.37:1; #B4C0D2 on dark Canvas 10.21:1).
     static let expressionText = adaptive(
         light: rgb(0x47, 0x54, 0x67),
@@ -98,6 +96,7 @@ enum AppFont {
     static let heading = Font.system(.title3, design: .rounded).weight(.semibold)       // 20
     static let key = Font.system(.title3, design: .rounded).weight(.medium)             // 20, number pad
     static let cardAmount = WalletTypography.amount(.headline)                          // 17
+    static let segment = WalletTypography.amount(.headline)                             // 17, two or three choices
     static let strong = Font.system(.callout, design: .rounded).weight(.semibold)       // 16
     static let body = Font.callout                                                      // 16
     static let table = Font.subheadline                                                 // 15
