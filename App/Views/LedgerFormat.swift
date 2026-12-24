@@ -5,8 +5,7 @@ import UIKit
 
 enum LedgerColors {
     static let accent = Color("AccentColor")
-    // White on the dark-mode accent is unreadable; this is white in light mode, black in dark mode.
-    static let onAccent = Color(uiColor: .systemBackground)
+    static let onAccent = Color("Canvas")
     static let moneyIn = Color("MoneyIn")
     static let moneyOut = Color("MoneyOut")
     static let attention = Color("Attention")
@@ -23,38 +22,35 @@ enum LedgerColors {
     static let pocketMoneyIn = Color("PocketMoneyIn")
     static let pocketMoneyOut = Color("PocketMoneyOut")
     static let segmentTrack = Color("SegmentTrack")
-    /// Main button: dark in light mode, light in dark mode. Pair with `onAccent`.
+    /// Main button: near black in light mode, white in dark mode. Pair with `onAccent`.
     static let action = Color("Action")
 
-    static let onPocket = Color.white
+    static let secondaryText = adaptive(
+        light: rgb(0x6B, 0x6B, 0x70),
+        dark: rgb(0xA1, 0xA1, 0xA6)
+    )
+    static let separator = adaptive(
+        light: UIColor(white: 0, alpha: 0.12),
+        dark: UIColor(white: 1, alpha: 0.18)
+    )
+    static let controlFill = adaptive(
+        light: rgb(0xF2, 0xF2, 0xF4),
+        dark: rgb(0x1C, 0x1C, 0x1E)
+    )
+    static let mutedDay = adaptive(
+        light: rgb(0xAE, 0xAE, 0xB2),
+        dark: rgb(0x54, 0x54, 0x58)
+    )
+
+    static let onPocket = Color("AccentColor")
     static let onNote = Color.white
-    static let noteShadow = Color.black.opacity(0.22)
-    static let pocketShadow = Color.black.opacity(0.35)
-    static let destructive = Color(uiColor: .systemRed)
-    /// Higher-contrast text for the calculator expression line (#475467 on light Canvas 6.37:1; #B4C0D2 on dark Canvas 10.21:1).
-    static let expressionText = adaptive(
-        light: rgb(0x47, 0x54, 0x67),
-        dark: rgb(0xB4, 0xC0, 0xD2)
-    )
-    /// Category bar neutral grey (light: #6E6E73 4.25:1 vs light track; dark: #98989F 4.40:1 vs dark track #2A3441).
-    static let categoryNeutralBar = adaptive(
-        light: rgb(0x6E, 0x6E, 0x73),
-        dark: rgb(0x98, 0x98, 0x9F)
-    )
+    static let noteShadow = Color.black.opacity(0.20)
+    static let pocketShadow = Color.clear
+    static let destructive = Color("MoneyOut")
+    static let expressionText = secondaryText
+    static let categoryNeutralBar = secondaryText
 
     static let noteCount = 8
-
-    /// Lighter dark-mode category bar colours (all >= 4.1:1 against dark track #2A3441); tile colours stay unchanged.
-    private static let darkCategoryBars: [UIColor] = [
-        rgb(0x3F, 0xA9, 0xC4), // Note0 Teal (4.61:1)
-        rgb(0xE0, 0x7A, 0x63), // Note1 Terracotta (4.28:1)
-        rgb(0xD4, 0x9B, 0x2A), // Note2 Ochre (5.11:1)
-        rgb(0x54, 0xB5, 0x77), // Note3 Forest Green (4.95:1)
-        rgb(0xE0, 0x77, 0x9C), // Note4 Berry (4.37:1)
-        rgb(0x6E, 0x94, 0xE8), // Note5 Cobalt Blue (4.24:1)
-        rgb(0xA4, 0x84, 0xDB), // Note6 Plum (4.14:1)
-        rgb(0x9F, 0xB0, 0x52)  // Note7 Olive (5.29:1)
-    ]
 
     static func note(_ index: Int) -> Color {
         let normalized = ((index % noteCount) + noteCount) % noteCount
@@ -62,14 +58,7 @@ enum LedgerColors {
     }
 
     static func categoryBar(_ index: Int) -> Color {
-        let normalized = ((index % noteCount) + noteCount) % noteCount
-        let dark = darkCategoryBars[normalized]
-        return Color(uiColor: UIColor { traits in
-            if traits.userInterfaceStyle == .dark {
-                return dark
-            }
-            return UIColor(named: "Note\(normalized)") ?? dark
-        })
+        index.isMultiple(of: 2) ? secondaryText : accent
     }
 
     private static func rgb(_ r: Int, _ g: Int, _ b: Int) -> UIColor {
@@ -85,38 +74,35 @@ enum LedgerColors {
 
 enum WalletTypography {
     static func amount(_ style: Font.TextStyle) -> Font {
-        Font.system(style, design: .rounded).weight(.semibold)
+        Font.system(style, design: .default).weight(.semibold)
     }
 }
 
-/// The only text sizes in the app (points at the default setting; all follow Dynamic Type).
+/// Text styles in the app (points at the default setting; all follow Dynamic Type).
 enum AppFont {
-    static let hero = WalletTypography.amount(.title)                                   // 28, one per screen
-    static let subtotal = WalletTypography.amount(.title2)                              // 22
-    static let heading = Font.system(.title3, design: .rounded).weight(.semibold)       // 20
-    static let key = Font.system(.title3, design: .rounded).weight(.medium)             // 20, number pad
-    static let cardAmount = WalletTypography.amount(.headline)                          // 17
-    static let segment = WalletTypography.amount(.headline)                             // 17, two or three choices
-    static let strong = Font.system(.callout, design: .rounded).weight(.semibold)       // 16
-    static let body = Font.callout                                                      // 16
-    static let table = Font.subheadline                                                 // 15
-    static let tableStrong = Font.subheadline.weight(.medium)                           // 15
-    static let label = Font.footnote                                                    // 13
-    static let labelMedium = Font.footnote.weight(.medium)                              // 13
-    static let labelStrong = Font.system(.footnote, design: .rounded).weight(.semibold) // 13
-    static let caption = Font.caption.weight(.medium)                                   // 12
-    static let captionStrong = Font.caption.weight(.semibold)                           // 12
-    static let axis = Font.caption2                                                     // 11
+    static let hero = Font.system(.largeTitle, design: .default).weight(.semibold)       // 34, one per screen
+    static let screenTitle = Font.system(.title, design: .default).weight(.bold)         // 28
+    static let subtotal = Font.system(.title2, design: .default).weight(.semibold)       // 22
+    static let heading = Font.system(.title3, design: .default).weight(.semibold)        // 20
+    static let key = Font.system(.title2, design: .default).weight(.regular)             // 22, number pad
+    static let sectionHeading = Font.system(.headline, design: .default).weight(.semibold) // 17
+    static let cardAmount = Font.system(.headline, design: .default).weight(.semibold)   // 17
+    static let segment = Font.system(.subheadline, design: .default).weight(.medium)     // 15
+    static let strong = Font.system(.callout, design: .default).weight(.semibold)        // 16
+    static let rowTitle = Font.system(.callout, design: .default).weight(.medium)        // 16
+    static let body = Font.callout                                                       // 16
+    static let table = Font.subheadline                                                  // 15
+    static let tableStrong = Font.subheadline.weight(.medium)                            // 15
+    static let label = Font.footnote                                                     // 13
+    static let labelMedium = Font.footnote.weight(.medium)                               // 13
+    static let labelStrong = Font.footnote.weight(.semibold)                             // 13
+    static let caption = Font.caption                                                    // 12
+    static let captionStrong = Font.caption.weight(.semibold)                            // 12
+    static let axis = Font.caption2                                                      // 11
 
-    /// Large navigation titles: 26 instead of 34, so the amount stays the largest text.
+    /// Large navigation titles: 28 bold in system San Francisco.
     @MainActor static func applyNavigationTitle() {
-        let base = UIFont.systemFont(ofSize: 26, weight: .bold)
-        let title: UIFont
-        if let rounded = base.fontDescriptor.withDesign(.rounded) {
-            title = UIFont(descriptor: rounded, size: 26)
-        } else {
-            title = base
-        }
+        let title = UIFont.systemFont(ofSize: 28, weight: .bold)
         UINavigationBar.appearance().largeTitleTextAttributes = [
             .font: UIFontMetrics(forTextStyle: .title1).scaledFont(for: title)
         ]
@@ -206,6 +192,13 @@ enum LedgerFormat {
         return sign + formatted + currencySuffix
     }
 
+    static func signedPlainAmount(_ value: Int64, direction: Direction, masked: Bool = true) -> String {
+        if masked && hidesAmounts { return maskedAmount }
+        let sign = direction == .incoming ? "+" : minusSign
+        let formatted = value.magnitude.formatted(.number.locale(locale))
+        return sign + formatted
+    }
+
     static func balanceAmount(_ value: Int64) -> String {
         if hidesAmounts { return maskedAmount }
         if value < 0 {
@@ -223,6 +216,28 @@ enum LedgerFormat {
             return minusSign + value.magnitude.formatted(.number.locale(locale)) + currencySuffix
         }
         return "0" + currencySuffix
+    }
+
+    static func netPlainAmount(_ value: Int64, masked: Bool = true, showPlus: Bool = false) -> String {
+        if masked && hidesAmounts { return maskedAmount }
+        if value > 0 {
+            let formatted = value.formatted(.number.locale(locale))
+            return showPlus ? "+" + formatted : formatted
+        }
+        if value < 0 {
+            return minusSign + value.magnitude.formatted(.number.locale(locale))
+        }
+        return "0"
+    }
+
+    static func shortAmount(_ value: Int64, plus: Bool = false, masked: Bool = true) -> String {
+        if masked && hidesAmounts { return maskedAmount }
+        let formatted = ShortAmount.format(value)
+        return plus ? "+" + formatted : formatted
+    }
+
+    static func weekdayName(_ date: Date, calendar: Calendar) -> String {
+        vietnameseWeekday(calendar.component(.weekday, from: date))
     }
 
     static func shortAxisAmount(_ value: Double, masked: Bool = true) -> String {

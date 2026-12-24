@@ -11,104 +11,139 @@ struct ReportChartCard: View {
     let calendar: Calendar
     let chartKey: String
 
-    private var barWidth: CGFloat {
-        switch period {
-        case .month: return 18
-        case .quarter: return 24
-        case .year: return 8
+    @State private var selectedLabel: String?
+
+    private struct ChartBar: Identifiable {
+        let index: Int
+        let label: String
+        let bucket: ReportBucket
+
+        var id: Int { index }
+    }
+
+    private var bars: [ChartBar] {
+        buckets.enumerated().map { index, bucket in
+            ChartBar(index: index, label: axisLabel(for: bucket), bucket: bucket)
         }
     }
 
-    private var bucketLabels: [String] {
-        buckets.map { LedgerFormat.bucketAxisLabel($0, period: period, calendar: calendar) }
+    private var allLabels: [String] {
+        bars.map(\.label)
+    }
+
+    private var barWidth: MarkDimension {
+        switch period {
+        case .month: return .ratio(0.62)
+        case .quarter: return .fixed(32)
+        case .year: return .ratio(0.55)
+        }
+    }
+
+    private var barCornerRadius: CGFloat {
+        period == .month ? 2 : 3
+    }
+
+    private var maxOutgoing: Int64 {
+        buckets.map(\.outgoing).max() ?? 0
+    }
+
+    private var yUpperBound: Double {
+        maxOutgoing > 0 ? Double(maxOutgoing) * 1.12 : 1
     }
 
     private var xAxisLabels: [String] {
-        if dynamicTypeSize.isAccessibilitySize && period == .year {
-            return bucketLabels.enumerated()
-                .filter { $0.offset % 3 == 0 }
-                .map(\.element)
+        guard !bars.isEmpty else { return [] }
+        switch period {
+        case .month:
+            let last = bars.count - 1
+            let candidates = dynamicTypeSize.isAccessibilitySize
+                ? [0, 14, last]
+                : [0, 7, 14, 21, last]
+            var labels: [String] = []
+            for idx in candidates where bars.indices.contains(idx) {
+                let label = bars[idx].label
+                if !labels.contains(label) {
+                    labels.append(label)
+                }
+            }
+            return labels
+        case .quarter:
+            return allLabels
+        case .year:
+            let last = bars.count - 1
+            let candidates = dynamicTypeSize.isAccessibilitySize
+                ? [0, 3, 6, 9]
+                : [0, 3, 6, 9, last]
+            var labels: [String] = []
+            for idx in candidates where bars.indices.contains(idx) {
+                let label = bars[idx].label
+                if !labels.contains(label) {
+                    labels.append(label)
+                }
+            }
+            return labels
         }
-        return bucketLabels
     }
 
-    private var entries: [ChartEntry] {
-        var result: [ChartEntry] = []
-        result.reserveCapacity(buckets.count * 2)
-        for (index, bucket) in buckets.enumerated() {
-            let label = LedgerFormat.bucketAxisLabel(bucket, period: period, calendar: calendar)
-            result.append(ChartEntry(
-                id: "\(index)-in",
-                label: label,
-                series: .incoming,
-                amount: bucket.incoming
-            ))
-            result.append(ChartEntry(
-                id: "\(index)-out",
-                label: label,
-                series: .outgoing,
-                amount: bucket.outgoing
-            ))
-        }
-        return result
+    private var selectedBar: ChartBar? {
+        guard let selectedLabel else { return nil }
+        return bars.first { $0.label == selectedLabel }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            legend
+        VStack(alignment: .leading, spacing: 6) {
+            selectionReadout
 
-            Chart(entries) { entry in
-                BarMark(
-                    x: .value("Kỳ", entry.label),
-                    y: .value("Số tiền", Double(entry.amount)),
-                    width: .fixed(barWidth)
-                )
-                .foregroundStyle(entry.series.color)
-                .position(
-                    by: .value("Loại", entry.series.rawValue),
-                    axis: .horizontal,
-                    span: .fixed(barWidth * 2 + 4)
-                )
-                .clipShape(
-                    UnevenRoundedRectangle(
-                        topLeadingRadius: 4,
-                        bottomLeadingRadius: 0,
-                        bottomTrailingRadius: 0,
-                        topTrailingRadius: 4,
-                        style: .continuous
+            Chart {
+                ForEach(bars) { bar in
+                    BarMark(
+                        x: .value("Kỳ", bar.label),
+                        y: .value("Tiền ra", Double(bar.bucket.outgoing)),
+                        width: barWidth
                     )
-                )
-            }
-            .chartLegend(.hidden)
-            .chartXScale(domain: bucketLabels)
-            .chartYAxis {
-                AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
-                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
-                        .foregroundStyle(Color.primary.opacity(0.1))
-                    AxisValueLabel {
-                        if let amount = value.as(Double.self) {
-                            Text(verbatim: LedgerFormat.shortAxisAmount(amount))
-                                .font(AppFont.axis)
-                                .foregroundStyle(Color(uiColor: .secondaryLabel))
-                                .monospacedDigit()
-                        }
-                    }
+                    .foregroundStyle(LedgerColors.moneyOut)
+                    .opacity(selectedBar == nil || selectedBar?.id == bar.id ? 1 : 0.35)
+                    .clipShape(
+                        UnevenRoundedRectangle(
+                            topLeadingRadius: barCornerRadius,
+                            bottomLeadingRadius: 0,
+                            bottomTrailingRadius: 0,
+                            topTrailingRadius: barCornerRadius,
+                            style: .continuous
+                        )
+                    )
+                }
+
+                RuleMark(y: .value("Mốc", 0.0))
+                    .foregroundStyle(LedgerColors.accent)
+                    .lineStyle(StrokeStyle(lineWidth: 1.5))
+
+                if let selectedBar {
+                    RuleMark(x: .value("Kỳ", selectedBar.label))
+                        .foregroundStyle(LedgerColors.accent.opacity(0.25))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                 }
             }
+            .chartLegend(.hidden)
+            .chartXScale(domain: allLabels)
+            .chartYScale(domain: 0...yUpperBound)
+            .chartYAxis(.hidden)
+            .chartXSelection(value: $selectedLabel)
             .chartXAxis {
                 AxisMarks(values: xAxisLabels) { value in
                     AxisValueLabel {
                         if let label = value.as(String.self) {
                             Text(verbatim: label)
                                 .font(AppFont.axis)
-                                .foregroundStyle(Color(uiColor: .secondaryLabel))
+                                .foregroundStyle(LedgerColors.secondaryText)
+                                .monospacedDigit()
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.75)
                         }
                     }
                 }
             }
-            .frame(height: dynamicTypeSize.isAccessibilitySize ? 240 : 200)
+            .frame(height: dynamicTypeSize.isAccessibilitySize ? 180 : 150)
             .transaction { $0.animation = nil }
             .id(chartKey)
             .transition(.opacity)
@@ -116,71 +151,79 @@ struct ReportChartCard: View {
             .accessibilityRepresentation {
                 VStack {
                     ForEach(buckets, id: \.start) { bucket in
-                        Text(LedgerFormat.bucketAccessibilityLabel(bucket, period: period, calendar: calendar))
+                        Text(verbatim: chartAccessibilityLabel(for: bucket))
                     }
                 }
             }
         }
-        .padding(16)
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 20, style: .continuous)
-        )
-    }
-
-    @ViewBuilder
-    private var legend: some View {
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 6) {
-                    legendItems
-                }
-            } else {
-                HStack(spacing: 16) {
-                    legendItems
-                }
-            }
+        .onChange(of: chartKey) { _, _ in
+            selectedLabel = nil
         }
-        .accessibilityHidden(true)
+        .sensoryFeedback(.selection, trigger: selectedBar?.id) { _, newValue in
+            newValue != nil
+        }
     }
 
     @ViewBuilder
-    private var legendItems: some View {
-        ForEach(ChartSeries.allCases, id: \.self) { series in
-            HStack(spacing: 6) {
-                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                    .fill(series.color)
-                    .frame(width: 10, height: 10)
-                Text(series.rawValue)
+    private var selectionReadout: some View {
+        if let selectedBar {
+            let bucket = selectedBar.bucket
+            let title = selectionTitle(for: bucket)
+            let amountText = LedgerFormat.displayAmount(bucket.outgoing)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(verbatim: "\(title),")
                     .font(AppFont.label)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LedgerColors.secondaryText)
+                AmountText(value: amountText)
+                    .font(AppFont.labelStrong)
+                    .foregroundStyle(bucket.outgoing > 0 ? LedgerColors.moneyOut : LedgerColors.secondaryText)
+                Spacer(minLength: 0)
             }
+            .frame(minHeight: 20)
+            .accessibilityElement(children: .combine)
+        } else {
+            Color.clear
+                .frame(height: 20)
+                .accessibilityHidden(true)
         }
     }
-}
 
-private enum ChartSeries: String, CaseIterable {
-    case incoming = "Tiền vào"
-    case outgoing = "Tiền ra"
-
-    var color: Color {
-        switch self {
-        case .incoming: return LedgerColors.chartIn
-        case .outgoing: return LedgerColors.chartOut
+    private func axisLabel(for bucket: ReportBucket) -> String {
+        switch period {
+        case .month:
+            return "\(calendar.component(.day, from: bucket.start))"
+        case .quarter, .year:
+            return "T\(calendar.component(.month, from: bucket.start))"
         }
     }
-}
 
-private struct ChartEntry: Identifiable {
-    let id: String
-    let label: String
-    let series: ChartSeries
-    let amount: Int64
+    private func selectionTitle(for bucket: ReportBucket) -> String {
+        switch period {
+        case .month:
+            return "Ngày \(LedgerFormat.dayMonth(bucket.start, calendar: calendar))"
+        case .quarter, .year:
+            return "Tháng \(calendar.component(.month, from: bucket.start))"
+        }
+    }
+
+    private func chartAccessibilityLabel(for bucket: ReportBucket) -> String {
+        let title: String
+        switch period {
+        case .month:
+            title = "Ngày \(LedgerFormat.shortDate(bucket.start, calendar: calendar))"
+        case .quarter, .year:
+            title = "Tháng \(calendar.component(.month, from: bucket.start))"
+        }
+        let amount = LedgerFormat.hidesAmounts
+            ? LedgerFormat.maskedAmountSpoken
+            : LedgerFormat.unsignedAmount(bucket.outgoing)
+        return "\(title), tiền ra \(amount)"
+    }
 }
 
 struct ReportTableCard: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @ScaledMetric(relativeTo: .subheadline) private var nameColumnWidth: CGFloat = 86
+    @ScaledMetric(relativeTo: .subheadline) private var nameColumnWidth: CGFloat = 88
 
     let buckets: [ReportBucket]
     let period: ReportPeriod
@@ -193,41 +236,47 @@ struct ReportTableCard: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if !dynamicTypeSize.isAccessibilitySize {
-                headerRow
-                Divider()
-            }
+        VStack(alignment: .leading, spacing: 8) {
+            Text(period == .month ? "Theo tuần" : "Theo tháng")
+                .font(AppFont.sectionHeading)
+                .foregroundStyle(.primary)
+                .accessibilityAddTraits(.isHeader)
 
-            ForEach(Array(buckets.enumerated()), id: \.element.start) { index, bucket in
-                let canTap = showsNavigationChevron && canSelectBucket(bucket)
-                if canTap {
-                    Button {
-                        onSelectBucket(bucket)
-                    } label: {
-                        bucketRow(bucket, isTappable: true)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityLabel(accessibilityLabel(for: bucket))
-                    .accessibilityHint("Mở báo cáo tháng này")
-                } else {
-                    bucketRow(bucket, isTappable: false)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(accessibilityLabel(for: bucket))
+            VStack(spacing: 0) {
+                if !dynamicTypeSize.isAccessibilitySize {
+                    headerRow
+                    Rectangle()
+                        .fill(LedgerColors.separator)
+                        .frame(height: 0.5)
                 }
 
-                if index < buckets.count - 1 {
-                    Divider()
-                        .padding(.leading, 16)
+                ForEach(Array(buckets.enumerated()), id: \.element.start) { index, bucket in
+                    let canTap = showsNavigationChevron && canSelectBucket(bucket)
+                    if canTap {
+                        Button {
+                            onSelectBucket(bucket)
+                        } label: {
+                            bucketRow(bucket, isTappable: true)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityLabel(accessibilityLabel(for: bucket))
+                        .accessibilityHint("Mở báo cáo tháng này")
+                    } else {
+                        bucketRow(bucket, isTappable: false)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(accessibilityLabel(for: bucket))
+                    }
+
+                    if index < buckets.count - 1 {
+                        Rectangle()
+                            .fill(LedgerColors.separator)
+                            .frame(height: 0.5)
+                    }
                 }
             }
         }
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 20, style: .continuous)
-        )
     }
 
     private var headerRow: some View {
@@ -244,10 +293,8 @@ struct ReportTableCard: View {
             }
         }
         .font(AppFont.caption)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 10)
+        .foregroundStyle(LedgerColors.secondaryText)
+        .padding(.vertical, 8)
         .accessibilityHidden(true)
     }
 
@@ -263,7 +310,6 @@ struct ReportTableCard: View {
                 horizontalRow(name: name, bucket: bucket, isEmpty: isEmpty, isTappable: isTappable)
             }
         }
-        .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .frame(minHeight: 44)
         .contentShape(Rectangle())
@@ -286,17 +332,17 @@ struct ReportTableCard: View {
             if isEmpty {
                 Text(verbatim: "\u{2013}")
                     .font(AppFont.table)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LedgerColors.secondaryText)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             } else {
-                AmountText(value: LedgerFormat.displayAmount(bucket.incoming))
+                AmountText(value: LedgerFormat.displayPlainAmount(bucket.incoming))
                     .font(AppFont.tableStrong)
-                    .foregroundStyle(bucket.incoming > 0 ? LedgerColors.moneyIn : .secondary)
+                    .foregroundStyle(bucket.incoming > 0 ? LedgerColors.moneyIn : LedgerColors.secondaryText)
                     .frame(maxWidth: .infinity, alignment: .trailing)
 
-                AmountText(value: LedgerFormat.displayAmount(bucket.outgoing))
+                AmountText(value: LedgerFormat.displayPlainAmount(bucket.outgoing))
                     .font(AppFont.tableStrong)
-                    .foregroundStyle(bucket.outgoing > 0 ? LedgerColors.moneyOut : .secondary)
+                    .foregroundStyle(bucket.outgoing > 0 ? LedgerColors.moneyOut : LedgerColors.secondaryText)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
 
@@ -320,7 +366,7 @@ struct ReportTableCard: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(verbatim: name)
-                    .font(AppFont.strong)
+                    .font(AppFont.rowTitle)
                     .foregroundStyle(.primary)
                 Spacer(minLength: 8)
                 if isTappable {
@@ -334,24 +380,24 @@ struct ReportTableCard: View {
             if isEmpty {
                 Text(verbatim: "\u{2013}")
                     .font(AppFont.table)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LedgerColors.secondaryText)
             } else {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Tiền vào")
                         .font(AppFont.label)
-                        .foregroundStyle(.secondary)
-                    AmountText(value: LedgerFormat.displayAmount(bucket.incoming))
+                        .foregroundStyle(LedgerColors.secondaryText)
+                    AmountText(value: LedgerFormat.displayPlainAmount(bucket.incoming))
                         .font(AppFont.tableStrong)
-                        .foregroundStyle(bucket.incoming > 0 ? LedgerColors.moneyIn : .secondary)
+                        .foregroundStyle(bucket.incoming > 0 ? LedgerColors.moneyIn : LedgerColors.secondaryText)
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Tiền ra")
                         .font(AppFont.label)
-                        .foregroundStyle(.secondary)
-                    AmountText(value: LedgerFormat.displayAmount(bucket.outgoing))
+                        .foregroundStyle(LedgerColors.secondaryText)
+                    AmountText(value: LedgerFormat.displayPlainAmount(bucket.outgoing))
                         .font(AppFont.tableStrong)
-                        .foregroundStyle(bucket.outgoing > 0 ? LedgerColors.moneyOut : .secondary)
+                        .foregroundStyle(bucket.outgoing > 0 ? LedgerColors.moneyOut : LedgerColors.secondaryText)
                 }
             }
         }

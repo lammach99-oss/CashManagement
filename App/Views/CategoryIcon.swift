@@ -1,8 +1,7 @@
 import CashCore
 import SwiftUI
 
-/// The one icon style of the app: a thin outline symbol in the text colour on a faint tile.
-/// The chosen one is dark. Colour stays reserved for amounts, warnings and wallet notes.
+/// Bare outline SF Symbol without a background tile.
 struct IconTile: View {
     let symbol: String
     let size: CGFloat
@@ -11,20 +10,16 @@ struct IconTile: View {
 
     var body: some View {
         Image(systemName: symbol)
-            // Sized from the tile, not from Dynamic Type, so the symbol never outgrows it.
-            .font(.system(size: size * 0.48))
-            .foregroundStyle(isSelected ? LedgerColors.onAccent : tint)
+            .symbolVariant(.none)
+            .font(.system(size: size * 0.62, weight: isSelected ? .medium : .regular))
+            .foregroundStyle(isSelected ? LedgerColors.accent : tint)
             .frame(width: size, height: size)
-            .background(
-                isSelected ? LedgerColors.action : Color.primary.opacity(0.06),
-                in: RoundedRectangle(cornerRadius: (size * 0.28).rounded(), style: .continuous)
-            )
             .accessibilityHidden(true)
     }
 }
 
 /// Category icon paired with its caption beside or below
-/// (or as a badge inside rows that show the caption beside it).
+/// (or standalone inside rows).
 struct CategoryIcon: View {
     enum CaptionPlacement {
         case below
@@ -48,7 +43,7 @@ struct CategoryIcon: View {
         symbol: String? = nil,
         caption: String? = nil,
         placement: CaptionPlacement = .beside,
-        size: CGFloat = 32,
+        size: CGFloat = 24,
         isSelected: Bool = false,
         captionFont: Font? = nil,
         captionColor: Color = .primary
@@ -67,11 +62,18 @@ struct CategoryIcon: View {
         switch placement {
         case .below:
             VStack(spacing: 4) {
-                badge
+                IconTile(
+                    symbol: symbol,
+                    size: size,
+                    tint: isSelected ? LedgerColors.accent : LedgerColors.secondaryText,
+                    isSelected: isSelected
+                )
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isSelected)
+
                 if let caption {
                     Text(verbatim: caption)
-                        .font(captionFont ?? (isSelected ? AppFont.captionStrong : AppFont.caption))
-                        .foregroundStyle(captionColor)
+                        .font(isSelected ? AppFont.captionStrong : (captionFont ?? AppFont.caption))
+                        .foregroundStyle(isSelected ? LedgerColors.accent : LedgerColors.secondaryText)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                         .multilineTextAlignment(.center)
@@ -79,56 +81,38 @@ struct CategoryIcon: View {
             }
         case .beside:
             HStack(spacing: 10) {
-                badge
+                IconTile(
+                    symbol: symbol,
+                    size: size,
+                    tint: isSelected ? LedgerColors.accent : captionColor,
+                    isSelected: isSelected
+                )
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isSelected)
+
                 if let caption {
                     Text(verbatim: caption)
-                        .font(captionFont ?? (isSelected ? AppFont.captionStrong : AppFont.body))
-                        .foregroundStyle(captionColor)
+                        .font(captionFont ?? (isSelected ? AppFont.strong : AppFont.rowTitle))
+                        .foregroundStyle(isSelected ? LedgerColors.accent : captionColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
         case .none:
-            badge
+            IconTile(
+                symbol: symbol,
+                size: size,
+                tint: isSelected ? LedgerColors.accent : .primary,
+                isSelected: isSelected
+            )
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isSelected)
         }
     }
-
-    private var badge: some View {
-        IconTile(symbol: symbol, size: size, isSelected: isSelected)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isSelected)
-    }
-
-    // MARK: - Stable Colour & Symbol Lookup
 
     private static let builtInSymbols: [String: String] = Dictionary(
         uniqueKeysWithValues: Categories.builtIn.map { ($0.id, $0.symbol) }
     )
 
-    private static let fixedColorIndices: [String: Int] = [
-        // Outgoing (2 rows of 6 in quick entry; no adjacent colours match)
-        "an-uong": 1,   // Note1 Terracotta (#A8452F)
-        "di-lai": 5,    // Note5 Cobalt Blue (#3557A8)
-        "mua-sam": 4,   // Note4 Berry (#B0446C)
-        "nha-o": 2,     // Note2 Ochre (#8F6300)
-        "hoa-don": 0,   // Note0 Teal (#12758F)
-        "suc-khoe": 3,  // Note3 Forest Green (#2F7A4B)
-        "giai-tri": 6,  // Note6 Plum (#6B4BA3)
-        "hoc-tap": 0,   // Note0 Teal (#12758F)
-        "gia-dinh": 1,  // Note1 Terracotta (#A8452F)
-        "dau-tu": 3,    // Note3 Forest Green (#2F7A4B)
-        "khac-chi": 7,  // Note7 Olive (#5A6628)
-        // Incoming
-        "luong": 3,     // Note3 Forest Green (#2F7A4B)
-        "thuong": 2,    // Note2 Ochre (#8F6300)
-        "ban-hang": 0,  // Note0 Teal (#12758F)
-        "hoan-tien": 5, // Note5 Cobalt Blue (#3557A8)
-        "khac-thu": 7   // Note7 Olive (#5A6628)
-    ]
-
     static func colorIndex(for categoryID: String) -> Int {
-        if let fixed = fixedColorIndices[categoryID] {
-            return fixed
-        }
-        return categoryID.utf8.reduce(0) { ($0 + Int($1)) % LedgerColors.noteCount }
+        categoryID.utf8.reduce(0) { ($0 + Int($1)) % LedgerColors.noteCount }
     }
 
     static func barColor(for categoryID: String?) -> Color {
@@ -143,6 +127,6 @@ struct CategoryIcon: View {
         if let explicit, !explicit.isEmpty {
             return explicit
         }
-        return categoryID == nil ? "circle.dashed" : "tag"
+        return categoryID == nil ? "ellipsis" : "tag"
     }
 }

@@ -123,6 +123,31 @@ public enum Report {
                               reviewCount: reviews, duplicateCount: duplicates)
     }
 
+    public static func dailyBuckets<ID>(_ items: [LedgerItem<ID>], month start: Date,
+                                        calendar: Calendar) -> [ReportBucket] {
+        let monthStart = Ledger.month(of: start, calendar: calendar)
+        let end = shift(monthStart, by: 1, period: .month, calendar: calendar)
+        var ranges: [Range<Date>] = []
+        var cursor = monthStart
+        while cursor < end {
+            let next = calendar.date(byAdding: .day, value: 1, to: cursor) ?? end
+            let boundary = next > cursor ? min(next, end) : end
+            ranges.append(cursor..<boundary)
+            cursor = boundary
+        }
+        var parts = Array(repeating: Totals(), count: ranges.count)
+        for item in items where item.date >= monthStart && item.date < end {
+            guard item.countsInTotals, let amount = item.amount, let direction = item.direction else { continue }
+            if let index = ranges.firstIndex(where: { $0.contains(item.date) }) {
+                parts[index].add(amount, direction)
+            }
+        }
+        return zip(ranges, parts).map { range, part in
+            ReportBucket(start: range.lowerBound, end: range.upperBound,
+                         incoming: part.incoming, outgoing: part.outgoing)
+        }
+    }
+
     public static func largestOutgoing<ID>(_ items: [LedgerItem<ID>], from start: Date,
                                            to end: Date, limit: Int) -> [ID] {
         guard limit > 0 else { return [] }

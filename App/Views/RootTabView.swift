@@ -7,6 +7,7 @@ enum AppTab: Hashable {
     case transactions
     case credits
     case report
+    case quickEntry
 }
 
 struct RootTabView: View {
@@ -16,6 +17,19 @@ struct RootTabView: View {
     @State private var quickEntryRouter = QuickEntryRouter.shared
     private var creditReminders: CreditReminders { CreditReminders.shared }
 
+    private var tabSelection: Binding<AppTab> {
+        Binding(
+            get: { selectedTab },
+            set: { newValue in
+                if newValue == .quickEntry {
+                    QuickEntryRouter.shared.openNew()
+                } else {
+                    selectedTab = newValue
+                }
+            }
+        )
+    }
+
     private var hasUndoError: Binding<Bool> {
         Binding(
             get: { quickEntryRouter.undoErrorMessage != nil },
@@ -24,7 +38,7 @@ struct RootTabView: View {
     }
 
     var body: some View {
-        TabView(selection: $selectedTab) {
+        TabView(selection: tabSelection) {
             Tab(value: AppTab.wallet) {
                 WalletView()
             } label: {
@@ -47,6 +61,12 @@ struct RootTabView: View {
                 ReportView()
             } label: {
                 tabLabel("Báo cáo", symbol: "chart.bar")
+            }
+
+            Tab(value: AppTab.quickEntry, role: .search) {
+                Color.clear
+            } label: {
+                tabLabel("Nhập giao dịch", symbol: "plus")
             }
         }
         .savedEntryToast(router: quickEntryRouter)
@@ -148,7 +168,7 @@ private struct SavedEntryToastOverlay: ViewModifier {
                             onUndo: { router.undoSavedToast(in: context) },
                             onDismiss: { router.dismissSavedToast() }
                         )
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, 20)
                         .padding(.top, 8)
                         .transition(toastTransition)
                         .zIndex(1)
@@ -207,17 +227,16 @@ private struct SavedEntryToastBar: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            LedgerColors.pocket,
-            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            LedgerColors.action,
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
         )
-        .shadow(color: LedgerColors.pocketShadow, radius: 10, x: 0, y: 4)
     }
 
     private var messageText: some View {
         Text(verbatim: message)
             .font(AppFont.labelStrong)
             .monospacedDigit()
-            .foregroundStyle(LedgerColors.onPocket)
+            .foregroundStyle(LedgerColors.onAccent)
             .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
             .minimumScaleFactor(0.85)
             .accessibilityLabel(LedgerFormat.spoken(message))
@@ -227,11 +246,11 @@ private struct SavedEntryToastBar: View {
         Button(action: onUndo) {
             Text("Hoàn tác")
                 .font(AppFont.labelStrong)
-                .foregroundStyle(LedgerColors.onPocket)
+                .foregroundStyle(LedgerColors.onAccent)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
                 .background(
-                    LedgerColors.onPocket.opacity(0.18),
+                    LedgerColors.onAccent.opacity(0.16),
                     in: Capsule()
                 )
                 .frame(minWidth: 44, minHeight: 44)
@@ -244,7 +263,7 @@ private struct SavedEntryToastBar: View {
         Button(action: onDismiss) {
             Image(systemName: "xmark")
                 .font(AppFont.labelStrong)
-                .foregroundStyle(LedgerColors.pocketSecondary)
+                .foregroundStyle(LedgerColors.onAccent.opacity(0.75))
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }

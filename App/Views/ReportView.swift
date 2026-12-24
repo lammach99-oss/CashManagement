@@ -7,6 +7,8 @@ import UIKit
 struct ReportView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var snapshots: [NoticeSnapshot] = []
     @State private var outgoingCategories: [SpendingCategory] = []
@@ -22,6 +24,7 @@ struct ReportView: View {
     #endif
 
     private var sheetSync: SheetSync { SheetSync.shared }
+    private var privacy: Privacy { Privacy.shared }
 
     private var hasError: Binding<Bool> {
         Binding(
@@ -45,6 +48,9 @@ struct ReportView: View {
         let isRunningPeriod = effectiveStart == currentStart
         let ledgerItems = snapshots.map(\.ledgerItem)
         let report = Report.make(ledgerItems, period: period, start: effectiveStart, calendar: calendar)
+        let chartBuckets: [ReportBucket] = period == .month
+            ? Report.dailyBuckets(ledgerItems, month: effectiveStart, calendar: calendar)
+            : report.buckets
         let hasCountedItems = snapshots.contains {
             $0.isCounted && $0.receivedAt >= report.start && $0.receivedAt < report.end
         }
@@ -66,62 +72,64 @@ struct ReportView: View {
         let earliestMonthStart = oldestDate.map {
             min(Report.start(of: .month, containing: $0, calendar: calendar), currentMonthStart)
         } ?? currentMonthStart
+        let periodBinding = Binding<ReportPeriod>(
+            get: { period },
+            set: { newPeriod in
+                selectPeriod(newPeriod, from: effectiveStart, calendar: calendar)
+            }
+        )
 
         NavigationStack(path: $navigationPath) {
             ScrollViewReader { scrollProxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        WalletSegmentedControl(
-                            options: ReportPeriod.allCases,
-                            selection: period,
-                            title: Self.periodTitle
-                        ) { newPeriod in
-                            selectPeriod(newPeriod, from: effectiveStart, calendar: calendar)
-                        }
-
-                        ReportPeriodRow(
-                            title: periodTitle,
-                            period: period,
-                            canGoPrevious: effectiveStart > earliestStart,
-                            canGoNext: effectiveStart < currentStart,
-                            onPrevious: {
-                                let previous = Report.shift(effectiveStart, by: -1, period: period, calendar: calendar)
-                                periodStart = max(previous, earliestStart)
-                            },
-                            onNext: {
-                                let next = Report.shift(effectiveStart, by: 1, period: period, calendar: calendar)
-                                periodStart = next >= currentStart ? nil : next
+                    VStack(alignment: .leading, spacing: 20) {
+                        Picker("Kỳ báo cáo", selection: periodBinding) {
+                            ForEach(ReportPeriod.allCases, id: \.self) { option in
+                                Text(Self.periodTitle(for: option)).tag(option)
                             }
-                        )
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
 
-                        ReportPocketCard(
-                            report: report,
-                            period: period,
-                            effectiveStart: effectiveStart,
-                            previousStart: previousStart,
-                            isRunningPeriod: isRunningPeriod,
-                            calendar: calendar
-                        )
-
-                        if hasCountedItems {
-                            ReportChartCard(
-                                buckets: report.buckets,
+                        VStack(alignment: .leading, spacing: 6) {
+                            ReportPeriodRow(
+                                title: periodTitle,
                                 period: period,
-                                calendar: calendar,
-                                chartKey: "\(period.rawValue)-\(effectiveStart.timeIntervalSinceReferenceDate)"
-                            )
-
-                            ReportTableCard(
-                                buckets: report.buckets,
-                                period: period,
-                                calendar: calendar,
-                                canSelectBucket: { bucket in
-                                    bucket.start >= earliestMonthStart && bucket.start <= currentMonthStart
+                                canGoPrevious: effectiveStart > earliestStart,
+                                canGoNext: effectiveStart < currentStart,
+                                onPrevious: {
+                                    let previous = Report.shift(effectiveStart, by: -1, period: period, calendar: calendar)
+                                    periodStart = max(previous, earliestStart)
                                 },
-                                onSelectBucket: { bucket in
-                                    openMonth(bucket, currentMonthStart: currentMonthStart, calendar: calendar)
+                                onNext: {
+                                    let next = Report.shift(effectiveStart, by: 1, period: period, calendar: calendar)
+                                    periodStart = next >= currentStart ? nil : next
                                 }
                             )
+
+                            heroSpendingSummary(
+                                report: report,
+                                effectiveStart: effectiveStart,
+                                previousStart: previousStart,
+                                isRunningPeriod: isRunningPeriod,
+                                calendar: calendar
+                            )
+                        }
+
+                        if hasCountedItems {
+                            VStack(alignment: .leading, spacing: 14) {
+                                ReportChartCard(
+                                    buckets: chartBuckets,
+                                    period: period,
+                                    calendar: calendar,
+                                    chartKey: "\(period.rawValue)-\(effectiveStart.timeIntervalSinceReferenceDate)"
+                                )
+
+                                ReportFlowColumns(
+                                    incoming: report.incoming,
+                                    net: report.net
+                                )
+                            }
 
                             if !categoryRows.isEmpty {
                                 ReportCategoryCard(
@@ -145,23 +153,29 @@ struct ReportView: View {
                             }
 
                             if !topExpenses.isEmpty {
-                                ReportTopExpensesCard(
+                                ReportTopExpensesSection(
                                     snapshots: topExpenses,
                                     calendar: calendar
                                 )
                             }
+
+                            ReportTableCard(
+                                buckets: report.buckets,
+                                period: period,
+                                calendar: calendar,
+                                canSelectBucket: { bucket in
+                                    bucket.start >= earliestMonthStart && bucket.start <= currentMonthStart
+                                },
+                                onSelectBucket: { bucket in
+                                    openMonth(bucket, currentMonthStart: currentMonthStart, calendar: calendar)
+                                }
+                            )
                         } else {
                             Text("Không có giao dịch trong kỳ này.")
                                 .font(AppFont.label)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                                .frame(maxWidth: .infinity)
-                                .padding(.horizontal, 20)
-                                .padding(.vertical, 32)
-                                .background(
-                                    LedgerColors.surface,
-                                    in: RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                )
+                                .foregroundStyle(LedgerColors.secondaryText)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 16)
                         }
 
                         if let footer = LedgerFormat.exclusionFooter(
@@ -170,14 +184,13 @@ struct ReportView: View {
                         ) {
                             Text(footer)
                                 .font(AppFont.label)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(LedgerColors.secondaryText)
                                 .fixedSize(horizontal: false, vertical: true)
-                                .padding(.horizontal, 4)
                         }
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 20)
                     .padding(.top, 8)
-                    .padding(.bottom, 24)
+                    .padding(.bottom, 28)
                 }
                 .onAppear {
                     reload()
@@ -191,7 +204,7 @@ struct ReportView: View {
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    sheetToolbarButton
+                    reportMenuButton
                 }
             }
             .navigationDestination(for: ReportDestination.self) { destination in
@@ -239,33 +252,91 @@ struct ReportView: View {
         }
     }
 
-    private var sheetToolbarButton: some View {
+    private func heroSpendingSummary(
+        report: CashFlowReport,
+        effectiveStart: Date,
+        previousStart: Date,
+        isRunningPeriod: Bool,
+        calendar: Calendar
+    ) -> some View {
+        let outgoingText = LedgerFormat.displayAmount(report.outgoing)
+        return VStack(alignment: .leading, spacing: 4) {
+            AmountText(value: outgoingText, smallerCurrency: true)
+                .font(AppFont.hero)
+                .foregroundStyle(.primary)
+                .contentTransition(reduceMotion ? .identity : .numericText())
+                .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: report.outgoing)
+                .accessibilityLabel("Tiền ra, \(LedgerFormat.spoken(outgoingText))")
+
+            if let previousOutgoing = report.previousOutgoing {
+                let comparison = LedgerFormat.spendingComparison(
+                    outgoing: report.outgoing,
+                    previousOutgoing: previousOutgoing,
+                    previousStart: previousStart,
+                    currentStart: effectiveStart,
+                    period: period,
+                    isRunningPeriod: isRunningPeriod,
+                    calendar: calendar
+                )
+                Text(verbatim: comparison)
+                    .font(AppFont.label)
+                    .monospacedDigit()
+                    .foregroundStyle(LedgerColors.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(LedgerFormat.spoken(comparison))
+            } else {
+                Text("Đã chi")
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.secondaryText)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var reportMenuButton: some View {
         let isFailed: Bool
         if case .failed = sheetSync.status {
             isFailed = true
         } else {
             isFailed = false
         }
-        return Button {
-            showingSheetSync = true
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "tablecells")
-                    .overlay(alignment: .topTrailing) {
-                        if isFailed {
-                            Circle()
-                                .fill(LedgerColors.attention)
-                                .frame(width: 8, height: 8)
-                                .offset(x: 3, y: -3)
-                                .accessibilityHidden(true)
-                        }
-                    }
-                Text("Google Sheet")
-                    .font(AppFont.labelStrong)
+        let hides = LedgerFormat.hidesAmounts
+
+        return Menu {
+            Button {
+                showingSheetSync = true
+            } label: {
+                Label(
+                    isFailed ? "Google Sheet (Lỗi đồng bộ)" : "Google Sheet",
+                    systemImage: "tablecells"
+                )
             }
+
+            Button {
+                #if DEBUG
+                if DemoScreen.current != nil { return }
+                #endif
+                privacy.hidesAmounts.toggle()
+            } label: {
+                Label(
+                    hides ? "Hiện số tiền" : "Che số tiền",
+                    systemImage: hides ? "eye" : "eye.slash"
+                )
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .overlay(alignment: .topTrailing) {
+                    if isFailed {
+                        Circle()
+                            .fill(LedgerColors.attention)
+                            .frame(width: 7, height: 7)
+                            .offset(x: 4, y: -4)
+                            .accessibilityHidden(true)
+                    }
+                }
         }
-        .accessibilityLabel("Google Sheet")
-        .accessibilityValue(isFailed ? "Lỗi đồng bộ" : "")
+        .accessibilityLabel("Tùy chọn báo cáo")
+        .accessibilityValue(isFailed ? "Google Sheet lỗi đồng bộ" : "")
     }
 
     private func resolvedStart(
@@ -335,7 +406,7 @@ struct ReportView: View {
             return ReportCategoryRow(
                 categoryID: nil,
                 name: "Chưa phân loại",
-                symbol: "circle.dashed",
+                symbol: "ellipsis",
                 amount: total.amount,
                 percent: total.percent
             )
@@ -438,11 +509,18 @@ private struct ReportPeriodRow: View {
     let onNext: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
+            Text(verbatim: title)
+                .font(AppFont.sectionHeading)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
+
             Button(action: onPrevious) {
                 Image(systemName: "chevron.left")
-                    .font(AppFont.strong)
-                    .foregroundStyle(canGoPrevious ? Color.primary : Color.secondary.opacity(0.35))
+                    .font(AppFont.labelStrong)
+                    .foregroundStyle(canGoPrevious ? Color.primary : LedgerColors.mutedDay)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
@@ -450,18 +528,10 @@ private struct ReportPeriodRow: View {
             .disabled(!canGoPrevious)
             .accessibilityLabel(previousLabel)
 
-            Text(verbatim: title)
-                .font(AppFont.strong)
-                .foregroundStyle(.primary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity)
-                .accessibilityAddTraits(.isHeader)
-
             Button(action: onNext) {
                 Image(systemName: "chevron.right")
-                    .font(AppFont.strong)
-                    .foregroundStyle(canGoNext ? Color.primary : Color.secondary.opacity(0.35))
+                    .font(AppFont.labelStrong)
+                    .foregroundStyle(canGoNext ? Color.primary : LedgerColors.mutedDay)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
@@ -469,7 +539,7 @@ private struct ReportPeriodRow: View {
             .disabled(!canGoNext)
             .accessibilityLabel(nextLabel)
         }
-        .padding(.vertical, -4)
+        .padding(.vertical, -8)
     }
 
     private var previousLabel: String {
@@ -489,83 +559,43 @@ private struct ReportPeriodRow: View {
     }
 }
 
-private struct ReportPocketCard: View {
+private struct ReportFlowColumns: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    let report: CashFlowReport
-    let period: ReportPeriod
-    let effectiveStart: Date
-    let previousStart: Date
-    let isRunningPeriod: Bool
-    let calendar: Calendar
+    let incoming: Int64
+    let net: Int64
 
     var body: some View {
-        PocketContainer(showsShadow: false, horizontalPadding: 20, verticalPadding: 22) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .top, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Chênh lệch")
-                            .font(AppFont.labelMedium)
-                            .foregroundStyle(LedgerColors.pocketSecondary)
-
-                        AmountText(value: LedgerFormat.netAmount(report.net))
-                            .font(AppFont.hero)
-                            .foregroundStyle(LedgerColors.onPocket)
-                            .contentTransition(reduceMotion ? .identity : .numericText())
-                            .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: report.net)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityElement(children: .combine)
-
-                    PrivacyEyeButton()
-                        .padding(.top, -8)
-                        .padding(.trailing, -10)
-                }
-
-                flowFigures
-                    .padding(.top, 18)
-
-                if let previousOutgoing = report.previousOutgoing {
-                    let comparison = LedgerFormat.spendingComparison(
-                        outgoing: report.outgoing,
-                        previousOutgoing: previousOutgoing,
-                        previousStart: previousStart,
-                        currentStart: effectiveStart,
-                        period: period,
-                        isRunningPeriod: isRunningPeriod,
-                        calendar: calendar
-                    )
-                    Text(verbatim: comparison)
-                        .font(AppFont.label)
-                        .foregroundStyle(LedgerColors.pocketSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 14)
-                        .accessibilityLabel(LedgerFormat.spoken(comparison))
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var flowFigures: some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 12) {
-                incomingColumn
-                outgoingColumn
-            }
-        } else {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 16) {
-                    incomingColumn
-                    Spacer(minLength: 12)
-                    outgoingColumn
-                }
+        VStack(spacing: 0) {
+            if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 12) {
                     incomingColumn
-                    outgoingColumn
+                    Rectangle()
+                        .fill(LedgerColors.separator)
+                        .frame(height: 0.5)
+                    netColumn
                 }
+                .padding(.vertical, 12)
+            } else {
+                HStack(alignment: .top, spacing: 0) {
+                    incomingColumn
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.trailing, 12)
+
+                    Rectangle()
+                        .fill(LedgerColors.separator)
+                        .frame(width: 0.5)
+
+                    netColumn
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, 16)
+                }
+                .padding(.vertical, 10)
             }
+
+            Rectangle()
+                .fill(LedgerColors.separator)
+                .frame(height: 0.5)
         }
     }
 
@@ -573,40 +603,39 @@ private struct ReportPocketCard: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Tiền vào")
                 .font(AppFont.label)
-                .foregroundStyle(LedgerColors.pocketSecondary)
-            AmountText(value: LedgerFormat.displayAmount(report.incoming))
-                .font(AppFont.strong)
-                .foregroundStyle(report.incoming > 0 ? LedgerColors.pocketMoneyIn : LedgerColors.pocketSecondary)
+                .foregroundStyle(LedgerColors.secondaryText)
+            AmountText(value: LedgerFormat.displayPlainAmount(incoming))
+                .font(AppFont.heading)
+                .foregroundStyle(incoming > 0 ? LedgerColors.moneyIn : LedgerColors.secondaryText)
         }
         .accessibilityElement(children: .combine)
     }
 
-    private var outgoingColumn: some View {
+    private var netColumn: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Tiền ra")
+            Text("Còn lại")
                 .font(AppFont.label)
-                .foregroundStyle(LedgerColors.pocketSecondary)
-            AmountText(value: LedgerFormat.displayAmount(report.outgoing))
-                .font(AppFont.strong)
-                .foregroundStyle(report.outgoing > 0 ? LedgerColors.pocketMoneyOut : LedgerColors.pocketSecondary)
+                .foregroundStyle(LedgerColors.secondaryText)
+            AmountText(value: LedgerFormat.netPlainAmount(net))
+                .font(AppFont.heading)
+                .foregroundStyle(net < 0 ? LedgerColors.moneyOut : .primary)
         }
         .accessibilityElement(children: .combine)
     }
 }
 
-private struct ReportTopExpensesCard: View {
+private struct ReportTopExpensesSection: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @ScaledMetric(relativeTo: .callout) private var badgeSize: CGFloat = 32
+    @ScaledMetric(relativeTo: .callout) private var badgeSize: CGFloat = 24
 
     let snapshots: [NoticeSnapshot]
     let calendar: Calendar
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Khoản chi lớn nhất")
-                .font(AppFont.labelStrong)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 4)
+            Text("Khoản lớn nhất")
+                .font(AppFont.sectionHeading)
+                .foregroundStyle(.primary)
                 .accessibilityAddTraits(.isHeader)
 
             VStack(spacing: 0) {
@@ -616,26 +645,24 @@ private struct ReportTopExpensesCard: View {
                             TransactionRow(snapshot: snapshot, calendar: calendar, showsDate: true)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Image(systemName: "chevron.right")
-                                .font(AppFont.labelStrong)
+                                .font(AppFont.caption)
                                 .foregroundStyle(.tertiary)
                                 .accessibilityHidden(true)
                         }
-                        .padding(.horizontal, 16)
                         .padding(.vertical, 10)
+                        .frame(minHeight: 44)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
 
                     if index < snapshots.count - 1 {
-                        Divider()
-                            .padding(.leading, dynamicTypeSize.isAccessibilitySize ? 16 : 16 + badgeSize + 12)
+                        Rectangle()
+                            .fill(LedgerColors.separator)
+                            .frame(height: 0.5)
+                            .padding(.leading, dynamicTypeSize.isAccessibilitySize ? 0 : badgeSize + 12)
                     }
                 }
             }
-            .background(
-                LedgerColors.surface,
-                in: RoundedRectangle(cornerRadius: 20, style: .continuous)
-            )
         }
     }
 }

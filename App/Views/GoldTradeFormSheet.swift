@@ -111,52 +111,53 @@ struct GoldTradeFormSheet: View {
         NavigationStack {
             VStack(spacing: 0) {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 16) {
                         if showsFirstTradeBanner, let typedCardChi {
                             firstTradeBanner(typedChi: typedCardChi)
                         }
 
-                        WalletSegmentedControl(
-                            options: [true, false],
-                            selection: isBuy,
-                            title: { $0 ? "Mua" : "Bán" }
-                        ) { newIsBuy in
-                            guard newIsBuy != isBuy else { return }
-                            isBuy = newIsBuy
+                        Picker("Loại giao dịch", selection: $isBuy) {
+                            Text("Mua").tag(true)
+                            Text("Bán").tag(false)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .onChange(of: isBuy) { _, _ in
                             storeError = nil
                             updateSuggestedPrice(replaceFieldIfSuggested: true)
                         }
 
-                        WalletSegmentedControl(
-                            options: GoldKind.allCases,
-                            selection: kind,
-                            title: LedgerFormat.goldKindName
-                        ) { newKind in
-                            guard newKind != kind else { return }
-                            kind = newKind
+                        Picker("Loại vàng", selection: $kind) {
+                            ForEach(GoldKind.allCases, id: \.self) { item in
+                                Text(LedgerFormat.goldKindName(item)).tag(item)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .onChange(of: kind) { _, _ in
                             storeError = nil
                             updateSuggestedPrice(replaceFieldIfSuggested: true)
                         }
 
-                        quantityAndPriceCard
+                        quantityAndPriceSection
 
                         if let storeError {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                Image(systemName: "exclamationmark.circle.fill")
+                                Image(systemName: "exclamationmark.circle")
+                                    .symbolVariant(.none)
                                     .accessibilityHidden(true)
                                 Text(verbatim: storeError)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             .font(AppFont.labelMedium)
                             .foregroundStyle(LedgerColors.moneyOut)
-                            .padding(.horizontal, 4)
                         }
 
-                        totalCard
+                        totalRow
 
-                        dateAndNoteCard
+                        dateAndNoteSection
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 20)
                     .padding(.top, 12)
                     .padding(.bottom, 16)
                 }
@@ -164,7 +165,7 @@ struct GoldTradeFormSheet: View {
                 .scrollDismissesKeyboard(.interactively)
 
                 saveButton
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 20)
                     .padding(.top, 8)
                     .padding(.bottom, 16)
             }
@@ -193,17 +194,10 @@ struct GoldTradeFormSheet: View {
 
     private func firstTradeBanner(typedChi: Decimal) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "info.circle.fill")
-                    .font(AppFont.body)
-                    .foregroundStyle(LedgerColors.accent)
-                    .accessibilityHidden(true)
-
-                Text("Sau khi lưu, số chỉ trên thẻ Vàng sẽ lấy từ sổ này. Hãy nhập cả số vàng đang có.")
-                    .font(AppFont.label)
-                    .foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Text("Sau khi lưu, số chỉ trên thẻ Vàng sẽ lấy từ sổ này. Hãy nhập cả số vàng đang có.")
+                .font(AppFont.label)
+                .foregroundStyle(LedgerColors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
 
             Button {
                 chiText = Quantity.text(typedChi)
@@ -214,42 +208,45 @@ struct GoldTradeFormSheet: View {
                     : "Điền sẵn \(Quantity.text(typedChi)) chỉ"
                 Text(verbatim: buttonLabel)
                     .font(AppFont.labelStrong)
-                    .foregroundStyle(LedgerColors.accent)
-                    .padding(.horizontal, 12)
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 14)
                     .padding(.vertical, 8)
+                    .frame(minHeight: 36)
                     .background(
-                        LedgerColors.accent.opacity(0.12),
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        LedgerColors.controlFill,
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                     )
                     .accessibilityLabel(LedgerFormat.spoken(buttonLabel))
             }
-            .buttonStyle(TactilePressStyle(pressedScale: 0.97, pressedOpacity: 0.88))
+            .buttonStyle(.plain)
+
+            Rectangle()
+                .fill(LedgerColors.separator)
+                .frame(height: 0.5)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-        )
     }
 
-    private var quantityAndPriceCard: some View {
+    private var quantityAndPriceSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
                 chiInputRow
                 Text("1 lượng = 10 chỉ")
                     .font(AppFont.label)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LedgerColors.secondaryText)
             }
 
-            Divider()
+            Rectangle()
+                .fill(LedgerColors.separator)
+                .frame(height: 0.5)
 
             VStack(alignment: .leading, spacing: 6) {
                 priceInputRow
 
                 if let priceError {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Image(systemName: "exclamationmark.circle.fill")
+                        Image(systemName: "exclamationmark.circle")
+                            .symbolVariant(.none)
                             .accessibilityHidden(true)
                         Text(verbatim: priceError)
                             .fixedSize(horizontal: false, vertical: true)
@@ -263,7 +260,7 @@ struct GoldTradeFormSheet: View {
                          ? "Đang điền theo giá tiệm bán ra gần nhất."
                          : "Đang điền theo giá tiệm mua vào gần nhất.")
                         .font(AppFont.label)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LedgerColors.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 } else if let suggestedPrice, parsedPrice != suggestedPrice {
                     Button {
@@ -273,17 +270,17 @@ struct GoldTradeFormSheet: View {
                     } label: {
                         Text(verbatim: "Dùng giá tiệm (\(LedgerFormat.unsignedAmount(suggestedPrice)))")
                             .font(AppFont.labelStrong)
-                            .foregroundStyle(LedgerColors.accent)
+                            .foregroundStyle(.primary)
+                            .frame(minHeight: 44, alignment: .leading)
                     }
                     .buttonStyle(.plain)
                 }
             }
+
+            Rectangle()
+                .fill(LedgerColors.separator)
+                .frame(height: 0.5)
         }
-        .padding(16)
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-        )
     }
 
     @ViewBuilder
@@ -291,14 +288,14 @@ struct GoldTradeFormSheet: View {
         if dynamicTypeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Số chỉ")
-                    .font(AppFont.strong)
+                    .font(AppFont.rowTitle)
                     .foregroundStyle(.primary)
                 chiTextField(alignment: .leading)
             }
         } else {
             HStack(spacing: 12) {
                 Text("Số chỉ")
-                    .font(AppFont.strong)
+                    .font(AppFont.rowTitle)
                     .foregroundStyle(.primary)
                 Spacer(minLength: 8)
                 chiTextField(alignment: .trailing)
@@ -317,8 +314,8 @@ struct GoldTradeFormSheet: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .background(
-                LedgerColors.canvas,
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                LedgerColors.controlFill,
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
             .accessibilityLabel("Số chỉ")
             .onChange(of: chiText) { _, _ in
@@ -331,14 +328,14 @@ struct GoldTradeFormSheet: View {
         if dynamicTypeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Giá mỗi chỉ")
-                    .font(AppFont.strong)
+                    .font(AppFont.rowTitle)
                     .foregroundStyle(.primary)
                 priceTextField(alignment: .leading)
             }
         } else {
             HStack(spacing: 12) {
                 Text("Giá mỗi chỉ")
-                    .font(AppFont.strong)
+                    .font(AppFont.rowTitle)
                     .foregroundStyle(.primary)
                 Spacer(minLength: 8)
                 priceTextField(alignment: .trailing)
@@ -357,8 +354,8 @@ struct GoldTradeFormSheet: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .background(
-                LedgerColors.canvas,
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                LedgerColors.controlFill,
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
             .accessibilityLabel("Giá mỗi chỉ")
             .onChange(of: priceText) { _, newValue in
@@ -394,45 +391,46 @@ struct GoldTradeFormSheet: View {
             }
     }
 
-    private var totalCard: some View {
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Thành tiền")
-                        .font(AppFont.label)
-                        .foregroundStyle(.secondary)
-                    AmountText(value: liveTotal.map(LedgerFormat.unsignedAmount) ?? "\u{2013}")
-                        .font(AppFont.subtotal)
-                        .foregroundStyle(liveTotal == nil ? .secondary : .primary)
-                }
-            } else {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text("Thành tiền")
-                        .font(AppFont.strong)
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 8)
-                    AmountText(value: liveTotal.map(LedgerFormat.unsignedAmount) ?? "\u{2013}")
-                        .font(AppFont.subtotal)
-                        .foregroundStyle(liveTotal == nil ? .secondary : .primary)
+    private var totalRow: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Thành tiền")
+                            .font(AppFont.label)
+                            .foregroundStyle(LedgerColors.secondaryText)
+                        AmountText(value: liveTotal.map(LedgerFormat.unsignedAmount) ?? "\u{2013}")
+                            .font(AppFont.subtotal)
+                            .foregroundStyle(liveTotal == nil ? LedgerColors.secondaryText : .primary)
+                    }
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text("Thành tiền")
+                            .font(AppFont.rowTitle)
+                            .foregroundStyle(LedgerColors.secondaryText)
+                        Spacer(minLength: 8)
+                        AmountText(value: liveTotal.map(LedgerFormat.unsignedAmount) ?? "\u{2013}")
+                            .font(AppFont.subtotal)
+                            .foregroundStyle(liveTotal == nil ? LedgerColors.secondaryText : .primary)
+                    }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+
+            Rectangle()
+                .fill(LedgerColors.separator)
+                .frame(height: 0.5)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-        )
-        .accessibilityElement(children: .combine)
     }
 
-    private var dateAndNoteCard: some View {
+    private var dateAndNoteSection: some View {
         let upperBound = max(maxDate, date)
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 14) {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Ngày")
-                        .font(AppFont.strong)
+                        .font(AppFont.rowTitle)
                         .foregroundStyle(.primary)
                     DatePicker(
                         "Ngày",
@@ -446,7 +444,7 @@ struct GoldTradeFormSheet: View {
             } else {
                 HStack(spacing: 12) {
                     Text("Ngày")
-                        .font(AppFont.strong)
+                        .font(AppFont.rowTitle)
                         .foregroundStyle(.primary)
                     Spacer(minLength: 8)
                     DatePicker(
@@ -460,26 +458,29 @@ struct GoldTradeFormSheet: View {
                 }
             }
 
-            Divider()
+            Rectangle()
+                .fill(LedgerColors.separator)
+                .frame(height: 0.5)
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Ghi chú")
-                    .font(AppFont.labelStrong)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.secondaryText)
                 TextField("Ví dụ: Vàng đã có, tiệm mua…", text: $note)
                     .font(AppFont.body)
                     .focused($focusedField, equals: .note)
                     .submitLabel(.done)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(
+                        LedgerColors.controlFill,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
                     .onSubmit {
                         focusedField = nil
                     }
             }
         }
-        .padding(16)
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-        )
         .environment(\.calendar, Prices.calendar)
         .environment(\.timeZone, Prices.calendar.timeZone)
         .onChange(of: date) { _, _ in
@@ -494,10 +495,10 @@ struct GoldTradeFormSheet: View {
             Text("Lưu")
                 .font(AppFont.strong)
                 .foregroundStyle(LedgerColors.onAccent)
-                .frame(maxWidth: .infinity, minHeight: 54, maxHeight: 54)
+                .frame(maxWidth: .infinity, minHeight: 52, maxHeight: 52)
                 .background(
-                    canSave ? LedgerColors.action : LedgerColors.action.opacity(0.45),
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    canSave ? LedgerColors.action : LedgerColors.action.opacity(0.4),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                 )
         }
         .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
