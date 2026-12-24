@@ -70,11 +70,16 @@ enum NoticeStore {
         let container = try ModelContainer(for: schema, configurations: [config])
         let context = container.mainContext
         context.autosaveEnabled = false
-        // Seed groups once for parsed notices from releases that only stored a duplicate flag.
-        let legacy = try context.fetch(FetchDescriptor<StoredNotice>(predicate: #Predicate {
-            $0.processed && !$0.isManual && $0.reviewReason == nil && $0.repeatGroup == nil
+        // Seed arrival times and merge old groups once, including existing manual matches.
+        var legacy = FetchDescriptor<StoredNotice>(predicate: #Predicate {
+            $0.processed && !$0.isManual && $0.reviewReason == nil && ($0.arrivedAt == nil || $0.repeatGroup == nil)
+        })
+        legacy.fetchLimit = 1
+        guard try context.fetch(legacy).first != nil else { return container }
+        let parsed = try context.fetch(FetchDescriptor<StoredNotice>(predicate: #Predicate {
+            $0.processed && $0.reviewReason == nil
         }))
-        for (amount, rows) in Dictionary(grouping: legacy, by: \.amount) {
+        for (amount, rows) in Dictionary(grouping: parsed, by: \.amount) {
             guard let amount else { continue }
             for direction in Set(rows.compactMap(\.direction)) {
                 EntryStore.recount(amount, direction: direction, in: rows)

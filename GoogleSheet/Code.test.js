@@ -757,6 +757,39 @@ test('sorting while formatting a category prevents writing the old row', () => {
 });
 
 for (const name of ['Giao dịch', 'Vàng']) {
+  for (const action of ['delete', 'update']) {
+    test(name + ' stops ' + action + ' when the last record moves beyond the scan', () => {
+      const { sync, post, sheet } = setup();
+      const gold = goldBook();
+      sync({ notices: [notice('a', 80000)], gold });
+      const tab = sheet(name);
+      const ledger = name === 'Giao dịch';
+      const id = ledger ? 'a' : 'sale';
+      if (!ledger) {
+        tab.getRange(7, 1, 1, 9).setValues([tab.rows[2].slice(0, 9)]);
+        tab.getRange(3, 1, 1, 9).clearContent();
+      }
+      const last = tab.getLastRow();
+      const original = tab.rows[last - 1].slice(0, 9);
+      const range = tab.getRange.bind(tab);
+      tab.getRange = (r, c, h, w) => {
+        if (r === 2 && c === 1 && w === 9) {
+          tab.getRange = range;
+          range(last, 1, 1, 9).clearContent();
+          range(last + 2, 1, 1, 9).setValues([original]);
+        }
+        return range(r, c, h, w);
+      };
+      const remove = action === 'delete';
+      const deletedIDs = remove ? [id] : [];
+      const request = ledger ? { notices: remove ? [] : [notice(id, 70000)], deletedIDs } :
+        { gold: { ...gold, trades: remove ? [] : [{ ...gold.trades[1], note: 'updated' }], deletedIDs } };
+      assert.equal(post(request).code, 'busy');
+      assert.deepEqual(tab.rows[last + 1].slice(0, 9), original);
+      assert.equal(tab.rows.filter(row => row[0] === id).length, 1);
+    });
+  }
+
   test(name + ' preserves a manual row inserted at the append destination', () => {
     const { sync, post, sheet } = setup();
     const gold = goldBook();
@@ -770,6 +803,34 @@ for (const name of ['Giao dịch', 'Vàng']) {
     assert.equal(tab.rows[3][8], 'manual');
   });
 }
+
+test('a receipt moved into K7:L7 after layout validation survives the summary rewrite', () => {
+  const { sync, post, sheet } = setup();
+  const gold = goldBook();
+  sync({ gold });
+  const tab = sheet('Vàng');
+  const receipt = ['Biên nhận', 14814000];
+  tab.getRange(8, 11, 1, 2).setValues([receipt]);
+  interceptOnce(tab, 'getValues', (r, c) => r === 1 && c === 11, () => {
+    [tab.rows[6], tab.rows[7]] = [tab.rows[7], tab.rows[6]];
+  });
+  assert.equal(post({ gold }).code, 'busy');
+  assert.deepEqual(tab.rows[6].slice(10), receipt);
+  assert.equal(tab.rows[7][11], 234500);
+});
+
+test('clearing a validated gold summary mid-sync stops the rewrite', () => {
+  const { sync, post, sheet } = setup();
+  const gold = goldBook();
+  sync({ gold });
+  const tab = sheet('Vàng');
+  interceptOnce(tab, 'getValues', (r, c) => r === 1 && c === 11, () => {
+    tab.getRange(1, 11, 7, 2).clearContent();
+  });
+  assert.equal(post({ gold }).code, 'busy');
+  assert.ok(tab.getRange(1, 11, 7, 2).isBlank());
+  sync({ gold });
+});
 
 test('a sale sorted into the gold append row survives', () => {
   const { sync, post, sheet } = setup();

@@ -6,10 +6,10 @@ final class DuplicateRecountTests: XCTestCase {
     private func time(_ seconds: Double) -> Date { Date(timeIntervalSince1970: seconds) }
 
     private func bank(_ seconds: Double, body: String = "Số dư: VND 900", balance: Int64? = 900,
-                      group: String? = nil) -> DuplicateRule.Bank {
+                      group: String? = nil, arrivedAt: Date? = nil, countedByUser: Bool = false) -> DuplicateRule.Bank {
         let input = BankNotice(source: .techcombank, title: "- VND 123", subtitle: "", body: body,
                                receivedAt: time(seconds))
-        return DuplicateRule.Bank(input, balance: balance, group: group)
+        return DuplicateRule.Bank(input, balance: balance, group: group, arrivedAt: arrivedAt, countedByUser: countedByUser)
     }
 
     func testFourPaymentsRecountAfterDateAndAmountEdits() {
@@ -53,6 +53,77 @@ final class DuplicateRecountTests: XCTestCase {
                 rows = remaining.map { bank($0.receivedAt.timeIntervalSince1970, group: $0.group) }
             }
         }
+    }
+
+    func testAllProcessingOrdersWithInterleavedOverridesAndDeletions() {
+        struct Row {
+            let id: Int
+            var effective: Double
+            var history: Set<Int>
+            var group: String?
+            var counted = false
+        }
+        func arrival(_ id: Int) -> Double { Double(id) * 540 }
+
+        func check(_ rows: [Row], pending: Set<Int>, deleting: Int? = nil) {
+            let inputs = rows.map {
+                bank($0.effective, group: $0.group, arrivedAt: time(arrival($0.id)), countedByUser: $0.counted)
+            }
+            let free = DuplicateRule.recount(inputs, manual: [], deleting: deleting)
+            let matched = DuplicateRule.recount(inputs, manual: [time(-86_400)], deleting: deleting)
+            var live = [Row]()
+            for i in rows.indices where i != deleting {
+                var row = rows[i]
+                let peers = rows.indices.filter { $0 != deleting && row.history.contains(rows[$0].id) }
+                let first = peers.filter { !rows[$0].counted }.map { rows[$0].id }.min()
+                let original = first == row.id
+                let earliest = arrival(row.history.min()!)
+                let firstSurvivor = peers.map { rows[$0].id }.min() == row.id
+                let effective = original || firstSurvivor ? earliest : arrival(row.id)
+                XCTAssertEqual(free[i].receivedAt, time(effective))
+                XCTAssertEqual(matched[i].receivedAt, time(effective))
+                XCTAssertEqual(free[i].possibleDuplicate, !original && !row.counted)
+                XCTAssertEqual(matched[i].matchesEntry, original && earliest == 0)
+                XCTAssertEqual(matched[i].possibleDuplicate, !row.counted && (!original || earliest == 0))
+                for j in rows.indices where j != deleting {
+                    XCTAssertEqual(free[i].group == free[j].group, peers.contains(j))
+                }
+                row.group = free[i].group
+                row.effective = free[i].receivedAt.timeIntervalSince1970
+                live.append(row)
+            }
+
+            // Brute force: inspect every live neighbour. Keep deleted IDs in the history
+            // of surviving members, but never use a deleted neighbour to join a new row.
+            for id in pending {
+                var next = live
+                var history: Set<Int> = [id]
+                for row in live where abs(row.id - id) == 1 { history.formUnion(row.history) }
+                for i in live.indices where history.contains(live[i].id) { next[i].history = history }
+                next.append(Row(id: id, effective: arrival(id), history: history))
+                check(next, pending: pending.subtracting([id]))
+            }
+            for i in live.indices {
+                check(live, pending: pending, deleting: i)
+                if !live[i].counted {
+                    var next = live
+                    next[i].counted = true
+                    check(next, pending: pending)
+                }
+            }
+        }
+        check([], pending: [0, 1, 2])
+    }
+
+    func testLateBridgeJoinsStoredGroupsAndTransfersAnInheritedTime() {
+        let rows = [bank(1080, group: "late"), bank(0, group: "early", arrivedAt: time(540)),
+                    bank(1620, group: "late"), bank(2160, group: "other")]
+        let result = DuplicateRule.recount(rows, manual: [time(-86_400)], deleting: 1)
+        XCTAssertEqual(Set(result.map(\.group)).count, 1)
+        XCTAssertEqual(result[0].receivedAt, time(0))
+        XCTAssertTrue(result[0].matchesEntry)
+        XCTAssertTrue(result[2].possibleDuplicate)
+        XCTAssertTrue(result[3].possibleDuplicate)
     }
 
     func testSuccessorMatchesAtTheOriginalTimeBeforeALaterBankPayment() {

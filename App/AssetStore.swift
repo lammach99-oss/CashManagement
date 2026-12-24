@@ -152,8 +152,10 @@ enum AssetStore {
         let value = try PriceStore.shared.value(of: holdings.isEmpty ? previous : holdings, in: context)
         if holdings.isEmpty {
             asset.holdingsData = nil
-            asset.amount = value.amount ?? 0
-            asset.updatedAt = Date()
+            if let amount = value.amount {
+                asset.amount = amount
+                asset.updatedAt = Date()
+            }
         } else {
             asset.holdingsData = try JSONEncoder().encode(holdings)
         }

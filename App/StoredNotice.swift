@@ -10,6 +10,7 @@ final class StoredNotice {
     var subtitle: String
     var body: String
     var receivedAt: Date
+    var arrivedAt: Date?
 
     var processed = false
     var direction: String?
@@ -48,6 +49,7 @@ final class StoredNotice {
         subtitle = notice.subtitle
         body = notice.body
         receivedAt = notice.receivedAt
+        arrivedAt = notice.receivedAt
     }
 
     var input: BankNotice? {

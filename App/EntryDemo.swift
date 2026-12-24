@@ -60,6 +60,7 @@ enum EntryDemo {
         guard try EntryStore.newDraft(in: context).card == .asset(card.id) else { fatalError("Last card lost") }
         try checkWallet(card: card, in: context)
         try checkBank(in: context)
+        try checkOverride(in: context)
         try checkWindows(in: context)
         try checkCompletion(card: card, in: context)
         try checkGoldLink(in: context)
@@ -107,6 +108,7 @@ enum EntryDemo {
         guard try balance(bank.id, in: context) == 0 else { fatalError("Lost fallback after bank deletion") }
         try NoticeStore.delete(debit, in: context)
         guard try balance(bank.id, in: context) == 0 else { fatalError("Bank deletion created money") }
+        try checkPartialEdit(card: bank, in: context)
     }
 
     private static func checkWallet(card: AssetSnapshot, in context: ModelContext) throws {
@@ -149,8 +151,13 @@ enum EntryDemo {
             _ = try save(EntryDraft(amount: Portfolio.maximumAmount + 1), in: context)
             fatalError("Oversize entry accepted")
         } catch EntryError.amount {}
+        try checkPartialEdit(card: card, in: context)
+        try checkHoldings(card: card, in: context)
+    }
+
+    private static func checkPartialEdit(card: AssetSnapshot, in context: ModelContext) throws {
         try AssetStore.setAmount(30_000, id: card.id, in: context)
-        let partial = EntryDraft(amount: 50_000, card: .asset(card.id))
+        var partial = EntryDraft(amount: 50_000, card: .asset(card.id))
         guard try EntryStore.preview(partial, editing: nil, in: context) == .missing(20_000)
         else { fatalError("Wrong missing amount") }
         let confirmed = try EntryStore.warnings(for: partial, editing: nil, in: context)
@@ -158,16 +165,43 @@ enum EntryDemo {
         guard let partialRow = try NoticeSnapshotQueries.fetchRecord(id: id, in: context),
               partialRow.cardDelta == -30_000, try balance(card.id, in: context) == 0
         else { fatalError("Wrong partial debit") }
+        let entered = partialRow.enteredAt
+        partial.content = "Đã sửa"
+        guard try EntryStore.preview(partial, editing: id, in: context) == .remaining(0),
+              try EntryStore.warnings(for: partial, editing: id, in: context).isEmpty
+        else { fatalError("Memo edit repeated the overdraft warning") }
+        let credit = try save(EntryDraft(direction: .incoming, amount: 100_000, card: .asset(card.id)), in: context)
+        let correction = card.isAutomatic
+            ? try capture(.techcombank, title: "- VND 1", body: "Số dư: VND 500,000", in: context) : nil
+        guard try EntryStore.preview(partial, editing: id, in: context) == .remaining(card.isAutomatic ? 500_000 : 100_000)
+        else { fatalError("Memo edit changed preview") }
+        try EntryStore.save(partial, editing: id, accepting: [], in: context)
+        if let correction { try NoticeStore.delete(correction, in: context) }
+        guard partialRow.enteredAt == entered, partialRow.cardDelta == -30_000,
+              try balance(card.id, in: context) == 100_000 else { fatalError("Memo edit changed debit") }
+        try NoticeStore.delete(credit, in: context)
         try NoticeStore.delete(partialRow, in: context)
         guard try balance(card.id, in: context) == 30_000 else { fatalError("Partial debit created money") }
-        try AssetStore.setAmount(100_000, id: card.id, in: context)
-        let debit = try save(expense, in: context)
+    }
+
+    private static func checkHoldings(card: AssetSnapshot, in context: ModelContext) throws {
+        try AssetStore.setAmount(12_000_000, id: card.id, in: context)
+        let debit = try save(EntryDraft(amount: 80_000, card: .asset(card.id)), in: context)
+        guard let asset = debit.card else { fatalError("Lost card") }
+        let typedAt = asset.updatedAt
         try AssetStore.setHoldings([.gold(chi: 1)], id: card.id, in: context)
         try AssetStore.setHoldings([], id: card.id, in: context)
-        guard let asset = debit.card else { fatalError("Lost card") }
-        let frozen = asset.amount
+        guard asset.amount == 12_000_000, asset.updatedAt == typedAt,
+              try balance(card.id, in: context) == 11_920_000 else { fatalError("Missing quote erased manual state") }
+
+        let quote = StoredGoldDay(kind: .sjc, quote: GoldDay(day: Date(), buy: 150_000_000, sell: 151_000_000))
+        context.insert(quote)
+        try context.save()
+        try AssetStore.setHoldings([.gold(chi: 1)], id: card.id, in: context)
+        try AssetStore.setHoldings([], id: card.id, in: context)
+        context.delete(quote)
         try NoticeStore.delete(debit, in: context)
-        guard try balance(card.id, in: context) == frozen else { fatalError("Old expense changed frozen balance") }
+        guard try balance(card.id, in: context) == 15_000_000 else { fatalError("Old expense changed frozen balance") }
     }
 
     private static func capture(_ bank: BankSource, title: String, body: String = "Gốc",
@@ -177,6 +211,34 @@ enum EntryDemo {
         try context.save()
         try NoticeStore.process(notice, in: context)
         return notice
+    }
+
+    private static func checkOverride(in context: ModelContext) throws {
+        let start = Date().addingTimeInterval(-1_200)
+        let manual = try save(EntryDraft(amount: 80_000, date: start.addingTimeInterval(-120)), in: context)
+        let body = "TK: 1234\nSố dư: VND 500,000"
+        let first = try capture(.techcombank, title: "- VND 80,000", body: body, at: start, in: context)
+        let correction = try capture(.techcombank, title: "- VND 100,000", body: "TK: 1234\nSố dư: VND 400,000",
+                                     at: start.addingTimeInterval(300), in: context)
+        let arrival = start.addingTimeInterval(540)
+        let second = try capture(.techcombank, title: "- VND 80,000", body: body, at: arrival, in: context)
+        guard first.matchesEntry, second.possibleDuplicate, try AssetStore.bankBalance(in: context)?.amount == 400_000
+        else { fatalError("Repeat replaced a newer bank correction") }
+        try EntryStore.countDuplicate(id: first.persistentModelID, in: context)
+        guard NoticeSnapshot(first).isCounted, !first.matchesEntry, second.matchesEntry,
+              second.receivedAt == start, second.arrivedAt == arrival,
+              try AssetStore.bankBalance(in: context)?.amount == 400_000
+        else { fatalError("Override revived an old balance") }
+        try NoticeStore.delete(first, in: context)
+        guard second.matchesEntry, second.receivedAt == start, try AssetStore.bankBalance(in: context)?.amount == 400_000
+        else { fatalError("Deletion revived an old balance") }
+        let third = try capture(.techcombank, title: "- VND 80,000", body: body,
+                                at: start.addingTimeInterval(1_080), in: context)
+        try NoticeStore.delete(manual, in: context)
+        guard NoticeSnapshot(second).isCounted, third.possibleDuplicate, third.repeatGroup == second.repeatGroup,
+              try AssetStore.bankBalance(in: context)?.amount == 400_000
+        else { fatalError("Lost repeat chain after deletion") }
+        for row in [second, third, correction] { try NoticeStore.delete(row, in: context) }
     }
 
     private static func checkWindows(in context: ModelContext) throws {
@@ -246,15 +308,22 @@ enum EntryDemo {
         guard NoticeSnapshot(bank).isCounted else { fatalError("Recount lost override") }
         try NoticeStore.delete(bank, in: context)
         let start = Date().addingTimeInterval(-1200)
-        let repeats = try [0.0, 540.0, 1080.0].map { delay in
-            try capture(.techcombank, title: "- VND 123", body: "Số dư: VND 900",
-                        at: start.addingTimeInterval(delay), in: context)
-        }
-        let last = repeats[2]
-        guard repeats[0].matchesEntry, !last.matchesEntry, last.possibleDuplicate
-        else { fatalError("Bank repeat claimed a second entry") }
-        try NoticeStore.delete(repeats[0], in: context)
-        try NoticeStore.delete(repeats[1], in: context)
+        let first = try capture(.techcombank, title: "- VND 123", body: "Số dư: VND 900", at: start, in: context)
+        let middle = StoredNotice(BankNotice(source: .techcombank, title: first.title, subtitle: "", body: first.body,
+                                             receivedAt: start.addingTimeInterval(540)))
+        middle.arrivedAt = nil // Unprocessed legacy row.
+        context.insert(middle)
+        try context.save()
+        let last = try capture(.techcombank, title: first.title, body: first.body,
+                               at: start.addingTimeInterval(1080), in: context)
+        guard first.repeatGroup != last.repeatGroup else { fatalError("Joined distant notices") }
+        try NoticeStore.process(middle, in: context)
+        guard first.matchesEntry, !last.matchesEntry, last.possibleDuplicate,
+              middle.arrivedAt == start.addingTimeInterval(540), first.repeatGroup == last.repeatGroup
+        else { fatalError("Delayed processing failed to merge repeat groups") }
+        try NoticeStore.delete(middle, in: context)
+        guard last.possibleDuplicate else { fatalError("Lost group after deleting middle notice") }
+        try NoticeStore.delete(first, in: context)
         guard last.matchesEntry, !NoticeSnapshot(last).isCounted, last.receivedAt == start
         else { fatalError("Repeat lost the first time or match") }
         try NoticeStore.delete(momo, in: context)

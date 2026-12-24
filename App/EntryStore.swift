@@ -116,18 +116,17 @@ enum EntryStore {
         for row in rows where row.amount == amount && row.direction == direction {
             if row.isManual {
                 if row !== deleting { manual.append(row.receivedAt) }
-            } else if row.countedByUser {
-                row.matchesEntry = false
-                row.possibleDuplicate = false
             } else if let input = row.input {
                 notices.append(row)
-                banks.append(.init(input, balance: row.balance, group: row.repeatGroup))
+                banks.append(.init(input, balance: row.balance, group: row.repeatGroup,
+                                   arrivedAt: row.arrivedAt, countedByUser: row.countedByUser))
             }
         }
         let index = notices.firstIndex { $0 === deleting }
         let decisions = DuplicateRule.recount(banks, manual: manual, deleting: index)
         for (row, decision) in zip(notices, decisions) where row !== deleting {
-            if row.repeatGroup == nil { row.repeatGroup = decision.group }
+            if row.arrivedAt == nil { row.arrivedAt = row.receivedAt }
+            if row.repeatGroup != decision.group { row.repeatGroup = decision.group }
             if row.receivedAt != decision.receivedAt { row.receivedAt = decision.receivedAt }
             if row.matchesEntry != decision.matchesEntry { row.matchesEntry = decision.matchesEntry }
             if row.possibleDuplicate != decision.possibleDuplicate { row.possibleDuplicate = decision.possibleDuplicate }
@@ -150,14 +149,22 @@ enum EntryStore {
         guard draft.date <= Date() else { throw EntryError.invalidDate }
         let row = try id.map { try editable($0, in: context) }
         var change = Change(record: row, amount: amount)
-        guard case .asset(let cardID) = draft.card else { return change }
-        let query = FetchDescriptor<StoredAsset>(predicate: #Predicate { $0.persistentModelID == cardID })
-        guard let card = try context.fetch(query).first, card.selectableForEntry else { throw AssetError.missing }
-        let bank = card.isAutomatic ? try AssetStore.bankBalance(in: context) : nil
+        if case .asset(let cardID) = draft.card {
+            let query = FetchDescriptor<StoredAsset>(predicate: #Predicate { $0.persistentModelID == cardID })
+            guard let card = try context.fetch(query).first, card.selectableForEntry else { throw AssetError.missing }
+            change.card = card
+        }
+        let bank = change.card?.isAutomatic == true ? try AssetStore.bankBalance(in: context) : nil
+        if let row, row.card === change.card, row.amount == amount, row.direction == draft.direction.rawValue {
+            change.enteredAt = row.enteredAt
+            change.delta = row.cardDelta
+            if let card = change.card { change.preview = .remaining(card.wallet(bank: bank).amount) }
+            return change
+        }
+        guard let card = change.card else { return change }
         let wallet = card.wallet(bank: bank, excluding: row)
         let date = (row?.card === card ? row?.enteredAt : nil) ?? Date()
         guard let posting = wallet.posting(amount, draft.direction, at: date) else { throw AssetError.invalidAmount }
-        change.card = card
         change.enteredAt = date
         change.delta = posting.delta
         change.preview = posting.preview

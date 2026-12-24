@@ -111,7 +111,8 @@ function doPost(event) {
     // Ứng dụng web không có bảng tính đang mở như khi chạy từ trình đơn.
     const book = SpreadsheetApp.openById(props.getProperty('book'));
     const goldSheet = findSheet_(book, props, GOLD);
-    if (goldSheet && !goldLayout_(goldSheet)) {
+    const goldLayout = goldSheet ? goldLayout_(goldSheet) : 'blank';
+    if (!goldLayout) {
       return json_({ ok: false, code: 'goldLayout', error: 'Các cột của trang Vàng đã bị đổi.' });
     }
     const header = LEDGER_HEADER;
@@ -130,10 +131,10 @@ function doPost(event) {
     }
     updateLedger_(ledger, data.notices, data.deletedIDs);
     const zone = reportZone_(data.timeZone, book.getSpreadsheetTimeZone());
-    writeReport_(ownedSheet_(book, props, REPORT), ledgerRows_(ledger), zone);
+    writeReport_(ownedSheet_(book, props, REPORT), managedRows_(ledger, LEDGER_HEADER.length), zone);
     if (data.assets.length) writeAssets_(ownedSheet_(book, props, ASSETS), data.assets);
     if (data.gold && (data.gold.trades.length || goldSheet)) {
-      writeGold_(goldSheet || ownedSheet_(book, props, GOLD), data.gold, book.getSpreadsheetTimeZone());
+      writeGold_(goldSheet || ownedSheet_(book, props, GOLD), data.gold, book.getSpreadsheetTimeZone(), goldLayout);
     }
     SpreadsheetApp.flush();
     const setup = findSheet_(book, props, SETUP);
@@ -160,9 +161,11 @@ function ensureRows_(sheet, count) {
   if (count > capacity) sheet.insertRowsAfter(capacity, count - capacity);
 }
 
-function ledgerRows_(sheet) {
-  const count = sheet.getLastRow() - 1;
-  return count > 0 ? sheet.getRange(2, 1, count, LEDGER_HEADER.length).getValues() : [];
+function managedRows_(sheet, width) {
+  const last = sheet.getLastRow();
+  const rows = last > 1 ? sheet.getRange(2, 1, last - 1, width).getValues() : [];
+  if (sheet.getLastRow() !== last) throw BUSY;
+  return rows;
 }
 
 function cellValue_(value) {
@@ -177,7 +180,7 @@ function checkIDs_(sheet, row, expected) {
 }
 
 function updateLedger_(sheet, notices, deletedIDs) {
-  let rows = ledgerRows_(sheet);
+  let rows = managedRows_(sheet, LEDGER_HEADER.length);
   const deleted = new Set(deletedIDs.filter(Boolean));
   function userCells(row, count) {
     const width = sheet.getLastColumn() - LEDGER_HEADER.length;
@@ -202,7 +205,7 @@ function updateLedger_(sheet, notices, deletedIDs) {
     else sheet.deleteRows(row, count);
     end = start;
   }
-  if (deleted.size) rows = ledgerRows_(sheet);
+  if (deleted.size) rows = managedRows_(sheet, LEDGER_HEADER.length);
 
   const updates = new Map();
   for (const notice of notices) {
@@ -391,17 +394,20 @@ function validGold_(gold) {
 
 function goldLayout_(sheet) {
   if (sheet.getMaxColumns() < 12 || sheet.getMaxRows() < GOLD_LABELS.length) return false;
-  if (!sheet.getLastRow()) return true;
+  if (!sheet.getLastRow()) return 'blank';
   const header = sheet.getRange(1, 1, 1, 9).getValues()[0];
   if (!GOLD_HEADER.every((label, i) => header[i] === label)) return false;
-  const block = sheet.getRange(1, 11, GOLD_LABELS.length, 2);
-  if (block.isBlank()) return true;
-  const summary = block.getValues();
-  return summary[0][1] === 'Giá trị' &&
-    GOLD_LABELS.every((label, i) => summary[i][0] === label);
+  return summaryLayout_(sheet.getRange(1, 11, GOLD_LABELS.length, 2));
 }
 
-function writeGold_(sheet, gold, zone) {
+function summaryLayout_(block) {
+  if (block.isBlank()) return 'blank';
+  const summary = block.getValues();
+  return summary[0][1] === 'Giá trị' &&
+    GOLD_LABELS.every((label, i) => summary[i][0] === label) ? 'labeled' : null;
+}
+
+function writeGold_(sheet, gold, zone, layout) {
   if (!sheet.getLastRow()) {
     sheet.getRange(1, 1, 1, GOLD_HEADER.length).setValues([GOLD_HEADER]).setFontWeight('bold');
     sheet.hideColumns(1);
@@ -409,8 +415,7 @@ function writeGold_(sheet, gold, zone) {
     sheet.setColumnWidth(11, 150);
   }
 
-  const count = sheet.getLastRow() - 1;
-  const rows = count > 0 ? sheet.getRange(2, 1, count, 9).getValues() : [];
+  const rows = managedRows_(sheet, GOLD_HEADER.length);
   // K:L can extend below the last trade.
   while (rows.length && rows[rows.length - 1].every(cell => cell === '')) rows.pop();
   // Clear only A:I. Deleting a whole row would move the summary and user columns.
@@ -435,7 +440,9 @@ function writeGold_(sheet, gold, zone) {
   });
 
   const amounts = ['Giá trị', gold.sjc, gold.ring, gold.cost, gold.value ?? '', gold.realised, gold.unrealised ?? ''];
-  sheet.getRange(1, 11, GOLD_LABELS.length, 2).setValues(GOLD_LABELS.map((label, i) => [label, amounts[i]]));
+  const block = sheet.getRange(1, 11, GOLD_LABELS.length, 2);
+  if (summaryLayout_(block) !== layout) throw BUSY;
+  block.setValues(GOLD_LABELS.map((label, i) => [label, amounts[i]]));
   sheet.getRange(1, 11, 1, 2).setFontWeight('bold');
   sheet.getRange(2, 12, 2, 1).setNumberFormat('0.####');
   sheet.getRange(4, 12, 4, 1).setNumberFormat('#,##0');
