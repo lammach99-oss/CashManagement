@@ -2,7 +2,7 @@ import CashCore
 import SwiftUI
 
 /// Single category icon component: white symbol on a filled rounded square from `LedgerColors.note`,
-/// paired with its caption beside or below (or as a badge insize rows that show the caption beside it).
+/// paired with its caption beside or below (or as a badge inside rows that show the caption beside it).
 struct CategoryIcon: View {
     enum CaptionPlacement {
         case below
