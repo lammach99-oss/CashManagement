@@ -176,7 +176,7 @@ struct TransactionsView: View {
             get: { effectiveMonth },
             set: { month in
                 let currentMonth = Ledger.month(of: referenceNow, calendar: calendar)
-                selectedMonth = month < currentMonth ? month : nil
+                selectedMonth = month == currentMonth ? nil : month
             }
         )
 
