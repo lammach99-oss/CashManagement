@@ -136,6 +136,29 @@ final class QuickEntryRouter {
         }
     }
 
+    func notifyCreditMoveSaved(
+        noticeID: PersistentIdentifier,
+        message: String,
+        in context: ModelContext
+    ) {
+        saveFeedbackCount += 1
+        guard let record = try? NoticeSnapshotQueries.fetchRecord(id: noticeID, in: context),
+              let snapshot = SavedEntrySnapshot(record: record) else {
+            return
+        }
+        let toast = SavedEntryToast(
+            id: UUID(),
+            noticeID: noticeID,
+            snapshot: snapshot,
+            message: message,
+            autoDismiss: true
+        )
+        cancelTimers()
+        remainingAutoDismiss = nil
+        pendingToast = nil
+        activateToast(toast)
+    }
+
     func handleEntrySheetDismissed(in context: ModelContext) {
         if let pending = pendingToast {
             pendingToast = nil

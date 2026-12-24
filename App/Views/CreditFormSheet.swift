@@ -1,0 +1,831 @@
+import CashCore
+import SwiftData
+import SwiftUI
+
+struct CreditFormSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let editingID: PersistentIdentifier?
+    let initialKind: CreditKind?
+    let onOpenInstallment: () -> Void
+    let onSaved: @MainActor () -> Void
+
+    @State private var chosenKind: CreditKind?
+    @State private var startedWithKind = false
+
+    @State private var name = ""
+    @State private var amountText = ""
+    @State private var limitText = ""
+    @State private var installmentText = ""
+
+    @State private var scheduleMode: ScheduleMode = .monthly
+    @State private var dueDay = 15
+    @State private var statementDay: Int = 0 // 0 means unset
+    @State private var onceDate = Date()
+
+    @State private var openingCard: CardChoice = .none
+    @State private var walletCards: [AssetSnapshot] = []
+
+    @State private var paymentsAreSpending = false
+    @State private var spendingCategoryID: String?
+    @State private var outgoingCategories: [SpendingCategory] = []
+    @State private var showingCategoryPicker = false
+
+    @State private var remindersOn = true
+    @State private var daysBefore: Set<Int> = [3, 1, 0]
+    @State private var reminderHour = 9
+    @State private var reminderMinute = 0
+
+    @State private var note = ""
+    @State private var errorMessage: String?
+    @State private var didLoad = false
+    @FocusState private var focusedField: FormField?
+
+    private enum ScheduleMode: Hashable, CaseIterable {
+        case monthly
+        case once
+        case none
+
+        var title: String {
+            switch self {
+            case .monthly: return "Hằng tháng"
+            case .once: return "Một ngày"
+            case .none: return "Không hẹn"
+            }
+        }
+    }
+
+    private enum FormField: Hashable {
+        case name
+        case amount
+        case limit
+        case installment
+        case note
+    }
+
+    private var isEditing: Bool {
+        editingID != nil
+    }
+
+    private var navigationTitle: String {
+        if isEditing {
+            return "Sửa khoản"
+        }
+        guard let chosenKind else {
+            return "Thêm khoản"
+        }
+        switch chosenKind {
+        case .card: return "Thêm thẻ tín dụng"
+        case .loan: return "Thêm khoản vay"
+        case .lent: return "Thêm khoản cho vay"
+        }
+    }
+
+    private var trimmedName: String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var parsedAmount: Int64? {
+        guard let kind = chosenKind else { return nil }
+        let allowZero = (kind == .card) || isEditing
+        let trimmed = amountText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty && kind == .card {
+            return 0
+        }
+        return CreditFormat.parseAmount(amountText, allowZero: allowZero)
+    }
+
+    private var parsedLimit: Int64? {
+        let trimmed = limitText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return CreditFormat.parseAmount(trimmed, allowZero: false)
+    }
+
+    private var hasInvalidLimit: Bool {
+        let trimmed = limitText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && parsedLimit == nil
+    }
+
+    private var parsedInstallment: Int64? {
+        let trimmed = installmentText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return CreditFormat.parseAmount(trimmed, allowZero: false)
+    }
+
+    private var hasInvalidInstallment: Bool {
+        let trimmed = installmentText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && parsedInstallment == nil
+    }
+
+    private var effectiveSchedule: CreditSchedule {
+        guard let kind = chosenKind else { return .none }
+        if kind == .card {
+            return .monthly(dueDay: dueDay, statementDay: statementDay == 0 ? nil : statementDay)
+        }
+        switch scheduleMode {
+        case .monthly:
+            return .monthly(dueDay: dueDay, statementDay: nil)
+        case .once:
+            return .once(onceDate)
+        case .none:
+            return .none
+        }
+    }
+
+    private var canSave: Bool {
+        guard chosenKind != nil else { return false }
+        guard !trimmedName.isEmpty, parsedAmount != nil else { return false }
+        guard !hasInvalidLimit, !hasInvalidInstallment else { return false }
+        return true
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let kind = chosenKind {
+                    formBody(for: kind)
+                } else {
+                    kindChooserBody
+                }
+            }
+            .background(LedgerColors.canvas.ignoresSafeArea())
+            .navigationTitle(navigationTitle)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    if !isEditing && !startedWithKind && chosenKind != nil {
+                        Button("Quay lại") {
+                            focusedField = nil
+                            if reduceMotion {
+                                chosenKind = nil
+                            } else {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    chosenKind = nil
+                                }
+                            }
+                        }
+                    } else {
+                        Button("Hủy") {
+                            dismiss()
+                        }
+                    }
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Xong") {
+                        focusedField = nil
+                    }
+                }
+            }
+            .sheet(isPresented: $showingCategoryPicker) {
+                CategoryPickerSheet(
+                    direction: .outgoing,
+                    selectedID: spendingCategoryID
+                ) { pickedID in
+                    spendingCategoryID = pickedID
+                    outgoingCategories = (try? EntryStore.categories(.outgoing, in: context)) ?? outgoingCategories
+                }
+            }
+        }
+        .onAppear {
+            loadInitialState()
+        }
+        .presentationDetents([.large])
+    }
+
+    // MARK: - Stage 1: Kind Chooser
+
+    private var kindChooserBody: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Chọn loại khoản bạn muốn theo dõi")
+                    .font(AppFont.labelMedium)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+
+                kindChoiceCard(
+                    title: "Thẻ tín dụng, ví trả sau",
+                    subtitle: "Theo dõi dư nợ, hạn mức và ngày đến hạn hằng tháng.",
+                    symbol: "creditcard.fill",
+                    colorIndex: 5
+                ) {
+                    selectNewKind(.card)
+                }
+
+                kindChoiceCard(
+                    title: "Khoản vay",
+                    subtitle: "Vay ngân hàng hoặc người thân, trả một lần hay hằng tháng.",
+                    symbol: "banknote.fill",
+                    colorIndex: 1
+                ) {
+                    selectNewKind(.loan)
+                }
+
+                kindChoiceCard(
+                    title: "Trả góp",
+                    subtitle: "Tính tiền mỗi tháng, lãi thật rồi lưu thành khoản trả góp.",
+                    symbol: "percent",
+                    colorIndex: 2
+                ) {
+                    onOpenInstallment()
+                }
+
+                kindChoiceCard(
+                    title: "Cho người khác vay",
+                    subtitle: "Ghi số tiền đã cho vay và ngày hẹn trả lại.",
+                    symbol: "person.2.fill",
+                    colorIndex: 3
+                ) {
+                    selectNewKind(.lent)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 24)
+        }
+    }
+
+    private func kindChoiceCard(
+        title: String,
+        subtitle: String,
+        symbol: String,
+        colorIndex: Int,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(alignment: .center, spacing: 14) {
+                Image(systemName: symbol)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(LedgerColors.onNote)
+                    .frame(width: 40, height: 40)
+                    .background(
+                        LedgerColors.note(colorIndex),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: title)
+                        .font(AppFont.strong)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(verbatim: subtitle)
+                        .font(AppFont.label)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Image(systemName: "chevron.right")
+                    .font(AppFont.caption)
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(16)
+            .frame(minHeight: 68)
+            .background(
+                LedgerColors.surface,
+                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.92))
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel("\(title). \(subtitle)")
+    }
+
+    // MARK: - Stage 2: Fields per Kind
+
+    private func formBody(for kind: CreditKind) -> some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    basicFieldsCard(for: kind)
+
+                    scheduleCard(for: kind)
+
+                    if !isEditing && (kind == .loan || kind == .lent) {
+                        openingWalletCard(for: kind)
+                    }
+
+                    if kind == .loan {
+                        LoanSpendingQuestionCard(
+                            paymentsAreSpending: $paymentsAreSpending,
+                            spendingCategoryID: $spendingCategoryID,
+                            categories: outgoingCategories,
+                            onPickCategory: {
+                                focusedField = nil
+                                showingCategoryPicker = true
+                            }
+                        )
+                    }
+
+                    CreditRemindersCard(
+                        remindersOn: $remindersOn,
+                        daysBefore: $daysBefore,
+                        hour: $reminderHour,
+                        minute: $reminderMinute,
+                        isScheduleNone: effectiveSchedule == .none
+                    )
+
+                    noteCard
+
+                    if let errorMessage {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Image(systemName: "exclamationmark.circle.fill")
+                                .accessibilityHidden(true)
+                            Text(verbatim: errorMessage)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .font(AppFont.labelMedium)
+                        .foregroundStyle(LedgerColors.moneyOut)
+                        .padding(.horizontal, 4)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 16)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
+
+            saveButton
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 14)
+        }
+    }
+
+    private func basicFieldsCard(for kind: CreditKind) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(nameLabel(for: kind))
+                    .font(AppFont.labelStrong)
+                    .foregroundStyle(.secondary)
+
+                TextField(namePlaceholder(for: kind), text: $name)
+                    .font(AppFont.body)
+                    .focused($focusedField, equals: .name)
+                    .submitLabel(.next)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(
+                        LedgerColors.canvas,
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+                    .onChange(of: name) { _, _ in errorMessage = nil }
+
+                if kind == .card {
+                    Text("Không nhập số thẻ.")
+                        .font(AppFont.label)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Divider()
+
+            amountInputRow(
+                title: amountLabel(for: kind),
+                placeholder: kind == .card ? "0" : "Nhập số tiền",
+                text: $amountText,
+                field: .amount
+            )
+
+            if kind == .card {
+                Divider()
+                amountInputRow(
+                    title: "Hạn mức (không bắt buộc)",
+                    placeholder: "Không đặt",
+                    text: $limitText,
+                    field: .limit
+                )
+            }
+        }
+        .padding(16)
+        .background(
+            LedgerColors.surface,
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+        )
+    }
+
+    @ViewBuilder
+    private func scheduleCard(for kind: CreditKind) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if kind == .card {
+                compactDayPickerRow(
+                    title: "Ngày đến hạn",
+                    selection: $dueDay,
+                    includeUnset: false
+                )
+
+                Divider()
+
+                compactDayPickerRow(
+                    title: "Ngày sao kê",
+                    selection: $statementDay,
+                    includeUnset: true
+                )
+            } else {
+                Text(kind == .lent ? "Ngày hẹn trả" : "Lịch trả")
+                    .font(AppFont.strong)
+                    .foregroundStyle(.primary)
+
+                WalletSegmentedControl(
+                    options: kind == .lent
+                        ? [ScheduleMode.once, .monthly, .none]
+                        : [ScheduleMode.monthly, .once, .none],
+                    selection: scheduleMode,
+                    title: \.title
+                ) { newMode in
+                    focusedField = nil
+                    scheduleMode = newMode
+                    if newMode == .none {
+                        remindersOn = false
+                    }
+                }
+
+                switch scheduleMode {
+                case .monthly:
+                    compactDayPickerRow(
+                        title: kind == .lent ? "Ngày hẹn hằng tháng" : "Ngày trả hằng tháng",
+                        selection: $dueDay,
+                        includeUnset: false
+                    )
+
+                    Divider()
+
+                    amountInputRow(
+                        title: kind == .lent ? "Thu mỗi tháng (không bắt buộc)" : "Trả mỗi tháng (không bắt buộc)",
+                        placeholder: "Không đặt",
+                        text: $installmentText,
+                        field: .installment
+                    )
+
+                case .once:
+                    if dynamicTypeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Ngày hẹn")
+                                .font(AppFont.labelStrong)
+                                .foregroundStyle(.secondary)
+                            DatePicker("Ngày hẹn", selection: $onceDate, displayedComponents: .date)
+                                .datePickerStyle(.compact)
+                                .labelsHidden()
+                        }
+                    } else {
+                        HStack(spacing: 12) {
+                            Text("Ngày hẹn")
+                                .font(AppFont.labelStrong)
+                                .foregroundStyle(.secondary)
+                            Spacer(minLength: 8)
+                            DatePicker("Ngày hẹn", selection: $onceDate, displayedComponents: .date)
+                                .datePickerStyle(.compact)
+                                .labelsHidden()
+                        }
+                    }
+
+                case .none:
+                    Text("Có thể thêm ngày hẹn bất cứ lúc nào khi cần nhắc nhở.")
+                        .font(AppFont.label)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(16)
+        .background(
+            LedgerColors.surface,
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+        )
+    }
+
+    @ViewBuilder
+    private func compactDayPickerRow(
+        title: String,
+        selection: Binding<Int>,
+        includeUnset: Bool
+    ) -> some View {
+        let picker = Picker(title, selection: selection) {
+            if includeUnset {
+                Text("Không đặt").tag(0)
+            }
+            ForEach(1...31, id: \.self) { day in
+                Text(verbatim: "Ngày \(day)").tag(day)
+            }
+        }
+        .pickerStyle(.menu)
+        .labelsHidden()
+
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(verbatim: title)
+                    .font(AppFont.labelStrong)
+                    .foregroundStyle(.secondary)
+                picker
+                    .frame(minHeight: 44, alignment: .leading)
+            }
+        } else {
+            HStack(spacing: 12) {
+                Text(verbatim: title)
+                    .font(AppFont.labelStrong)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                picker
+                    .frame(minHeight: 44)
+            }
+        }
+    }
+
+    private func openingWalletCard(for kind: CreditKind) -> some View {
+        let direction: Direction = kind == .loan ? .incoming : .outgoing
+        let stripTitle = kind == .loan ? "Tiền vào" : "Tiền từ"
+
+        return VStack(alignment: .leading, spacing: 8) {
+            WalletNotesStrip(
+                title: stripTitle,
+                cards: walletCards,
+                selectedCard: openingCard,
+                previewForAsset: { card in
+                    openingCardPreview(for: card, direction: direction)
+                },
+                onSelect: { choice in
+                    focusedField = nil
+                    openingCard = choice
+                }
+            )
+
+            if openingCard != .none {
+                Text(kind == .loan
+                     ? "Sẽ ghi ngay giao dịch tiền vào thẻ ví đã chọn."
+                     : "Sẽ ghi ngay giao dịch tiền ra từ thẻ ví đã chọn.")
+                    .font(AppFont.label)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(16)
+        .background(
+            LedgerColors.surface,
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+        )
+    }
+
+    private var noteCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Ghi chú (không bắt buộc)")
+                .font(AppFont.labelStrong)
+                .foregroundStyle(.secondary)
+            TextField("Thêm ghi chú…", text: $note, axis: .vertical)
+                .font(AppFont.body)
+                .lineLimit(1...4)
+                .focused($focusedField, equals: .note)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(
+                    LedgerColors.canvas,
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
+        }
+        .padding(16)
+        .background(
+            LedgerColors.surface,
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+        )
+    }
+
+    @ViewBuilder
+    private func amountInputRow(
+        title: String,
+        placeholder: String,
+        text: Binding<String>,
+        field: FormField
+    ) -> some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(verbatim: title)
+                    .font(AppFont.labelStrong)
+                    .foregroundStyle(.secondary)
+                amountTextField(placeholder: placeholder, text: text, field: field, alignment: .leading)
+            }
+        } else {
+            HStack(spacing: 12) {
+                Text(verbatim: title)
+                    .font(AppFont.labelStrong)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                amountTextField(placeholder: placeholder, text: text, field: field, alignment: .trailing)
+                    .frame(maxWidth: 170)
+            }
+        }
+    }
+
+    private func amountTextField(
+        placeholder: String,
+        text: Binding<String>,
+        field: FormField,
+        alignment: TextAlignment
+    ) -> some View {
+        TextField(placeholder, text: text)
+            .keyboardType(.numberPad)
+            .multilineTextAlignment(alignment)
+            .font(AppFont.strong)
+            .monospacedDigit()
+            .focused($focusedField, equals: field)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(
+                LedgerColors.canvas,
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+            .onChange(of: text.wrappedValue) { _, _ in
+                errorMessage = nil
+            }
+            .onChange(of: focusedField) { oldValue, newValue in
+                if newValue == field {
+                    if let value = CreditFormat.parseAmount(text.wrappedValue, allowZero: true) {
+                        text.wrappedValue = String(value)
+                    }
+                } else if oldValue == field {
+                    if let value = CreditFormat.parseAmount(text.wrappedValue, allowZero: true) {
+                        text.wrappedValue = LedgerFormat.plainAmount(value)
+                    }
+                }
+            }
+    }
+
+    private var saveButton: some View {
+        Button {
+            handleSave()
+        } label: {
+            Text("Lưu")
+                .font(AppFont.strong)
+                .foregroundStyle(LedgerColors.onAccent)
+                .frame(maxWidth: .infinity, minHeight: 50, maxHeight: 50)
+                .background(
+                    canSave ? LedgerColors.action : LedgerColors.action.opacity(0.45),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                )
+        }
+        .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
+        .disabled(!canSave)
+    }
+
+    // MARK: - Helpers & State
+
+    private func nameLabel(for kind: CreditKind) -> String {
+        switch kind {
+        case .card: return "Tên thẻ hoặc ví trả sau"
+        case .loan: return "Tên khoản vay"
+        case .lent: return "Tên người vay"
+        }
+    }
+
+    private func namePlaceholder(for kind: CreditKind) -> String {
+        switch kind {
+        case .card: return "Ví dụ: Thẻ Sao Mai"
+        case .loan: return "Ví dụ: Vay mua xe"
+        case .lent: return "Ví dụ: Minh"
+        }
+    }
+
+    private func amountLabel(for kind: CreditKind) -> String {
+        switch kind {
+        case .card: return "Dư nợ hiện tại"
+        case .loan: return "Số tiền còn nợ"
+        case .lent: return "Số tiền còn phải thu"
+        }
+    }
+
+    private func openingCardPreview(
+        for card: AssetSnapshot,
+        direction: Direction
+    ) -> WalletNoteDisplayPreview? {
+        guard let amount = parsedAmount, amount > 0 else { return nil }
+        let baseBalance: Int64 = card.updatedAt != nil ? card.amount : 0
+        guard let effect = CardEffect(balance: baseBalance, amount: amount, direction: direction) else {
+            return nil
+        }
+        if effect.notEnough {
+            let missing = Int64(clamping: Int128(amount) + Int128(effect.delta) + Int128(effect.shortfall))
+            return .shortfall(missing)
+        }
+        return .remaining(effect.balance)
+    }
+
+    private func selectNewKind(_ kind: CreditKind) {
+        let apply = {
+            chosenKind = kind
+            errorMessage = nil
+            switch kind {
+            case .card:
+                scheduleMode = .monthly
+                dueDay = 15
+                statementDay = 0
+                remindersOn = true
+                paymentsAreSpending = false
+            case .loan:
+                scheduleMode = .monthly
+                dueDay = 15
+                remindersOn = true
+                paymentsAreSpending = false
+            case .lent:
+                scheduleMode = .once
+                onceDate = LedgerFormat.calendar.date(byAdding: .day, value: 30, to: Date()) ?? Date()
+                remindersOn = true
+                paymentsAreSpending = false
+            }
+        }
+        if reduceMotion {
+            apply()
+        } else {
+            withAnimation(.easeInOut(duration: 0.22)) {
+                apply()
+            }
+        }
+    }
+
+    @MainActor
+    private func loadInitialState() {
+        guard !didLoad else { return }
+        didLoad = true
+        walletCards = (try? EntryStore.cards(in: context)) ?? []
+        outgoingCategories = (try? EntryStore.categories(.outgoing, in: context)) ?? Categories.builtIn
+
+        if let editingID {
+            do {
+                let draft = try CreditStore.draft(for: editingID, in: context)
+                chosenKind = draft.kind
+                startedWithKind = true
+                name = draft.name
+                if let amount = draft.amount {
+                    amountText = LedgerFormat.plainAmount(amount)
+                }
+                if let limit = draft.limit {
+                    limitText = LedgerFormat.plainAmount(limit)
+                }
+                if let installment = draft.installment {
+                    installmentText = LedgerFormat.plainAmount(installment)
+                }
+                switch draft.schedule {
+                case .none:
+                    scheduleMode = .none
+                case .once(let date):
+                    scheduleMode = .once
+                    onceDate = date
+                case .monthly(let day, let stmt):
+                    scheduleMode = .monthly
+                    dueDay = day
+                    statementDay = stmt ?? 0
+                }
+                paymentsAreSpending = draft.paymentsAreSpending
+                spendingCategoryID = draft.spendingCategoryID
+                remindersOn = draft.remindersOn
+                daysBefore = draft.daysBefore
+                reminderHour = draft.hour
+                reminderMinute = draft.minute
+                note = draft.note
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        } else if let initialKind {
+            startedWithKind = true
+            selectNewKind(initialKind)
+        }
+    }
+
+    @MainActor
+    private func handleSave() {
+        guard let kind = chosenKind, let amount = parsedAmount else { return }
+        focusedField = nil
+
+        var draft = CreditDraft(kind: kind)
+        draft.name = trimmedName
+        draft.amount = amount
+        draft.schedule = effectiveSchedule
+        draft.limit = kind == .card ? parsedLimit : nil
+        draft.installment = (kind != .card && scheduleMode == .monthly) ? parsedInstallment : nil
+        draft.paymentsAreSpending = kind == .loan ? paymentsAreSpending : false
+        draft.spendingCategoryID = (kind == .loan && paymentsAreSpending) ? spendingCategoryID : nil
+        draft.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft.remindersOn = effectiveSchedule != .none && remindersOn
+        draft.daysBefore = daysBefore
+        draft.hour = reminderHour
+        draft.minute = reminderMinute
+        draft.openingCard = (!isEditing && (kind == .loan || kind == .lent)) ? openingCard : .none
+
+        do {
+            try CreditStore.save(draft, editing: editingID, in: context)
+            if draft.remindersOn {
+                Task { await CreditReminders.shared.requestPermissionIfNeeded() }
+            }
+            onSaved()
+            dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}

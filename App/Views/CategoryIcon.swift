@@ -165,13 +165,12 @@ struct CategoryIcon: View {
     }
 
     static func resolvedSymbol(for categoryID: String?, explicit: String? = nil) -> String {
-        guard let categoryID else { return "tag.slash.fill" }
-        if let builtIn = builtInSymbols[categoryID] {
+        if let categoryID, let builtIn = builtInSymbols[categoryID] {
             return builtIn
         }
         if let explicit, !explicit.isEmpty {
             return explicit == "tag" ? "tag.fill" : explicit
         }
-        return "tag.fill"
+        return categoryID == nil ? "tag.slash.fill" : "tag.fill"
     }
 }

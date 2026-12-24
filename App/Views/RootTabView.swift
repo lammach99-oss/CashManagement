@@ -5,6 +5,7 @@ import UIKit
 enum AppTab: Hashable {
     case wallet
     case transactions
+    case credits
     case report
 }
 
@@ -13,6 +14,7 @@ struct RootTabView: View {
 
     @State private var selectedTab: AppTab = Self.initialTab()
     @State private var quickEntryRouter = QuickEntryRouter.shared
+    private var creditReminders: CreditReminders { CreditReminders.shared }
 
     private var hasUndoError: Binding<Bool> {
         Binding(
@@ -29,6 +31,10 @@ struct RootTabView: View {
 
             Tab("Giao dịch", systemImage: "arrow.up.arrow.down", value: AppTab.transactions) {
                 TransactionsView()
+            }
+
+            Tab("Vay nợ", systemImage: "creditcard", value: AppTab.credits) {
+                CreditsView()
             }
 
             Tab("Báo cáo", systemImage: "chart.bar.fill", value: AppTab.report) {
@@ -49,11 +55,22 @@ struct RootTabView: View {
         .sensoryFeedback(.success, trigger: quickEntryRouter.saveFeedbackCount)
         .onAppear {
             quickEntryRouter.markViewReady()
+            if creditReminders.openedCredit != nil {
+                selectedTab = .credits
+            }
+        }
+        .onChange(of: creditReminders.openedCredit) { _, opened in
+            if opened != nil {
+                selectedTab = .credits
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: NoticeStore.didChange)) { _ in
             quickEntryRouter.reconcileSavedToast(in: context)
         }
         .onReceive(NotificationCenter.default.publisher(for: AssetStore.didChange)) { _ in
+            quickEntryRouter.reconcileSavedToast(in: context)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: CreditStore.didChange)) { _ in
             quickEntryRouter.reconcileSavedToast(in: context)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.voiceOverStatusDidChangeNotification)) { _ in
@@ -69,6 +86,8 @@ struct RootTabView: View {
              .goldEntry, .coinEntry, .goldHistory, .goldRing,
              .goldTrades, .goldTradeForm:
             return .wallet
+        case .creditDebts, .creditLent, .creditForm, .creditDetail, .creditPay, .installment, .creditEmpty:
+            return .credits
         case .report, .reportQuarter, .reportYear, .reportCategory,
              .sheetOff, .sheetOn:
             return .report

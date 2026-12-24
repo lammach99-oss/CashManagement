@@ -10,6 +10,7 @@ enum DemoScreen: String {
     case goldEntry, coinEntry, goldHistory, goldRing
     case goldTrades, goldTradeForm
     case report, reportQuarter, reportYear, sheetOff, sheetOn
+    case creditDebts, creditLent, creditForm, creditDetail, creditPay, installment, creditEmpty
 
     static var current: DemoScreen? {
         let arguments = ProcessInfo.processInfo.arguments
@@ -87,8 +88,12 @@ enum DemoScreen: String {
         }
         try add(0, 9, 35, "- VND 350,000", "7,100,000",
                 "Mua rau củ, trái cây, bánh mì và nước uống cho buổi dã ngoại cuối tuần cùng gia đình tại công viên")
-        if [DemoScreen.wallet, .entry, .manyAssets, .goldEntry, .coinEntry, .goldHistory, .goldRing, .quickCalc].contains(self) {
+        if [DemoScreen.wallet, .entry, .manyAssets, .goldEntry, .coinEntry, .goldHistory, .goldRing, .quickCalc,
+            .creditDebts, .creditLent, .creditForm, .creditDetail, .creditPay, .installment, .creditEmpty].contains(self) {
             try populateAssets(in: context)
+        }
+        if [DemoScreen.creditDebts, .creditLent, .creditForm, .creditDetail, .creditPay, .installment].contains(self) {
+            try populateCredits(in: context, today: today, calendar: calendar)
         }
         if self == .goldTrades || self == .goldTradeForm {
             try populateAssets(in: context)
@@ -157,6 +162,119 @@ enum DemoScreen: String {
             let id = try AssetStore.add(name: name, in: context)
             try AssetStore.setAmount(amount, id: id, in: context)
         }
+    }
+
+    @MainActor
+    private func populateCredits(in context: ModelContext, today: Date, calendar: Calendar) throws {
+        let twoDaysAgo = calendar.date(byAdding: .day, value: -2, to: today) ?? today
+        let threeDaysLater = calendar.date(byAdding: .day, value: 3, to: today) ?? today
+        let fiveDaysLater = calendar.date(byAdding: .day, value: 5, to: today) ?? today
+        let tenDaysLater = calendar.date(byAdding: .day, value: 10, to: today) ?? today
+
+        let dueDayCard = calendar.component(.day, from: threeDaysLater)
+        let dueDayPlan = calendar.component(.day, from: fiveDaysLater)
+        let dueDaySettled = calendar.component(.day, from: tenDaysLater)
+
+        // 1. Overdue loan (single due date 2 days ago)
+        var overdueLoan = CreditDraft(kind: .loan)
+        overdueLoan.name = "Vay anh Khánh"
+        overdueLoan.amount = 3_000_000
+        overdueLoan.schedule = .once(twoDaysAgo)
+        overdueLoan.note = "Mượn tạm đóng tiền bảo hiểm"
+        try CreditStore.save(overdueLoan, editing: nil, in: context)
+
+        // 2. Credit card with limit, upcoming in 3 days
+        var cardDraft = CreditDraft(kind: .card)
+        cardDraft.name = "Thẻ Sao Mai"
+        cardDraft.amount = 4_800_000
+        cardDraft.limit = 20_000_000
+        cardDraft.schedule = .monthly(dueDay: dueDayCard, statementDay: nil)
+        cardDraft.note = "Thẻ chi tiêu hằng tháng"
+        let cardID = try CreditStore.save(cardDraft, editing: nil, in: context)
+
+        // 3. Installment plan loan (3/12 kỳ, upcoming in 5 days)
+        let plan = InstallmentPlan(
+            price: 18_000_000,
+            cashPrice: 17_200_000,
+            downPayment: 3_000_000,
+            months: 12,
+            monthlyRate: Decimal(8) / 10,
+            method: .flat,
+            upfrontFee: .percent(2),
+            monthlyFee: 12_000
+        )
+        var planDraft = CreditDraft(kind: .loan)
+        planDraft.name = "Trả góp Laptop"
+        planDraft.plan = plan
+        planDraft.paidPeriods = 3
+        if case .success(let res) = plan.result() {
+            planDraft.amount = res.open(afterPaid: 3)
+            planDraft.installment = res.monthlyPayment
+        }
+        planDraft.schedule = .monthly(dueDay: dueDayPlan, statementDay: nil)
+        planDraft.paymentsAreSpending = true
+        planDraft.spendingCategoryID = "mua-sam"
+        planDraft.note = "Trả góp 12 tháng tại cửa hàng"
+        let planID = try CreditStore.save(planDraft, editing: nil, in: context)
+
+        // Record a sample payment movement so creditDetail has visible history
+        var sampleMove = try CreditStore.newMove(for: planID, in: context)
+        sampleMove.transfer = .payDebt
+        sampleMove.amount = 500_000
+        sampleMove.card = .none
+        sampleMove.date = Date().addingTimeInterval(-3_600)
+        sampleMove.note = "Trả trước một phần kỳ 4"
+        try CreditStore.record(sampleMove, accepting: [], in: context)
+
+        var cardMove = try CreditStore.newMove(for: cardID, in: context)
+        cardMove.transfer = .payDebt
+        cardMove.amount = 800_000
+        cardMove.card = .none
+        cardMove.date = Date().addingTimeInterval(-7_200)
+        cardMove.note = "Thanh toán một phần sao kê"
+        try CreditStore.record(cardMove, accepting: [], in: context)
+
+        // 4. Settled pay-later wallet
+        var settledCard = CreditDraft(kind: .card)
+        settledCard.name = "Ví Trả Sau Xanh"
+        settledCard.amount = 1_200_000
+        settledCard.limit = 10_000_000
+        settledCard.schedule = .monthly(dueDay: dueDaySettled, statementDay: nil)
+        let settledCardID = try CreditStore.save(settledCard, editing: nil, in: context)
+        try CreditStore.markSettled(id: settledCardID, in: context)
+
+        // 5. Done loan (appears in collapsed "Đã xong")
+        var doneLoan = CreditDraft(kind: .loan)
+        doneLoan.name = "Vay sửa bếp"
+        doneLoan.amount = 0
+        doneLoan.schedule = .none
+        doneLoan.remindersOn = false
+        try CreditStore.save(doneLoan, editing: nil, in: context)
+
+        // 6. Lent item with due date in 3 days
+        var lentMinh = CreditDraft(kind: .lent)
+        lentMinh.name = "Minh"
+        lentMinh.amount = 5_000_000
+        lentMinh.schedule = .once(threeDaysLater)
+        lentMinh.note = "Ứng tiền đi công tác"
+        try CreditStore.save(lentMinh, editing: nil, in: context)
+
+        // 7. Lent item without due date
+        var lentLan = CreditDraft(kind: .lent)
+        lentLan.name = "Lan"
+        lentLan.amount = 2_000_000
+        lentLan.schedule = .none
+        lentLan.remindersOn = false
+        lentLan.note = "Góp tiền đặt vé"
+        try CreditStore.save(lentLan, editing: nil, in: context)
+
+        // 8. Done lent item
+        var doneLent = CreditDraft(kind: .lent)
+        doneLent.name = "Hùng"
+        doneLent.amount = 0
+        doneLent.schedule = .none
+        doneLent.remindersOn = false
+        try CreditStore.save(doneLent, editing: nil, in: context)
     }
 
     @MainActor
