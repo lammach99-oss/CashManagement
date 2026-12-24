@@ -8,6 +8,7 @@ enum AppTab: Hashable {
 
 struct RootTabView: View {
     @State private var selectedTab: AppTab = Self.initialTab()
+    @State private var quickEntryRouter = QuickEntryRouter.shared
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -23,6 +24,12 @@ struct RootTabView: View {
                 ReportView()
             }
         }
+        .sheet(item: $quickEntryRouter.target) { target in
+            QuickEntrySheet(target: target)
+        }
+        .onAppear {
+            quickEntryRouter.markViewReady()
+        }
     }
 
     private static func initialTab() -> AppTab {
@@ -30,9 +37,11 @@ struct RootTabView: View {
         guard let screen = DemoScreen.current else { return .wallet }
         switch screen {
         case .wallet, .entry, .walletEmpty, .manyAssets,
-             .goldEntry, .coinEntry, .goldHistory, .goldRing:
+             .goldEntry, .coinEntry, .goldHistory, .goldRing,
+             .goldTrades, .goldTradeForm:
             return .wallet
-        case .report, .reportQuarter, .reportYear, .sheetOff, .sheetOn:
+        case .report, .reportQuarter, .reportYear, .reportCategory,
+             .sheetOff, .sheetOn:
             return .report
         default:
             return .transactions

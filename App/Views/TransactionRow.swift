@@ -83,6 +83,9 @@ struct TransactionRow: View {
         let timestamp = showsDate
             ? LedgerFormat.shortDate(snapshot.receivedAt, calendar: calendar)
             : LedgerFormat.time(snapshot.receivedAt, calendar: calendar)
+        if let categoryName = snapshot.categoryName, !categoryName.isEmpty {
+            return "\(snapshot.sourceName) · \(categoryName) · \(timestamp)"
+        }
         return "\(snapshot.sourceName) · \(timestamp)"
     }
 
@@ -153,6 +156,9 @@ struct TransactionRow: View {
             }
         } else {
             parts.append(snapshot.rowTitle)
+        }
+        if let categoryName = snapshot.categoryName, !categoryName.isEmpty {
+            parts.append(categoryName)
         }
         if showsDate {
             parts.append("\(snapshot.sourceName), \(LedgerFormat.shortDate(snapshot.receivedAt, calendar: calendar))")

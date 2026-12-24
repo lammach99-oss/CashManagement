@@ -65,7 +65,9 @@ struct AmountEntrySheet: View {
         _asset = State(initialValue: target.asset)
 
         let resolvedInputMode: SheetInputMode
-        if target.asset.isAutomatic {
+        if target.asset.usesGoldTrades {
+            resolvedInputMode = .quantity
+        } else if target.asset.isAutomatic {
             resolvedInputMode = .amount
         } else if let explicit = target.initialInputMode {
             resolvedInputMode = explicit
@@ -150,7 +152,7 @@ struct AmountEntrySheet: View {
                             quantityState: quantityState
                         )
 
-                        if !asset.isAutomatic {
+                        if !asset.isAutomatic && !asset.usesGoldTrades {
                             WalletSegmentedControl(
                                 options: SheetInputMode.allCases,
                                 selection: inputMode,
@@ -215,26 +217,31 @@ struct AmountEntrySheet: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
 
-                VStack(spacing: 12) {
-                    if inputMode == .amount {
-                        AmountKeypad(
-                            onKey: { key in entry.append(key) },
-                            onDelete: { entry.deleteLast() }
-                        )
-                    }
+                if !asset.usesGoldTrades {
+                    VStack(spacing: 12) {
+                        if inputMode == .amount {
+                            AmountKeypad(
+                                onKey: { key in entry.append(key) },
+                                onDelete: { entry.deleteLast() }
+                            )
+                        }
 
-                    saveButton(canSave: canSaveNow, quantityState: quantityState)
+                        saveButton(canSave: canSaveNow, quantityState: quantityState)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                    .padding(.bottom, 16)
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 8)
-                .padding(.bottom, 16)
             }
             .background(LedgerColors.canvas.ignoresSafeArea())
-            .navigationTitle(inputMode == .amount ? "Cập nhật số tiền" : "Cập nhật số lượng")
+            .navigationTitle(asset.usesGoldTrades ? asset.name : (inputMode == .amount ? "Cập nhật số tiền" : "Cập nhật số lượng"))
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: GoldTradesRoute.self) { route in
+                GoldTradesView(autoOpenNewForm: route.autoOpenForm)
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Hủy") {
+                    Button(asset.usesGoldTrades ? "Xong" : "Hủy") {
                         dismiss()
                     }
                 }
@@ -247,7 +254,7 @@ struct AmountEntrySheet: View {
                             Label("Đổi tên", systemImage: "pencil")
                         }
 
-                        if !asset.isAutomatic {
+                        if !asset.isAutomatic && !asset.usesGoldTrades {
                             Button(role: .destructive) {
                                 showingDeleteConfirm = true
                             } label: {
@@ -306,7 +313,21 @@ struct AmountEntrySheet: View {
             Text(errorMessage ?? "")
         }
         .onChange(of: latest) { _, updated in
-            if let updated { asset = updated }
+            if let updated {
+                let changedGoldMode = updated.usesGoldTrades != asset.usesGoldTrades
+                asset = updated
+                if updated.usesGoldTrades {
+                    inputMode = .quantity
+                    quantityCategory = .gold
+                }
+                if changedGoldMode {
+                    let existingGold = updated.holdings.compactMap { holding -> Decimal? in
+                        if case .gold(let chi) = holding { return chi }
+                        return nil
+                    }.first
+                    goldText = existingGold.map { Quantity.text($0) } ?? ""
+                }
+            }
         }
         .onChange(of: priceStore.isRefreshing) { _, refreshing in
             if !refreshing {
@@ -536,7 +557,18 @@ private struct AmountNoteCard: View {
 
     @ViewBuilder
     private var amountDisplay: some View {
-        if inputMode == .amount {
+        if asset.usesGoldTrades {
+            if asset.updatedAt != nil {
+                AmountText(value: LedgerFormat.unsignedAmount(asset.amount))
+                    .font(AppFont.hero)
+                    .foregroundStyle(LedgerColors.onNote)
+            } else {
+                Text("Chưa có giá")
+                    .font(AppFont.hero)
+                    .foregroundStyle(LedgerColors.onNote.opacity(0.78))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } else if inputMode == .amount {
             if let typedAmount {
                 AmountText(value: LedgerFormat.entryAmount(typedAmount, mode: mode))
                     .font(AppFont.hero)
@@ -557,7 +589,7 @@ private struct AmountNoteCard: View {
                     .foregroundStyle(LedgerColors.onNote)
             } else {
                 Text("Chưa có giá")
-                    .font(WalletTypography.amount(.title))
+                    .font(AppFont.hero)
                     .foregroundStyle(LedgerColors.onNote.opacity(0.78))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -566,7 +598,12 @@ private struct AmountNoteCard: View {
 
     @ViewBuilder
     private var footerDisplay: some View {
-        if inputMode == .amount {
+        if asset.usesGoldTrades {
+            Text("Đang tính theo Sổ vàng")
+                .font(AppFont.labelMedium)
+                .foregroundStyle(LedgerColors.onNote)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if inputMode == .amount {
             if let amountValidationError {
                 errorFooter(amountValidationError)
             } else if let computedResult, mode != .set {
@@ -621,79 +658,5 @@ private struct AmountNoteCard: View {
             .monospacedDigit()
             .foregroundStyle(LedgerColors.onNote)
             .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-private struct AmountKeypad: View {
-    let onKey: (String) -> Void
-    let onDelete: () -> Void
-
-    private static let digitRows: [[String]] = [
-        ["1", "2", "3"],
-        ["4", "5", "6"],
-        ["7", "8", "9"]
-    ]
-
-    var body: some View {
-        VStack(spacing: 8) {
-            ForEach(Self.digitRows, id: \.self) { row in
-                HStack(spacing: 8) {
-                    ForEach(row, id: \.self) { key in
-                        KeypadKeyButton(label: key, voiceOverLabel: key) {
-                            onKey(key)
-                        }
-                    }
-                }
-            }
-
-            HStack(spacing: 8) {
-                KeypadKeyButton(label: "000", voiceOverLabel: "Ba số không") {
-                    onKey("000")
-                }
-
-                KeypadKeyButton(label: "0", voiceOverLabel: "0") {
-                    onKey("0")
-                }
-
-                Button(action: onDelete) {
-                    Image(systemName: "delete.left")
-                        .font(AppFont.key)
-                        .foregroundStyle(.primary)
-                        .frame(maxWidth: .infinity, minHeight: 58, maxHeight: 58)
-                        .background(
-                            LedgerColors.surface,
-                            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                }
-                .buttonStyle(TactilePressStyle(pressedScale: 0.96, pressedOpacity: 0.85))
-                .accessibilityLabel("Xóa chữ số")
-            }
-        }
-    }
-}
-
-private struct KeypadKeyButton: View {
-    let label: String
-    let voiceOverLabel: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Text(verbatim: label)
-                .font(AppFont.key)
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.65)
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, minHeight: 58, maxHeight: 58)
-                .background(
-                    LedgerColors.surface,
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        }
-        .buttonStyle(TactilePressStyle(pressedScale: 0.96, pressedOpacity: 0.85))
-        .accessibilityLabel(voiceOverLabel)
     }
 }

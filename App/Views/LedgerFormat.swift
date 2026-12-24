@@ -68,6 +68,7 @@ enum AppFont {
         UINavigationBar.appearance().largeTitleTextAttributes = [
             .font: UIFontMetrics(forTextStyle: .title1).scaledFont(for: title)
         ]
+        QuickEntryRouter.shared.startObserving()
     }
 }
 

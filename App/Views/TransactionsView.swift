@@ -37,6 +37,11 @@ struct TransactionsView: View {
                 availableMonths: availableMonths,
                 effectiveMonth: effectiveMonth
             )
+            .overlay(alignment: .bottomTrailing) {
+                quickEntryFloatingButton
+                    .padding(.trailing, 20)
+                    .padding(.bottom, 16)
+            }
             .navigationTitle("Giao dịch")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
@@ -62,12 +67,12 @@ struct TransactionsView: View {
                 SetupGuideSheet()
             }
             .confirmationDialog(
-                "Xóa thông báo này?",
+                pendingDeletion?.isManual == true ? "Xóa giao dịch này?" : "Xóa thông báo này?",
                 isPresented: hasDeletion,
                 titleVisibility: .visible,
                 presenting: pendingDeletion
             ) { target in
-                Button("Xóa thông báo", role: .destructive) {
+                Button(target.isManual ? "Xóa giao dịch" : "Xóa thông báo", role: .destructive) {
                     do {
                         try deleteNotice(id: target.id)
                     } catch {
@@ -75,10 +80,16 @@ struct TransactionsView: View {
                     }
                 }
                 Button("Hủy", role: .cancel) {}
-            } message: { _ in
-                Text(SheetSync.shared.status != .disconnected
-                     ? "Thông báo gốc và kết quả phân tích sẽ bị xóa khỏi iPhone và cập nhật trong Google Sheet."
-                     : "Thông báo gốc và kết quả phân tích sẽ bị xóa khỏi iPhone.")
+            } message: { target in
+                if target.isManual {
+                    Text(SheetSync.shared.status != .disconnected
+                         ? "Giao dịch này sẽ bị xóa khỏi iPhone và cập nhật trong Google Sheet."
+                         : "Giao dịch này sẽ bị xóa khỏi iPhone.")
+                } else {
+                    Text(SheetSync.shared.status != .disconnected
+                         ? "Thông báo gốc và kết quả phân tích sẽ bị xóa khỏi iPhone và cập nhật trong Google Sheet."
+                         : "Thông báo gốc và kết quả phân tích sẽ bị xóa khỏi iPhone.")
+                }
             }
             .alert("Lỗi dữ liệu", isPresented: hasError) {
                 Button("Đóng", role: .cancel) {}
@@ -247,6 +258,7 @@ struct TransactionsView: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(8)
+        .contentMargins(.bottom, 84, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
         .overlay {
@@ -254,6 +266,22 @@ struct TransactionsView: View {
                 ContentUnavailableView.search(text: searchText)
             }
         }
+    }
+
+    private var quickEntryFloatingButton: some View {
+        Button {
+            QuickEntryRouter.shared.openNew()
+        } label: {
+            Image(systemName: "plus")
+                .font(AppFont.heading)
+                .foregroundStyle(LedgerColors.onAccent)
+                .frame(width: 56, height: 56)
+                .background(LedgerColors.action, in: Circle())
+                .shadow(color: LedgerColors.pocketShadow, radius: 8, x: 0, y: 4)
+                .contentShape(Circle())
+        }
+        .buttonStyle(TactilePressStyle(pressedScale: 0.94, pressedOpacity: 0.9))
+        .accessibilityLabel("Nhập giao dịch")
     }
 
     private func resolvedMonth(selected: Date?, availableMonths: [Date], fallback: Date) -> Date {
@@ -333,6 +361,16 @@ struct TransactionsView: View {
         case .duplicate:
             if let target = snapshots.first(where: { $0.possibleDuplicate }) {
                 navigationPath = [target]
+            }
+        case .detailManual:
+            if let target = snapshots.first(where: { $0.isManual }) {
+                navigationPath = [target]
+            }
+        case .quickEntry:
+            QuickEntryRouter.shared.openDemoExample()
+        case .quickReview:
+            if let target = snapshots.first(where: { $0.needsReview }) {
+                QuickEntryRouter.shared.openReview(target)
             }
         default:
             break

@@ -4,6 +4,7 @@ import SwiftUI
 
 struct TransactionDetailView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
 
     let latestSnapshot: NoticeSnapshot?
     let calendar: Calendar
@@ -13,8 +14,10 @@ struct TransactionDetailView: View {
     @State private var displaySnapshot: NoticeSnapshot
     @State private var showRawNotice: Bool
     @State private var reprocessError: String?
+    @State private var showingCategoryPicker = false
+    @State private var quickEntryTarget: QuickEntryTarget?
     @State private var confirmingDelete = false
-    @State private var deleteError: String?
+    @State private var actionError: String?
 
     init(
         initialSnapshot: NoticeSnapshot,
@@ -31,6 +34,20 @@ struct TransactionDetailView: View {
         _showRawNotice = State(initialValue: initialSnapshot.needsReview)
     }
 
+    private var hasRawNotice: Bool {
+        !displaySnapshot.isManual
+            || !displaySnapshot.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !displaySnapshot.subtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !displaySnapshot.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var hasActionError: Binding<Bool> {
+        Binding(
+            get: { actionError != nil },
+            set: { if !$0 { actionError = nil } }
+        )
+    }
+
     var body: some View {
         List {
             DetailAmountHeader(snapshot: displaySnapshot)
@@ -39,16 +56,28 @@ struct TransactionDetailView: View {
                 DetailAttentionSection(
                     snapshot: displaySnapshot,
                     reprocessError: reprocessError,
-                    onReprocess: handleReprocess
+                    onReprocess: handleReprocess,
+                    onCompleteReview: {
+                        quickEntryTarget = QuickEntryTarget(mode: .review(displaySnapshot))
+                    },
+                    onCountDuplicate: handleCountDuplicate
                 )
             }
 
-            DetailInfoSection(snapshot: displaySnapshot, calendar: calendar)
-
-            DetailRawNoticeSection(
+            DetailInfoSection(
                 snapshot: displaySnapshot,
-                isExpanded: $showRawNotice
+                calendar: calendar,
+                onPickCategory: {
+                    showingCategoryPicker = true
+                }
             )
+
+            if hasRawNotice {
+                DetailRawNoticeSection(
+                    snapshot: displaySnapshot,
+                    isExpanded: $showRawNotice
+                )
+            }
 
             Section {
                 Button(role: .destructive) {
@@ -66,38 +95,60 @@ struct TransactionDetailView: View {
         .background(LedgerColors.canvas)
         .navigationTitle("Chi tiết")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if displaySnapshot.isManual {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Sửa") {
+                        quickEntryTarget = QuickEntryTarget(mode: .edit(displaySnapshot.id))
+                    }
+                }
+            }
+        }
         .onChange(of: latestSnapshot) { _, updated in
             // Keep the last copied snapshot if the record was deleted so the pop transition stays safe.
             if let updated {
                 displaySnapshot = updated
             }
         }
+        .sheet(isPresented: $showingCategoryPicker) {
+            if let direction = displaySnapshot.direction {
+                CategoryPickerSheet(
+                    direction: direction,
+                    selectedID: displaySnapshot.categoryID,
+                    onSelect: handleSetCategory
+                )
+            }
+        }
+        .sheet(item: $quickEntryTarget) { target in
+            QuickEntrySheet(target: target) {
+                refreshLocalSnapshot()
+            }
+        }
         .confirmationDialog(
-            "Xóa thông báo này?",
+            displaySnapshot.isManual ? "Xóa giao dịch này?" : "Xóa thông báo này?",
             isPresented: $confirmingDelete,
             titleVisibility: .visible
         ) {
-            Button("Xóa thông báo", role: .destructive) {
+            Button(displaySnapshot.isManual ? "Xóa giao dịch" : "Xóa thông báo", role: .destructive) {
                 handleDelete()
             }
             Button("Hủy", role: .cancel) {}
         } message: {
-            Text(SheetSync.shared.status != .disconnected
-                 ? "Thông báo gốc và kết quả phân tích sẽ bị xóa khỏi iPhone và cập nhật trong Google Sheet."
-                 : "Thông báo gốc và kết quả phân tích sẽ bị xóa khỏi iPhone.")
+            if displaySnapshot.isManual {
+                Text(SheetSync.shared.status != .disconnected
+                     ? "Giao dịch này sẽ bị xóa khỏi iPhone và cập nhật trong Google Sheet."
+                     : "Giao dịch này sẽ bị xóa khỏi iPhone.")
+            } else {
+                Text(SheetSync.shared.status != .disconnected
+                     ? "Thông báo gốc và kết quả phân tích sẽ bị xóa khỏi iPhone và cập nhật trong Google Sheet."
+                     : "Thông báo gốc và kết quả phân tích sẽ bị xóa khỏi iPhone.")
+            }
         }
-        .alert("Lỗi dữ liệu", isPresented: hasDeleteError) {
+        .alert("Lỗi dữ liệu", isPresented: hasActionError) {
             Button("Đóng", role: .cancel) {}
         } message: {
-            Text(deleteError ?? "")
+            Text(actionError ?? "")
         }
-    }
-
-    private var hasDeleteError: Binding<Bool> {
-        Binding(
-            get: { deleteError != nil },
-            set: { if !$0 { deleteError = nil } }
-        )
     }
 
     @MainActor
@@ -105,8 +156,29 @@ struct TransactionDetailView: View {
         do {
             try onReprocess(displaySnapshot.id)
             reprocessError = nil
+            refreshLocalSnapshot()
         } catch {
             reprocessError = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func handleSetCategory(_ categoryID: String?) {
+        do {
+            try EntryStore.setCategory(categoryID, id: displaySnapshot.id, in: context)
+            refreshLocalSnapshot()
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func handleCountDuplicate() {
+        do {
+            try EntryStore.countDuplicate(id: displaySnapshot.id, in: context)
+            refreshLocalSnapshot()
+        } catch {
+            actionError = error.localizedDescription
         }
     }
 
@@ -116,7 +188,14 @@ struct TransactionDetailView: View {
             try onDelete(displaySnapshot.id)
             dismiss()
         } catch {
-            deleteError = error.localizedDescription
+            actionError = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func refreshLocalSnapshot() {
+        if let record = try? NoticeSnapshotQueries.fetchRecord(id: displaySnapshot.id, in: context) {
+            displaySnapshot = NoticeSnapshot(record)
         }
     }
 }
@@ -156,6 +235,8 @@ private struct DetailAttentionSection: View {
     let snapshot: NoticeSnapshot
     let reprocessError: String?
     let onReprocess: @MainActor () -> Void
+    let onCompleteReview: () -> Void
+    let onCountDuplicate: @MainActor () -> Void
 
     var body: some View {
         Section {
@@ -169,6 +250,7 @@ private struct DetailAttentionSection: View {
                 Button("Phân tích lại") {
                     onReprocess()
                 }
+                .font(AppFont.strong)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
 
                 if let reprocessError {
@@ -186,12 +268,26 @@ private struct DetailAttentionSection: View {
                 )
             }
 
+            if snapshot.needsReview {
+                Button("Nhập số tiền") {
+                    onCompleteReview()
+                }
+                .font(AppFont.strong)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
+
             if snapshot.possibleDuplicate {
                 AttentionMessageRow(
                     symbol: "doc.on.doc",
                     title: "Có thể trùng",
-                    detail: "Giống hệt một thông báo khác trong vòng 10 phút nên chưa được tính vào tổng. Nếu đây là thông báo lặp, bạn có thể xóa."
+                    detail: "Giống một giao dịch khác nên chưa được tính vào tổng. Nếu đây là giao dịch riêng, chọn Tính giao dịch này; nếu trùng, bạn có thể xóa."
                 )
+
+                Button("Tính giao dịch này") {
+                    onCountDuplicate()
+                }
+                .font(AppFont.strong)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             }
         }
         .listRowBackground(LedgerColors.surface)
@@ -230,11 +326,38 @@ private struct AttentionMessageRow: View {
 private struct DetailInfoSection: View {
     let snapshot: NoticeSnapshot
     let calendar: Calendar
+    let onPickCategory: () -> Void
 
     var body: some View {
         Section {
+            if snapshot.direction != nil {
+                let displayCategory = (snapshot.categoryName?.isEmpty == false)
+                    ? snapshot.categoryName
+                    : nil
+                Button(action: onPickCategory) {
+                    LabeledContent("Danh mục") {
+                        HStack(spacing: 6) {
+                            Text(verbatim: displayCategory ?? "Chưa phân loại")
+                                .font(AppFont.body)
+                                .foregroundStyle(displayCategory == nil ? .secondary : .primary)
+                            Image(systemName: "chevron.right")
+                                .font(AppFont.caption)
+                                .foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Chạm để chọn hoặc bỏ danh mục")
+            }
+
             if !snapshot.sourceName.isEmpty {
-                LabeledContent("Ngân hàng", value: snapshot.sourceName)
+                LabeledContent(snapshot.isManual ? "Nguồn" : "Ngân hàng", value: snapshot.sourceName)
+            }
+
+            if let cardName = snapshot.cardName, !cardName.isEmpty {
+                LabeledContent("Thẻ ví", value: cardName)
             }
 
             LabeledContent("Thời gian", value: LedgerFormat.detailDateTime(snapshot.receivedAt, calendar: calendar))

@@ -168,3 +168,168 @@ struct GuideStepRow: View {
         .accessibilityLabel("Bước \(number): \(text)")
     }
 }
+
+struct AmountKeypad: View {
+    let keyHeight: CGFloat
+    let onKey: (String) -> Void
+    let onDelete: () -> Void
+
+    init(
+        keyHeight: CGFloat = 58,
+        onKey: @escaping (String) -> Void,
+        onDelete: @escaping () -> Void
+    ) {
+        self.keyHeight = keyHeight
+        self.onKey = onKey
+        self.onDelete = onDelete
+    }
+
+    private static let digitRows: [[String]] = [
+        ["1", "2", "3"],
+        ["4", "5", "6"],
+        ["7", "8", "9"]
+    ]
+
+    var body: some View {
+        VStack(spacing: 8) {
+            ForEach(Self.digitRows, id: \.self) { row in
+                HStack(spacing: 8) {
+                    ForEach(row, id: \.self) { key in
+                        KeypadKeyButton(label: key, voiceOverLabel: key, height: keyHeight) {
+                            onKey(key)
+                        }
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                KeypadKeyButton(label: "000", voiceOverLabel: "Ba số không", height: keyHeight) {
+                    onKey("000")
+                }
+
+                KeypadKeyButton(label: "0", voiceOverLabel: "0", height: keyHeight) {
+                    onKey("0")
+                }
+
+                Button(action: onDelete) {
+                    Image(systemName: "delete.left")
+                        .font(AppFont.key)
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity, minHeight: keyHeight, maxHeight: keyHeight)
+                        .background(
+                            LedgerColors.surface,
+                            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                .buttonStyle(TactilePressStyle(pressedScale: 0.96, pressedOpacity: 0.85))
+                .accessibilityLabel("Xóa chữ số")
+            }
+        }
+    }
+}
+
+private struct KeypadKeyButton: View {
+    let label: String
+    let voiceOverLabel: String
+    let height: CGFloat
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(verbatim: label)
+                .font(AppFont.key)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
+                .background(
+                    LedgerColors.surface,
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(TactilePressStyle(pressedScale: 0.96, pressedOpacity: 0.85))
+        .accessibilityLabel(voiceOverLabel)
+    }
+}
+
+struct WrappingFlowLayout: Layout {
+    var horizontalSpacing: CGFloat = 8
+    var verticalSpacing: CGFloat = 8
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        let layout = arrange(proposal: proposal, subviews: subviews)
+        return layout.size
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        let layout = arrange(
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height),
+            subviews: subviews
+        )
+        for item in layout.placements {
+            subviews[item.index].place(
+                at: CGPoint(x: bounds.minX + item.origin.x, y: bounds.minY + item.origin.y),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(item.size)
+            )
+        }
+    }
+
+    private struct Placement {
+        let index: Int
+        let origin: CGPoint
+        let size: CGSize
+    }
+
+    private func arrange(
+        proposal: ProposedViewSize,
+        subviews: Subviews
+    ) -> (size: CGSize, placements: [Placement]) {
+        guard !subviews.isEmpty else { return (.zero, []) }
+        let maxWidth = proposal.width ?? .infinity
+        var placements: [Placement] = []
+        placements.reserveCapacity(subviews.count)
+
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var usedWidth: CGFloat = 0
+
+        for (index, subview) in subviews.enumerated() {
+            let childProposal = maxWidth.isFinite
+                ? ProposedViewSize(width: maxWidth, height: nil)
+                : .unspecified
+            var size = subview.sizeThatFits(childProposal)
+            if maxWidth.isFinite, size.width > maxWidth {
+                size.width = maxWidth
+            }
+
+            if x > 0 && maxWidth.isFinite && x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+
+            placements.append(Placement(index: index, origin: CGPoint(x: x, y: y), size: size))
+            rowHeight = max(rowHeight, size.height)
+            usedWidth = max(usedWidth, x + size.width)
+            x += size.width + horizontalSpacing
+        }
+
+        let totalHeight = y + rowHeight
+        let finalWidth = maxWidth.isFinite ? maxWidth : usedWidth
+        return (CGSize(width: finalWidth, height: totalHeight), placements)
+    }
+}
