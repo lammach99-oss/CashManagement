@@ -46,26 +46,38 @@ launch() {
     sleep "$2"
     if [[ ! "$pid" =~ ^[0-9]+$ ]] || ! kill -0 "$pid"; then
         echo "::error::App failed to stay running on $1 ($result)" >&2
-        exit 1
+        # The failed check names itself in the app's own log.
+        xcrun simctl spawn "$udid" log show --last 2m --style compact \
+            --predicate 'process == "CashManagement" AND messageType == 17' | grep -v CoreData | tail -20 >&2 || true
+        report=$(ls -t "$HOME"/Library/Logs/DiagnosticReports/CashManagement*.ips 2>/dev/null | head -1 || true)
+        [[ -z "$report" ]] || grep -A6 '"asi"' "$report" >&2 || true
+        return 1
     fi
 }
 
 number=0
+failed=0
 capture() {
     local screen=$1 appearance=$2 file
     number=$((number + 1))
     printf -v file 'screenshots/%02d-%s-%s.png' "$number" "$screen" "$appearance"
     echo "Capturing $file"
-    launch "$screen" 6
+    # Keep going, so one run shows every broken screen.
+    if ! launch "$screen" 6; then
+        failed=1
+        return 0
+    fi
     xcrun simctl io "$udid" screenshot "$file"
 }
 
 xcrun simctl ui "$udid" appearance light
 xcrun simctl ui "$udid" content_size large
-launch list 10
+launch list 10 || exit 1
+launch migrate 8 || failed=1
 for screen in wallet entry walletEmpty manyAssets goldEntry coinEntry goldHistory goldRing list detail review duplicate empty guide migrate report reportQuarter reportYear sheetOff sheetOn quickEntry quickCalc quickReview entrySaved detailManual reportCategory goldTrades goldTradeForm creditDebts creditLent creditForm creditDetail creditPay installment creditEmpty settings backup backupRestore lock walletHidden transactionsHidden creditHidden; do capture "$screen" light; done
 xcrun simctl ui "$udid" appearance dark
 for screen in wallet entry walletEmpty goldEntry goldHistory list detail report sheetOn quickEntry quickCalc reportCategory goldTrades creditDebts creditDetail installment settings lock walletHidden; do capture "$screen" dark; done
 xcrun simctl ui "$udid" appearance light
 xcrun simctl ui "$udid" content_size accessibility-large
 for screen in wallet entry goldHistory list detail report quickEntry quickCalc goldTradeForm creditDebts creditForm installment settings backup; do capture "$screen" light-accessibility-large; done
+exit "$failed"
