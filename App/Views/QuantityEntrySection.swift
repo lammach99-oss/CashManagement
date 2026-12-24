@@ -79,7 +79,7 @@ struct QuantityEntrySection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if asset.holdings.isEmpty {
+            if asset.holdings.isEmpty && !asset.usesGoldTrades {
                 WalletSegmentedControl(
                     options: QuantityCategory.allCases,
                     selection: category,
@@ -105,21 +105,63 @@ struct QuantityEntrySection: View {
     @ViewBuilder
     private var goldSection: some View {
         let calendar = LedgerFormat.calendar
+        let heldChi: Decimal = asset.holdings.compactMap { holding -> Decimal? in
+            if case .gold(let chi) = holding { return chi }
+            return nil
+        }.first ?? .zero
 
         VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 8) {
-                goldInputRow
+            if asset.usesGoldTrades {
+                VStack(alignment: .leading, spacing: 8) {
+                    if dynamicTypeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Số chỉ")
+                                .font(AppFont.strong)
+                                .foregroundStyle(.primary)
+                            Text(verbatim: "\(Quantity.text(heldChi)) chỉ")
+                                .font(AppFont.heading)
+                                .monospacedDigit()
+                                .foregroundStyle(.primary)
+                        }
+                    } else {
+                        HStack(spacing: 12) {
+                            Text("Số chỉ")
+                                .font(AppFont.strong)
+                                .foregroundStyle(.primary)
+                            Spacer(minLength: 8)
+                            Text(verbatim: "\(Quantity.text(heldChi)) chỉ")
+                                .font(AppFont.heading)
+                                .monospacedDigit()
+                                .foregroundStyle(.primary)
+                        }
+                    }
 
-                Text("1 lượng = 10 chỉ")
-                    .font(AppFont.label)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    Text("Số chỉ được tính tự động từ các giao dịch trong Sổ vàng.")
+                        .font(AppFont.label)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(16)
+                .background(
+                    LedgerColors.surface,
+                    in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+                )
+                .accessibilityElement(children: .combine)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    goldInputRow
+
+                    Text("1 lượng = 10 chỉ")
+                        .font(AppFont.label)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(16)
+                .background(
+                    LedgerColors.surface,
+                    in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+                )
             }
-            .padding(16)
-            .background(
-                LedgerColors.surface,
-                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-            )
 
             VStack(alignment: .leading, spacing: 6) {
                 if let pricePerChi = goldUnitValue?.amount {
@@ -141,6 +183,38 @@ struct QuantityEntrySection: View {
                 }
             }
             .padding(.horizontal, 4)
+
+            NavigationLink(value: GoldTradesRoute()) {
+                HStack(spacing: 10) {
+                    Image(systemName: "book.closed")
+                        .font(AppFont.strong)
+                        .foregroundStyle(LedgerColors.accent)
+                        .accessibilityHidden(true)
+
+                    Text("Sổ vàng")
+                        .font(AppFont.strong)
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Image(systemName: "chevron.right")
+                        .font(AppFont.labelStrong)
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .frame(minHeight: 48)
+                .background(
+                    LedgerColors.surface,
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+            .buttonStyle(TactilePressStyle(pressedScale: 0.985, pressedOpacity: 0.92))
+            .simultaneousGesture(TapGesture().onEnded {
+                focusedField.wrappedValue = nil
+            })
 
             Button {
                 focusedField.wrappedValue = nil

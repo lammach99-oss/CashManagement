@@ -54,6 +54,8 @@ struct GoldPriceHistorySheet: View {
                             calendar: calendar
                         )
 
+                        goldTradesLinkRow
+
                         WalletSegmentedControl(
                             options: GoldHistoryRange.allCases,
                             selection: selectedRange,
@@ -82,6 +84,7 @@ struct GoldPriceHistorySheet: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 4)
                     } else {
+                        goldTradesLinkRow
                         emptyStateView
                     }
                 }
@@ -95,6 +98,9 @@ struct GoldPriceHistorySheet: View {
             .background(LedgerColors.canvas.ignoresSafeArea())
             .navigationTitle("Giá vàng trong nước")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: GoldTradesRoute.self) { route in
+                GoldTradesView(autoOpenNewForm: route.autoOpenForm)
+            }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Xong") {
@@ -117,10 +123,41 @@ struct GoldPriceHistorySheet: View {
         .presentationDetents([.large])
     }
 
+    private var goldTradesLinkRow: some View {
+        NavigationLink(value: GoldTradesRoute()) {
+            HStack(spacing: 10) {
+                Image(systemName: "book.closed")
+                    .font(AppFont.strong)
+                    .foregroundStyle(LedgerColors.accent)
+                    .accessibilityHidden(true)
+
+                Text("Sổ vàng")
+                    .font(AppFont.strong)
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Image(systemName: "chevron.right")
+                    .font(AppFont.labelStrong)
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .frame(minHeight: 48)
+            .background(
+                LedgerColors.surface,
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(TactilePressStyle(pressedScale: 0.985, pressedOpacity: 0.92))
+    }
+
     private var emptyStateView: some View {
         VStack(spacing: 14) {
             Image(systemName: "chart.line.uptrend.xyaxis")
-                .font(.largeTitle)
+                .font(AppFont.hero)
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
 

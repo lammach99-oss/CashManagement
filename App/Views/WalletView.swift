@@ -11,6 +11,7 @@ struct WalletView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var assets: [AssetSnapshot] = []
+    @State private var navigationPath: [GoldTradesRoute] = []
     @State private var monthSummary: MonthSummary?
     @State private var referenceNow = Date()
     @State private var sheetTarget: AmountSheetTarget?
@@ -45,11 +46,14 @@ struct WalletView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $navigationPath) {
             walletContent
                 .background(LedgerColors.canvas.ignoresSafeArea())
                 .navigationTitle("Tài sản")
                 .navigationBarTitleDisplayMode(.large)
+                .navigationDestination(for: GoldTradesRoute.self) { route in
+                    GoldTradesView(autoOpenNewForm: route.autoOpenForm)
+                }
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         Button {
@@ -240,7 +244,10 @@ struct WalletView: View {
             hasAnyEntered: hasAnyEntered,
             monthNumber: monthNumber,
             outgoing: monthSummary?.outgoing ?? 0,
-            incoming: monthSummary?.incoming ?? 0
+            incoming: monthSummary?.incoming ?? 0,
+            onQuickEntry: {
+                QuickEntryRouter.shared.openNew()
+            }
         )
     }
 
@@ -376,6 +383,10 @@ struct WalletView: View {
             goldHistoryTarget = GoldHistorySheetTarget(kind: .sjc)
         case .goldRing:
             goldHistoryTarget = GoldHistorySheetTarget(kind: .ring)
+        case .goldTrades:
+            navigationPath = [GoldTradesRoute(autoOpenForm: false)]
+        case .goldTradeForm:
+            navigationPath = [GoldTradesRoute(autoOpenForm: true)]
         default:
             break
         }
@@ -557,6 +568,7 @@ private struct WalletPocketView: View {
     let monthNumber: Int
     let outgoing: Int64
     let incoming: Int64
+    let onQuickEntry: () -> Void
 
     var body: some View {
         PocketContainer {
@@ -585,6 +597,27 @@ private struct WalletPocketView: View {
                     }
                 }
                 .padding(.top, 18)
+
+                Button(action: onQuickEntry) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "plus")
+                            .font(AppFont.labelStrong)
+                            .accessibilityHidden(true)
+                        Text("Nhập giao dịch")
+                            .font(AppFont.labelStrong)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .foregroundStyle(LedgerColors.onPocket)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .padding(.horizontal, 12)
+                    .background(
+                        LedgerColors.onPocket.opacity(0.14),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.88))
+                .padding(.top, 14)
             }
         }
     }

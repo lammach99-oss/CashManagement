@@ -12,6 +12,12 @@ struct SetupGuideSheet: View {
         "Trong phần thông tin của phím tắt, mở Quyền riêng tư và cho phép chạy khi máy khóa."
     ]
 
+    private static let quickEntrySteps: [String] = [
+        "Nút Tác vụ: vào Cài đặt → Nút Tác vụ → Phím tắt, chọn Ghi giao dịch nhanh để nhập mà không cần mở ứng dụng (hoặc Nhập giao dịch nhanh để mở thẳng biểu mẫu).",
+        "Màn hình chính: mở ứng dụng Phím tắt, tạo phím tắt với tác vụ Ghi giao dịch nhanh rồi chọn Thêm vào Màn hình chính.",
+        "Bạn có thể đặt sẵn thẻ ví hoặc danh mục trong Phím tắt để bỏ qua bước hỏi lại."
+    ]
+
     var body: some View {
         NavigationStack {
             List {
@@ -29,6 +35,17 @@ struct SetupGuideSheet: View {
                     }
                 } header: {
                     Text("Thực hiện một lần cho mỗi ngân hàng")
+                        .font(AppFont.labelStrong)
+                        .textCase(nil)
+                }
+                .listRowBackground(LedgerColors.surface)
+
+                Section {
+                    ForEach(Array(Self.quickEntrySteps.enumerated()), id: \.offset) { index, step in
+                        GuideStepRow(number: index + 1, text: step)
+                    }
+                } header: {
+                    Text("Nhập nhanh")
                         .font(AppFont.labelStrong)
                         .textCase(nil)
                 }

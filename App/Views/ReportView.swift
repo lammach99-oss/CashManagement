@@ -9,7 +9,8 @@ struct ReportView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var snapshots: [NoticeSnapshot] = []
-    @State private var navigationPath: [NoticeSnapshot] = []
+    @State private var outgoingCategories: [SpendingCategory] = []
+    @State private var navigationPath: [ReportDestination] = []
     @State private var referenceNow = Date()
     @State private var period: ReportPeriod = Self.initialPeriod()
     @State private var periodStart: Date?
@@ -17,6 +18,7 @@ struct ReportView: View {
     @State private var errorMessage: String?
     #if DEBUG
     @State private var didApplyDemoScreen = false
+    @State private var pendingScrollToCategory = false
     #endif
 
     private var sheetSync: SheetSync { SheetSync.shared }
@@ -47,6 +49,12 @@ struct ReportView: View {
             $0.isCounted && $0.receivedAt >= report.start && $0.receivedAt < report.end
         }
         let snapshotsByID = Dictionary(uniqueKeysWithValues: snapshots.map { ($0.id, $0) })
+        let categoryRows = buildCategoryRows(
+            ledgerItems: ledgerItems,
+            from: report.start,
+            to: report.end
+        )
+        let periodTitle = LedgerFormat.periodTitle(effectiveStart, period: period, calendar: calendar)
         let topExpenses = Report.largestOutgoing(
             ledgerItems,
             from: report.start,
@@ -60,94 +68,123 @@ struct ReportView: View {
         } ?? currentMonthStart
 
         NavigationStack(path: $navigationPath) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    WalletSegmentedControl(
-                        options: ReportPeriod.allCases,
-                        selection: period,
-                        title: Self.periodTitle
-                    ) { newPeriod in
-                        selectPeriod(newPeriod, from: effectiveStart, calendar: calendar)
-                    }
-
-                    ReportPeriodRow(
-                        title: LedgerFormat.periodTitle(effectiveStart, period: period, calendar: calendar),
-                        period: period,
-                        canGoPrevious: effectiveStart > earliestStart,
-                        canGoNext: effectiveStart < currentStart,
-                        onPrevious: {
-                            let previous = Report.shift(effectiveStart, by: -1, period: period, calendar: calendar)
-                            periodStart = max(previous, earliestStart)
-                        },
-                        onNext: {
-                            let next = Report.shift(effectiveStart, by: 1, period: period, calendar: calendar)
-                            periodStart = next >= currentStart ? nil : next
+            ScrollViewReader { scrollProxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        WalletSegmentedControl(
+                            options: ReportPeriod.allCases,
+                            selection: period,
+                            title: Self.periodTitle
+                        ) { newPeriod in
+                            selectPeriod(newPeriod, from: effectiveStart, calendar: calendar)
                         }
-                    )
 
-                    ReportPocketCard(
-                        report: report,
-                        period: period,
-                        effectiveStart: effectiveStart,
-                        previousStart: previousStart,
-                        isRunningPeriod: isRunningPeriod,
-                        calendar: calendar
-                    )
-
-                    if hasCountedItems {
-                        ReportChartCard(
-                            buckets: report.buckets,
+                        ReportPeriodRow(
+                            title: periodTitle,
                             period: period,
-                            calendar: calendar,
-                            chartKey: "\(period.rawValue)-\(effectiveStart.timeIntervalSinceReferenceDate)"
-                        )
-
-                        ReportTableCard(
-                            buckets: report.buckets,
-                            period: period,
-                            calendar: calendar,
-                            canSelectBucket: { bucket in
-                                bucket.start >= earliestMonthStart && bucket.start <= currentMonthStart
+                            canGoPrevious: effectiveStart > earliestStart,
+                            canGoNext: effectiveStart < currentStart,
+                            onPrevious: {
+                                let previous = Report.shift(effectiveStart, by: -1, period: period, calendar: calendar)
+                                periodStart = max(previous, earliestStart)
                             },
-                            onSelectBucket: { bucket in
-                                openMonth(bucket, currentMonthStart: currentMonthStart, calendar: calendar)
+                            onNext: {
+                                let next = Report.shift(effectiveStart, by: 1, period: period, calendar: calendar)
+                                periodStart = next >= currentStart ? nil : next
                             }
                         )
 
-                        if !topExpenses.isEmpty {
-                            ReportTopExpensesCard(
-                                snapshots: topExpenses,
-                                calendar: calendar
-                            )
-                        }
-                    } else {
-                        Text("Không có giao dịch trong kỳ này.")
-                            .font(AppFont.label)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .frame(maxWidth: .infinity)
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 32)
-                            .background(
-                                LedgerColors.surface,
-                                in: RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            )
-                    }
+                        ReportPocketCard(
+                            report: report,
+                            period: period,
+                            effectiveStart: effectiveStart,
+                            previousStart: previousStart,
+                            isRunningPeriod: isRunningPeriod,
+                            calendar: calendar
+                        )
 
-                    if let footer = LedgerFormat.exclusionFooter(
-                        reviewCount: report.reviewCount,
-                        duplicateCount: report.duplicateCount
-                    ) {
-                        Text(footer)
-                            .font(AppFont.label)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 4)
+                        if hasCountedItems {
+                            ReportChartCard(
+                                buckets: report.buckets,
+                                period: period,
+                                calendar: calendar,
+                                chartKey: "\(period.rawValue)-\(effectiveStart.timeIntervalSinceReferenceDate)"
+                            )
+
+                            ReportTableCard(
+                                buckets: report.buckets,
+                                period: period,
+                                calendar: calendar,
+                                canSelectBucket: { bucket in
+                                    bucket.start >= earliestMonthStart && bucket.start <= currentMonthStart
+                                },
+                                onSelectBucket: { bucket in
+                                    openMonth(bucket, currentMonthStart: currentMonthStart, calendar: calendar)
+                                }
+                            )
+
+                            if !categoryRows.isEmpty {
+                                ReportCategoryCard(
+                                    rows: categoryRows,
+                                    totalOutgoing: report.outgoing,
+                                    periodTitle: periodTitle,
+                                    start: report.start,
+                                    end: report.end
+                                )
+                                .id("report-category-card")
+                                .onAppear {
+                                    #if DEBUG
+                                    if pendingScrollToCategory {
+                                        pendingScrollToCategory = false
+                                        Task { @MainActor in
+                                            scrollProxy.scrollTo("report-category-card", anchor: .top)
+                                        }
+                                    }
+                                    #endif
+                                }
+                            }
+
+                            if !topExpenses.isEmpty {
+                                ReportTopExpensesCard(
+                                    snapshots: topExpenses,
+                                    calendar: calendar
+                                )
+                            }
+                        } else {
+                            Text("Không có giao dịch trong kỳ này.")
+                                .font(AppFont.label)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity)
+                                .padding(.horizontal, 20)
+                                .padding(.vertical, 32)
+                                .background(
+                                    LedgerColors.surface,
+                                    in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                )
+                        }
+
+                        if let footer = LedgerFormat.exclusionFooter(
+                            reviewCount: report.reviewCount,
+                            duplicateCount: report.duplicateCount
+                        ) {
+                            Text(footer)
+                                .font(AppFont.label)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.horizontal, 4)
+                        }
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 24)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 24)
+                .onAppear {
+                    reload()
+                    #if DEBUG
+                    applyDemoScreenIfNeeded(scrollProxy: scrollProxy)
+                    #endif
+                }
             }
             .background(LedgerColors.canvas.ignoresSafeArea())
             .navigationTitle("Báo cáo")
@@ -157,14 +194,24 @@ struct ReportView: View {
                     sheetToolbarButton
                 }
             }
-            .navigationDestination(for: NoticeSnapshot.self) { initial in
-                TransactionDetailView(
-                    initialSnapshot: initial,
-                    latestSnapshot: snapshots.first { $0.id == initial.id },
-                    calendar: calendar,
-                    onReprocess: reprocessNotice,
-                    onDelete: deleteNotice
-                )
+            .navigationDestination(for: ReportDestination.self) { destination in
+                switch destination {
+                case .transaction(let initial):
+                    TransactionDetailView(
+                        initialSnapshot: initial,
+                        latestSnapshot: snapshots.first { $0.id == initial.id },
+                        calendar: calendar,
+                        onReprocess: reprocessNotice,
+                        onDelete: deleteNotice
+                    )
+                case .category(let drilldown):
+                    CategoryTransactionsView(
+                        drilldown: drilldown,
+                        allSnapshots: snapshots,
+                        referenceNow: referenceNow,
+                        calendar: calendar
+                    )
+                }
             }
             .sheet(isPresented: $showingSheetSync) {
                 GoogleSheetView()
@@ -174,12 +221,6 @@ struct ReportView: View {
             } message: {
                 Text(errorMessage ?? "")
             }
-        }
-        .onAppear {
-            reload()
-            #if DEBUG
-            applyDemoScreenIfNeeded()
-            #endif
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
@@ -254,11 +295,60 @@ struct ReportView: View {
         periodStart = target >= currentMonthStart ? nil : target
     }
 
+    private func buildCategoryRows(
+        ledgerItems: [LedgerItem<PersistentIdentifier>],
+        from start: Date,
+        to end: Date
+    ) -> [ReportCategoryRow] {
+        var lookup: [String: SpendingCategory] = Dictionary(
+            uniqueKeysWithValues: Categories.builtIn.map { ($0.id, $0) }
+        )
+        for category in outgoingCategories {
+            lookup[category.id] = category
+        }
+
+        let mapped = Report.outgoingByCategory(ledgerItems, from: start, to: end).map { total -> ReportCategoryRow in
+            if let id = total.categoryID, let category = lookup[id] {
+                return ReportCategoryRow(
+                    categoryID: id,
+                    name: category.name,
+                    symbol: category.symbol,
+                    amount: total.amount,
+                    percent: total.percent
+                )
+            }
+            if let id = total.categoryID,
+               let fallbackName = snapshots.first(where: { $0.categoryID == id })?.categoryName,
+               !fallbackName.isEmpty {
+                return ReportCategoryRow(
+                    categoryID: id,
+                    name: fallbackName,
+                    symbol: "tag",
+                    amount: total.amount,
+                    percent: total.percent
+                )
+            }
+            return ReportCategoryRow(
+                categoryID: nil,
+                name: "Chưa phân loại",
+                symbol: "tag",
+                amount: total.amount,
+                percent: total.percent
+            )
+        }
+
+        let named = mapped.filter { $0.categoryID != nil }
+            .sorted { $0.amount > $1.amount }
+        let uncategorized = mapped.filter { $0.categoryID == nil }
+        return named + uncategorized
+    }
+
     @MainActor
     private func reload() {
         referenceNow = Date()
         do {
             snapshots = try NoticeSnapshotQueries.fetchAll(in: context)
+            outgoingCategories = (try? EntryStore.categories(.outgoing, in: context)) ?? Categories.builtIn
         } catch {
             errorMessage = "Không đọc được danh sách thông báo."
         }
@@ -298,7 +388,7 @@ struct ReportView: View {
 
     #if DEBUG
     @MainActor
-    private func applyDemoScreenIfNeeded() {
+    private func applyDemoScreenIfNeeded(scrollProxy: ScrollViewProxy) {
         guard !didApplyDemoScreen, let screen = DemoScreen.current else { return }
         didApplyDemoScreen = true
         switch screen {
@@ -308,6 +398,12 @@ struct ReportView: View {
             period = .quarter
         case .reportYear:
             period = .year
+        case .reportCategory:
+            period = .month
+            pendingScrollToCategory = true
+            Task { @MainActor in
+                scrollProxy.scrollTo("report-category-card", anchor: .top)
+            }
         case .sheetOff, .sheetOn:
             showingSheetSync = true
         default:
@@ -490,7 +586,7 @@ private struct ReportTopExpensesCard: View {
 
             VStack(spacing: 0) {
                 ForEach(Array(snapshots.enumerated()), id: \.element.id) { index, snapshot in
-                    NavigationLink(value: snapshot) {
+                    NavigationLink(value: ReportDestination.transaction(snapshot)) {
                         HStack(spacing: 8) {
                             TransactionRow(snapshot: snapshot, calendar: calendar, showsDate: true)
                                 .frame(maxWidth: .infinity, alignment: .leading)
