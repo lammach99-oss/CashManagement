@@ -72,21 +72,25 @@ final class StoredCoinPrice {
         return try context.fetch(request).map(\.quote)
     }
 
+    func latestGold(in context: ModelContext) throws -> [GoldKind: GoldDay] {
+        var gold = [GoldKind: GoldDay]()
+        for kind in GoldKind.allCases {
+            let code = kind.rawValue
+            var request = FetchDescriptor<StoredGoldDay>(predicate: #Predicate { $0.code == code },
+                                                         sortBy: [SortDescriptor(\.day, order: .reverse)])
+            request.fetchLimit = 1
+            gold[kind] = try context.fetch(request).first?.quote
+        }
+        return gold
+    }
+
     func value(of holdings: [Holding], in context: ModelContext) throws -> HoldingValue {
         var gold = [GoldKind: GoldDay]()
         let hasGold = holdings.contains { holding in
             if case .gold = holding { return true }
             return false
         }
-        if hasGold {
-            for kind in GoldKind.allCases {
-                let code = kind.rawValue
-                var request = FetchDescriptor<StoredGoldDay>(predicate: #Predicate { $0.code == code },
-                                                             sortBy: [SortDescriptor(\.day, order: .reverse)])
-                request.fetchLimit = 1
-                gold[kind] = try context.fetch(request).first?.quote
-            }
-        }
+        if hasGold { gold = try latestGold(in: context) }
         var coins = [String: CoinPrice]()
         if !holdings.coinIDs.isEmpty {
             for row in try context.fetch(FetchDescriptor<StoredCoinPrice>()) {
@@ -161,7 +165,7 @@ final class StoredCoinPrice {
             }
             // Holdings may have changed while the requests were in flight. Re-evaluate even
             // unchanged quotes because the SJC fallback can switch at Vietnamese midnight.
-            for asset in try context.fetch(FetchDescriptor<StoredAsset>()) where asset.holdingsData != nil {
+            for asset in try context.fetch(FetchDescriptor<StoredAsset>()) where asset.holdingsData != nil && !asset.usesGoldTrades {
                 asset.remember(try value(of: asset.holdings(), in: context))
             }
             if context.hasChanges {

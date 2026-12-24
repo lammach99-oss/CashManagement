@@ -21,6 +21,7 @@ enum SheetSyncError: LocalizedError {
         case .response: return "Phản hồi không hợp lệ. Hãy kiểm tra URL và quyền “Bất kỳ ai”."
         case .refused(let code):
             switch code {
+            case "goldLayout": return "Cột A đến I hoặc phần tổng hợp K–L của trang Vàng đã bị đổi. Hãy đưa về như cũ."
             case "layout": return "Cột A đến H của trang Giao dịch đã bị đổi. Hãy đưa về như cũ rồi đồng bộ lại."
             case "token": return "Mã kết nối không còn đúng. Hãy tạo mã mới trong Google Sheet rồi kết nối lại."
             case "busy": return "Google Sheet đang bận. Hãy thử lại sau."
@@ -177,6 +178,7 @@ enum SheetSyncError: LocalizedError {
     private func snapshot(in context: ModelContext, token: String) throws -> SheetPayload {
         let records = try context.fetch(FetchDescriptor<StoredNotice>(sortBy: [SortDescriptor(\.receivedAt)]))
         let assets = try AssetStore.sheetAssets(in: context)
+        let gold = try GoldTradeStore.sheetGold(in: context)
         // Keep sending every deletion, including when switching spreadsheets.
         let deleted = try context.fetch(FetchDescriptor<PendingSheetDeletion>()).map(\.syncID)
         let rows = records.map { record in
@@ -187,7 +189,7 @@ enum SheetSyncError: LocalizedError {
         }
         try save(context)
         return SheetPayload(token: token, notices: rows, assets: assets, deletedIDs: deleted,
-                            timeZone: LedgerFormat.calendar.timeZone.identifier)
+                            timeZone: LedgerFormat.calendar.timeZone.identifier, gold: gold)
     }
 
     private func save(_ context: ModelContext) throws {

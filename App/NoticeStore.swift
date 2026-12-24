@@ -60,7 +60,7 @@ enum NoticeStore {
 
     static var schema: Schema {
         Schema([StoredNotice.self, StoredAsset.self, PendingSheetDeletion.self,
-                StoredGoldDay.self, StoredCoinPrice.self])
+                StoredGoldDay.self, StoredCoinPrice.self, StoredGoldTrade.self, PendingGoldDeletion.self])
     }
 
     static func openStore(at url: URL) throws -> ModelContainer {

@@ -3,10 +3,12 @@ import Foundation
 import SwiftData
 
 enum AssetError: LocalizedError {
+    case linkedGold
     case emptyName, duplicateName, invalidAmount, invalidHoldings, automatic, missing, save
 
     var errorDescription: String? {
         switch self {
+        case .linkedGold: return "Thẻ này đang dùng sổ vàng. Hãy chỉnh giao dịch trong sổ vàng."
         case .emptyName: return "Hãy nhập tên tài sản."
         case .duplicateName: return "Tên tài sản này đã có. Hãy chọn tên khác."
         case .invalidAmount: return "Số tiền không hợp lệ."
@@ -41,11 +43,17 @@ enum AssetStore {
         // Keep the manual entry intact so removing a notice can reveal it again.
         let bank = try bankBalance(in: context)
         let rows = try assets.map { asset in
-            let holdings = try asset.holdings()
+            var holdings = try asset.holdings()
             var value: HoldingValue?
             var amount = asset.amount
             var updatedAt = asset.updatedAt
-            if !holdings.isEmpty {
+            if asset.usesGoldTrades {
+                let gold = try GoldTradeStore.wallet(in: context)
+                holdings = [.gold(chi: gold.chi)]
+                value = gold.value
+                amount = gold.value.amount ?? 0
+                updatedAt = gold.value.priceDate
+            } else if !holdings.isEmpty {
                 value = try PriceStore.shared.value(of: holdings, in: context)
                 amount = value?.amount ?? 0
                 updatedAt = value?.priceDate
@@ -67,7 +75,7 @@ enum AssetStore {
                                  updatedAt: row.updatedAt, colorIndex: asset.colorIndex,
                                  isAutomatic: asset.isAutomatic, percent: percent,
                                  holdings: row.holdings, priceDate: row.value?.priceDate,
-                                 goldKind: row.value?.goldKind)
+                                 goldKind: row.value?.goldKind, usesGoldTrades: asset.usesGoldTrades)
         }
     }
 
@@ -112,6 +120,7 @@ enum AssetStore {
     static func setAmount(_ amount: Int64, id: PersistentIdentifier, in context: ModelContext) throws {
         guard (0...Portfolio.maximumAmount).contains(amount) else { throw AssetError.invalidAmount }
         let asset = try find(id, in: context)
+        guard !asset.usesGoldTrades else { throw AssetError.linkedGold }
         asset.holdingsData = nil
         asset.amount = amount
         asset.updatedAt = Date()
@@ -120,6 +129,7 @@ enum AssetStore {
 
     static func setHoldings(_ holdings: [Holding], id: PersistentIdentifier, in context: ModelContext) throws {
         let asset = try find(id, in: context)
+        guard !asset.usesGoldTrades else { throw AssetError.linkedGold }
         guard !asset.isAutomatic else { throw AssetError.invalidHoldings }
         let previous = try asset.holdings()
         guard previous != holdings else { return }
@@ -169,6 +179,7 @@ enum AssetStore {
 
     static func delete(id: PersistentIdentifier, in context: ModelContext) throws {
         let asset = try find(id, in: context)
+        guard !asset.usesGoldTrades else { throw AssetError.linkedGold }
         // Also keeps the store from becoming empty, which load() treats as a first launch.
         guard !asset.isAutomatic else { throw AssetError.automatic }
         context.delete(asset)
@@ -189,7 +200,7 @@ enum AssetStore {
         return trimmed
     }
 
-    private static func save(in context: ModelContext) throws {
+    static func save(in context: ModelContext) throws {
         do {
             try context.save()
             NotificationCenter.default.post(name: didChange, object: nil)
