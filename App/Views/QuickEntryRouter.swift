@@ -20,30 +20,14 @@ struct QuickEntryTarget: Identifiable {
 @Observable
 final class QuickEntryRouter {
     static let shared = QuickEntryRouter()
-    static let openNotification = Notification.Name("CashManagement.OpenQuickEntry")
 
     var target: QuickEntryTarget?
 
-    @ObservationIgnored private var isObserving = false
+    // Shortcuts can ask for the form before the tabs exist on a cold launch.
     @ObservationIgnored private var isViewReady = false
     @ObservationIgnored private var pendingTarget: QuickEntryTarget?
-    @ObservationIgnored private var observer: NSObjectProtocol?
 
     private init() {}
-
-    func startObserving() {
-        guard !isObserving else { return }
-        isObserving = true
-        observer = NotificationCenter.default.addObserver(
-            forName: Self.openNotification,
-            object: nil,
-            queue: .main
-        ) { _ in
-            Task { @MainActor in
-                QuickEntryRouter.shared.openNew()
-            }
-        }
-    }
 
     func markViewReady() {
         isViewReady = true

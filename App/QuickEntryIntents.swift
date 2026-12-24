@@ -3,37 +3,13 @@ import CashCore
 import Foundation
 import SwiftData
 
-@MainActor
-enum QuickEntryRoute {
-    private static var ready = false
-    private static var pending = false
-
-    static func open() {
-        guard ready else {
-            pending = true
-            return
-        }
-        pending = false
-        NotificationCenter.default.post(name: Notification.Name("CashManagement.OpenQuickEntry"), object: nil)
-    }
-
-    static func rootAppeared() {
-        ready = true
-        if pending { open() }
-    }
-
-    static func rootDisappeared() {
-        ready = false
-    }
-}
-
 struct OpenQuickEntryIntent: AppIntent {
     static let title: LocalizedStringResource = "Nhập giao dịch nhanh"
     static let openAppWhenRun = true
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        QuickEntryRoute.open()
+        QuickEntryRouter.shared.openNew()
         return .result()
     }
 }
