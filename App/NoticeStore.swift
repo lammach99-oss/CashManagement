@@ -3,7 +3,7 @@ import Foundation
 import SwiftData
 
 enum NoticeError: LocalizedError {
-    case openStore, rawSave, resultSave, deletion
+    case openStore, rawSave, resultSave, deletion, restorePending
 
     var errorDescription: String? {
         switch self {
@@ -11,6 +11,7 @@ enum NoticeError: LocalizedError {
         case .rawSave: return "Không lưu được thông báo gốc. Hãy kiểm tra dung lượng rồi chạy lại tác vụ."
         case .resultSave: return "Đã lưu thông báo gốc. Hãy mở chi tiết trong ứng dụng và chọn Phân tích lại."
         case .deletion: return "Không xóa được thông báo. Hãy thử lại."
+        case .restorePending: return "Hãy đóng hẳn và mở lại ứng dụng để khôi phục dữ liệu rồi chạy lại tác vụ."
         }
     }
 }
@@ -21,7 +22,10 @@ enum NoticeStore {
     private static var cached: ModelContainer?
 
     static func container() throws -> ModelContainer {
-        if let cached { return cached }
+        if let cached {
+            guard !BackupStore.shared.restorePending else { throw NoticeError.openStore }
+            return cached
+        }
         #if DEBUG
         if let screen = DemoScreen.current {
             let container = try screen.makeContainer()
@@ -29,11 +33,9 @@ enum NoticeStore {
             return container
         }
         #endif
-        do {
+        func openLive(_ directory: URL) throws -> ModelContainer {
             let files = FileManager.default
-            let support = try files.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                        appropriateFor: nil, create: true)
-            var folder = support.appendingPathComponent("CashManagement", isDirectory: true)
+            var folder = directory
             let protection: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
             try files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: protection)
             try files.setAttributes(protection, ofItemAtPath: folder.path)
@@ -51,6 +53,10 @@ enum NoticeStore {
             try protectStoreFiles()
             let container = try openStore(at: folder.appendingPathComponent("notices.store"))
             try protectStoreFiles()
+            return container
+        }
+        do {
+            let container = try RestoreFiles.open(openLive)
             cached = container
             return container
         } catch {
@@ -72,13 +78,24 @@ enum NoticeStore {
         return container
     }
 
+    static func save(_ context: ModelContext) throws {
+        guard !BackupStore.shared.restorePending else {
+            context.rollback()
+            throw NoticeError.openStore
+        }
+        let changed = context.hasChanges
+        try context.save()
+        if changed { BackupStore.changed() }
+    }
+
     // All writes run synchronously on the main actor, including concurrent intent invocations.
     static func capture(_ input: BankNotice) throws {
         let context = try container().mainContext
         let record = StoredNotice(input)
+        record.syncID = UUID().uuidString
         context.insert(record)
         do {
-            try context.save()
+            try save(context)
         } catch {
             context.rollback()
             throw NoticeError.rawSave
@@ -129,7 +146,7 @@ enum NoticeStore {
                     card.shortfall = 0
                 }
             }
-            try context.save()
+            try save(context)
         } catch {
             context.rollback() // Only undoes changes made since the raw save.
             throw NoticeError.resultSave
@@ -164,7 +181,7 @@ enum NoticeStore {
             }
             if let id = record.syncID { context.insert(PendingSheetDeletion(id)) }
             context.delete(record)
-            try context.save()
+            try save(context)
             NotificationCenter.default.post(name: didChange, object: nil)
         } catch {
             context.rollback()

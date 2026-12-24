@@ -96,6 +96,9 @@ function doPost(event) {
     if (!data.token || data.token !== props.getProperty('token')) {
       return json_({ ok: false, code: 'token', error: 'Mã kết nối không đúng.' });
     }
+    if ('action' in data) {
+      return json_({ version: 3, ...backupAction_(data, props) });
+    }
     if (![data.notices, data.assets, data.deletedIDs].every(Array.isArray) ||
         !data.deletedIDs.every(id => typeof id === 'string') ||
         !data.notices.every(n => n && typeof n.id === 'string' && n.id && Number.isFinite(n.time) &&
@@ -473,5 +476,91 @@ function writeRuns_(changes, write) {
     const start = i;
     while (i < changes.length && changes[i]) i++;
     write(start, changes.slice(start, i));
+  }
+}
+
+const BACKUPS = 'Sao lưu';
+const PART_SIZE = 45000;
+
+// A–E are a small index. Column F contains only encrypted base64, one part per row.
+function backupAction_(data, props) {
+  const invalid = { ok: false, code: 'data' };
+  const { action, id, bytes, appVersion, index, chunk } = data;
+  const encoded = n => 4 * Math.ceil(n / 3);
+  const validBytes = n => Number.isInteger(n) && n > 0 && n <= 16 * 1024 * 1024;
+  if (!['save', 'list', 'read'].includes(action)) return invalid;
+  if (action !== 'list' && (typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id) ||
+      !Number.isSafeInteger(index) || index < 0)) return invalid;
+  if (action === 'save' && (!validBytes(bytes) || typeof appVersion !== 'string' ||
+      !/^[0-9][0-9.]{0,19}$/.test(appVersion) || typeof chunk !== 'string' ||
+      chunk.length !== Math.min(PART_SIZE, encoded(bytes) - index * PART_SIZE) ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(chunk) ||
+      chunk.length - chunk.replace(/=+$/, '').length !==
+        ((index + 1) * PART_SIZE < encoded(bytes) ? 0 : (3 - bytes % 3) % 3))) return invalid;
+
+  const book = SpreadsheetApp.openById(props.getProperty('book'));
+  let sheet = findSheet_(book, props, BACKUPS);
+  if (!sheet) {
+    if (action === 'list') return { ok: true, copies: [] };
+    if (action !== 'save' || index !== 0) return invalid;
+    sheet = ownedSheet_(book, props, BACKUPS);
+  }
+  if (action === 'save') {
+    sheet.hideSheet();
+    if (!sheet.getLastRow()) {
+      sheet.getRange(1, 1, 1, 6).setValues([['Mã', 'Thời gian', 'Byte', 'Phiên bản', 'Phần', 'Dữ liệu']]);
+    }
+  }
+  const count = sheet.getLastRow() - 1;
+  const rows = count > 0 ? sheet.getRange(2, 1, count, 5).getValues() : [];
+  const groups = new Map();
+  rows.forEach(([key, date, size, version, part], i) => {
+    if (!groups.has(key)) groups.set(key, {
+      info: { id: key, date, bytes: size, appVersion: version }, parts: [],
+      valid: validBytes(size) && Number.isSafeInteger(date) && typeof version === 'string'
+    });
+    const group = groups.get(key);
+    if (!group.valid || group.info.bytes !== size || group.info.date !== date || group.info.appVersion !== version ||
+        !Number.isInteger(part) || part < 0 || part >= Math.ceil(encoded(size) / PART_SIZE) ||
+        group.parts[part]) group.valid = false;
+    else group.parts[part] = i + 2;
+  });
+  const complete = g => g && g.valid && g.parts.filter(Boolean).length === Math.ceil(encoded(g.info.bytes) / PART_SIZE);
+  const copies = [...groups.values()].filter(complete).map(g => g.info).sort((a, b) => b.date - a.date);
+  if (action === 'list') return { ok: true, copies: copies.slice(0, 7) };
+  const group = groups.get(id);
+  if (action === 'read') {
+    if (!complete(group) || !group.parts[index]) return invalid;
+    return { ok: true, chunk: sheet.getRange(group.parts[index], 6).getValues()[0][0] };
+  }
+
+  // Append in order. Metadata and content are committed in the same range write.
+  if (group ? !group.valid || group.info.bytes !== bytes || group.info.appVersion !== appVersion ||
+      group.parts.filter(Boolean).length !== index || group.parts.length !== index : index !== 0) return invalid;
+  const date = group ? group.info.date : Math.max(Date.now(), (copies[0]?.date || 0) + 1);
+  const row = rows.length + 2;
+  try {
+    ensureRows_(sheet, row);
+    sheet.getRange(row, 4).setNumberFormat('@');
+    sheet.getRange(row, 6).setNumberFormat('@');
+    sheet.getRange(row, 1, 1, 6).setValues([[id, date, bytes, appVersion, index, chunk]]);
+    SpreadsheetApp.flush();
+  } catch (_) {
+    return { ok: false, code: 'full' };
+  }
+  if ((index + 1) * PART_SIZE >= encoded(bytes)) {
+    pruneBackups_(sheet, rows, copies, id);
+    SpreadsheetApp.flush();
+  }
+  return { ok: true };
+}
+
+function pruneBackups_(sheet, rows, copies, id) {
+  const keep = new Set([id, ...copies.slice(0, 6).map(copy => copy.id)]);
+  for (let end = rows.length; end > 0;) {
+    let start = end;
+    while (start && !keep.has(rows[start - 1][0])) start--;
+    if (start < end) sheet.deleteRows(start + 2, end - start);
+    end = start - 1;
   }
 }

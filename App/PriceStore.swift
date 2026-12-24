@@ -142,6 +142,7 @@ final class StoredCoinPrice {
         async let ring = PriceFeed.gold(.ring, using: client)
         async let coins = PriceFeed.coins(ids, using: client)
         let (sjcReply, ringReply, coinReply) = await (sjc, ring, coins)
+        guard !BackupStore.shared.restorePending else { return }
         let gold: [GoldKind: PriceFeed] = [.sjc: sjcReply, .ring: ringReply]
         let now = Date()
         var failed = false
@@ -169,7 +170,7 @@ final class StoredCoinPrice {
                 asset.remember(try value(of: asset.holdings(), in: context))
             }
             if context.hasChanges {
-                try context.save()
+                try NoticeStore.save(context)
                 NotificationCenter.default.post(name: AssetStore.didChange, object: nil)
             }
         } catch {

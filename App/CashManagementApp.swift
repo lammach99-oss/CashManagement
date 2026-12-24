@@ -19,12 +19,22 @@ struct CashManagementApp: App {
 
 private struct StoreRoot: View {
     @Environment(\.scenePhase) private var scenePhase
+    @State private var lock = AppLock.shared
     @State private var container: ModelContainer?
     @State private var errorMessage: String?
 
     var body: some View {
         Group {
-            if let container {
+            if lock.isLocked {
+                Button("Mở khóa sổ giao dịch") { Task { await lock.unlock() } }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .foregroundStyle(LedgerColors.onAccent)
+            } else if BackupStore.shared.restorePending {
+                Text("Đã chuẩn bị khôi phục. Hãy đóng hẳn và mở lại ứng dụng.")
+                    .multilineTextAlignment(.center)
+                    .padding()
+            } else if let container {
                 RootTabView()
                     .modelContainer(container)
                     .task(id: scenePhase) {
@@ -55,6 +65,7 @@ private struct StoreRoot: View {
                     .background(LedgerColors.canvas.ignoresSafeArea())
             }
         }
+        .onChange(of: scenePhase, initial: true) { _, phase in lock.sceneChanged(to: phase) }
         .task { open() }
     }
 

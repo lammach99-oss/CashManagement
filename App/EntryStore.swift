@@ -343,7 +343,7 @@ enum EntryStore {
 
     private static func commit(in context: ModelContext) throws {
         do {
-            try context.save()
+            try NoticeStore.save(context)
             NotificationCenter.default.post(name: NoticeStore.didChange, object: nil)
         } catch {
             context.rollback()
