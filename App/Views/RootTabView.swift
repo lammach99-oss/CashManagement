@@ -29,7 +29,8 @@ struct RootTabView: View {
         #if DEBUG
         guard let screen = DemoScreen.current else { return .wallet }
         switch screen {
-        case .wallet, .entry, .walletEmpty, .manyAssets:
+        case .wallet, .entry, .walletEmpty, .manyAssets,
+             .goldEntry, .coinEntry, .goldHistory, .goldRing:
             return .wallet
         case .report, .reportQuarter, .reportYear, .sheetOff, .sheetOn:
             return .report
