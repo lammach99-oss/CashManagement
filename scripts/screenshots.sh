@@ -56,7 +56,7 @@ capture() {
     number=$((number + 1))
     printf -v file 'screenshots/%02d-%s-%s.png' "$number" "$screen" "$appearance"
     echo "Capturing $file"
-    launch "$screen" 4
+    launch "$screen" 6
     xcrun simctl io "$udid" screenshot "$file"
 }
 

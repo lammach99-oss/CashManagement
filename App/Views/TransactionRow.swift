@@ -57,12 +57,11 @@ struct TransactionRow: View {
                 size: badgeSize
             )
         } else {
-            Image(systemName: badgeSymbol)
-                .font(AppFont.labelStrong)
-                .foregroundStyle(badgeForeground)
-                .frame(width: badgeSize, height: badgeSize)
-                .background(badgeFill, in: Circle())
-                .accessibilityHidden(true)
+            IconTile(
+                symbol: badgeSymbol,
+                size: badgeSize,
+                tint: snapshot.needsReview || snapshot.direction == nil ? LedgerColors.attention : .primary
+            )
         }
     }
 
@@ -130,28 +129,6 @@ struct TransactionRow: View {
         case .incoming: return "arrow.down.left"
         case .outgoing: return "arrow.up.right"
         case nil: return "exclamationmark"
-        }
-    }
-
-    private var badgeForeground: Color {
-        if snapshot.needsReview {
-            return LedgerColors.attention
-        }
-        switch snapshot.direction {
-        case .incoming: return LedgerColors.moneyIn
-        case .outgoing: return LedgerColors.moneyOut
-        case nil: return LedgerColors.attention
-        }
-    }
-
-    private var badgeFill: Color {
-        if snapshot.needsReview {
-            return LedgerColors.attention.opacity(0.14)
-        }
-        switch snapshot.direction {
-        case .incoming: return LedgerColors.moneyIn.opacity(0.14)
-        case .outgoing: return LedgerColors.moneyOut.opacity(0.12)
-        case nil: return LedgerColors.attention.opacity(0.14)
         }
     }
 

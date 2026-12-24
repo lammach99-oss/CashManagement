@@ -327,7 +327,7 @@ struct ReportView: View {
                 return ReportCategoryRow(
                     categoryID: id,
                     name: fallbackName,
-                    symbol: "tag.fill",
+                    symbol: "tag",
                     amount: total.amount,
                     percent: total.percent
                 )
@@ -335,7 +335,7 @@ struct ReportView: View {
             return ReportCategoryRow(
                 categoryID: nil,
                 name: "Chưa phân loại",
-                symbol: "tag.slash.fill",
+                symbol: "tag.slash",
                 amount: total.amount,
                 percent: total.percent
             )
