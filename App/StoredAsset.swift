@@ -9,6 +9,7 @@ final class StoredAsset {
     var amount: Int64 = 0
     var updatedAt: Date?
     var holdingsData: Data?
+    var usesGoldTrades: Bool = false
     var colorIndex: Int
     var sortOrder: Int
 
@@ -42,4 +43,5 @@ struct AssetSnapshot: Identifiable, Hashable {
     let holdings: [Holding]
     let priceDate: Date?
     let goldKind: GoldKind?
+    let usesGoldTrades: Bool
 }

@@ -25,14 +25,16 @@ public struct SheetPayload: Encodable {
     private let assets: [SheetAsset]
     public let deletedIDs: [String]
     private let timeZone: String
+    private let gold: SheetGold?
 
     public init(token: String, notices: [SheetNotice], assets: [SheetAsset], deletedIDs: [String],
-                timeZone: String = TimeZone.current.identifier) {
+                timeZone: String = TimeZone.current.identifier, gold: SheetGold? = nil) {
         self.token = token
         self.notices = notices
         self.assets = assets
         self.deletedIDs = deletedIDs
         self.timeZone = timeZone
+        self.gold = gold
     }
 }
 
@@ -53,17 +55,19 @@ public struct SheetNotice: Encodable {
         self.bank = bank
         direction = item.direction?.rawValue
         amount = review ? nil : item.amount
-        // Older parsers can leave differently capitalized balance labels in the memo.
-        self.memo = review ? nil : memo.map { text in
-            let label = #"(?i)\s*\b(?:số\s+dư|tài\s+khoản|tk)\b\s*[:：]?\s*"#
-            // Keep text after a numeric value. For malformed fields, omit the rest of that line.
-            let value = #"(?:[+\-−]?\s*(?:VN[DĐ]\s*)?\d(?:[\d.,\s-]*\d)?\b(?:\s*VN[DĐ]\b)?|.*)"#
-            let lines = text.precomposedStringWithCanonicalMapping.split(whereSeparator: \.isNewline).map {
-                String($0).replacingOccurrences(of: label + value, with: "", options: .regularExpression)
-            }.filter { !$0.isEmpty }
-            return Self.redact(lines.joined(separator: "\n"))
-        }
+        self.memo = review ? nil : memo.map(Self.redactedMemo)
         status = review ? "Cần xem lại" : (item.possibleDuplicate ? "Có thể trùng" : "Đã tính")
+    }
+
+    static func redactedMemo(_ text: String) -> String {
+        // Older parsers can leave differently capitalized balance labels in the memo.
+        let label = #"(?i)\s*\b(?:số\s+dư|tài\s+khoản|tk)\b\s*[:：]?\s*"#
+        // Keep text after a numeric value. For malformed fields, omit the rest of that line.
+        let value = #"(?:[+\-−]?\s*(?:VN[DĐ]\s*)?\d(?:[\d.,\s-]*\d)?\b(?:\s*VN[DĐ]\b)?|.*)"#
+        let lines = text.precomposedStringWithCanonicalMapping.split(whereSeparator: \.isNewline).map {
+            String($0).replacingOccurrences(of: label + value, with: "", options: .regularExpression)
+        }.filter { !$0.isEmpty }
+        return Self.redact(lines.joined(separator: "\n"))
     }
 
     private static let longNumber = try! NSRegularExpression(pattern: #"\d(?:[\s.\p{Pd}−]*\d){8,}"#)

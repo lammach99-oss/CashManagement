@@ -119,6 +119,11 @@ function setup(now) {
     Charts: { ChartType: { COLUMN: 'column' } },
     Utilities: {
       getUuid: randomUUID,
+      parseDate(date, zone, format) {
+        assert.equal(zone, 'Asia/Ho_Chi_Minh');
+        assert.equal(format, 'yyyy-MM-dd');
+        return new Date(date + 'T00:00:00+07:00');
+      },
       formatDate(date, zone, format) {
         assert.equal(format, 'yyyy-MM');
         return new Intl.DateTimeFormat('sv-SE', {
@@ -407,4 +412,125 @@ test('malformed numeric fields cannot write formulas or delete rows', () => {
     assert.equal(post({ ...invalid, deletedIDs: ['kept'] }).ok, false);
     assert.equal(sheet('Giao dịch').rows[1][0], 'kept');
   }
+});
+
+function goldBook() {
+  const buy = { id: 'buy', date: '2026-12-24', isBuy: true, kind: 'SJC', chi: 1.2345,
+    pricePerChi: 12000000, total: 14814000, note: '=literal' };
+  const sale = { ...buy, id: 'sale', isBuy: false, chi: 1, pricePerChi: 13000000,
+    total: 13000000, realised: 1000000, note: 'Đã bán' };
+  return { trades: [buy, sale], deletedIDs: [], sjc: 0.2345, ring: 0, cost: 2814000,
+    value: 3048500, realised: 1000000, unrealised: 234500 };
+}
+
+test('gold writes real dates, numeric quantities, literal notes and a phone summary only when changed', () => {
+  const { book, sync, sheet } = setup();
+  const foreign = book.insertSheet('Vàng');
+  const gold = goldBook();
+  sync({ gold });
+  assert.deepEqual(foreign.rows, []);
+  const tab = sheet('Vàng (app)');
+  assert.equal(tab.hidden, 1);
+  assert.deepEqual(tab.rows[1].slice(0, 9), ['buy', new Date('2026-12-23T17:00:00Z'), 'Mua',
+    'SJC', 1.2345, 12000000, 14814000, '', "'=literal"]);
+  assert.equal(tab.rows[2][2], 'Bán');
+  assert.equal(tab.rows[2][7], 1000000);
+  assert.deepEqual(tab.formats[1].slice(4, 8), ['0.####', '#,##0', '#,##0', '#,##0']);
+  assert.deepEqual(tab.rows.slice(1, 7).map(row => row[11]), [0.2345, 0, 2814000, 3048500, 1000000, 234500]);
+  tab.name = 'Sổ vàng';
+  tab.writes.length = 0;
+  tab.rows[1][8] = '=literal';
+  sync({ gold });
+  assert.deepEqual(tab.writes, []);
+  gold.trades[1].note = 'Mới';
+  sync({ gold });
+  assert.deepEqual(tab.writes, [[3, 1, 1, 9]]);
+  assert.equal(sheet('Vàng (app)'), undefined);
+});
+
+test('gold rejects invalid numbers and changed layouts before any sheet is written', () => {
+  const { sync, post, sheet, sheets } = setup();
+  const gold = goldBook();
+  sync({ gold, notices: [notice('kept')] });
+  const tab = sheet('Vàng');
+  const attempt = payload => {
+    const before = structuredClone(sheets.map(s => s.rows));
+    const result = post({ gold: payload, deletedIDs: ['kept'] });
+    assert.equal(result.ok, false);
+    assert.deepEqual(sheets.map(s => s.rows), before);
+    return result.code;
+  };
+  for (const invalid of [{ ...gold, sjc: '=1+1' }, { ...gold, deletedIDs: [null] },
+    { ...gold, trades: [{ ...gold.trades[0], total: '=2' }] },
+    { ...gold, trades: [{ ...gold.trades[0], date: 'bad' }] }]) {
+    assert.equal(attempt(invalid), 'data');
+  }
+  for (const [row, column] of [[0, 0], [0, 8], [0, 11], [3, 10]]) {
+    const old = tab.rows[row][column];
+    tab.rows[row][column] = '';
+    assert.equal(attempt(gold), 'goldLayout');
+    tab.rows[row][column] = old;
+  }
+  tab.getMaxColumns = () => 11;
+  assert.equal(attempt(gold), 'goldLayout');
+});
+
+test('gold follows sorted IDs, preserves manual cells, and clears only explicitly deleted trades', () => {
+  const { sync, sheet } = setup();
+  const gold = goldBook();
+  const empty = { trades: [], deletedIDs: [], sjc: 0, ring: 0, cost: 0, value: 0, realised: 0, unrealised: 0 };
+  sync({ gold: empty });
+  assert.equal(sheet('Vàng'), undefined);
+  sync({ gold, notices: [notice('buy')] });
+  const tab = sheet('Vàng');
+  tab.rows[1][9] = 'user';
+  tab.rows[2][12] = '=1+1';
+  tab.rows[3][1] = 'manual';
+  const before = structuredClone(tab.rows);
+  sync({});
+  sync({ gold: empty });
+  sync({ gold: { ...empty, deletedIDs: ['unknown'] } });
+  assert.deepEqual(tab.rows, before);
+  const ordered = tab.getRange(2, 1, 2, 9).getValues().reverse();
+  tab.getRange(2, 1, 2, 9).setValues(ordered);
+  const buy = { ...gold.trades[0], note: 'updated' };
+  sync({ gold: { trades: [buy], deletedIDs: ['sale'], sjc: 1.2345, ring: 0, cost: 14814000, realised: 0 } });
+  assert.deepEqual(tab.rows[1].slice(0, 9), Array(9).fill(''));
+  assert.equal(tab.rows[1][9], 'user');
+  assert.equal(tab.rows[2][8], 'updated');
+  assert.equal(tab.rows[2][12], '=1+1');
+  assert.equal(tab.rows[3][1], 'manual');
+  assert.deepEqual(tab.rows.slice(1, 7).map(row => row[11]), [1.2345, 0, 14814000, '', 0, '']);
+  sync({ gold: { ...empty, deletedIDs: ['buy', 'sale'] } });
+  assert.deepEqual(tab.rows[2].slice(0, 9), Array(9).fill(''));
+  assert.equal(sheet('Giao dịch').rows[1][0], 'buy');
+  assert.deepEqual(tab.rows.slice(1, 7).map(row => row[11]), [0, 0, 0, 0, 0, 0]);
+  assert.equal(tab.rows[2][12], '=1+1');
+});
+
+test('gold appends beyond summary and row limits, batches changes and rechecks IDs on deletion', () => {
+  const { sync, sheet } = setup();
+  const gold = goldBook();
+  sync({ gold });
+  const tab = sheet('Vàng');
+  const extra = Array.from({ length: 30 }, (_, i) => ({ ...gold.trades[0], id: 'extra' + i }));
+  gold.trades.push(...extra);
+  tab.writes.length = 0;
+  sync({ gold });
+  assert.deepEqual(tab.writes, [[4, 1, 30, 9]]);
+  tab.writes.length = 0;
+  gold.trades[0].note = 'edited';
+  gold.trades[1].note = 'edited';
+  gold.value++;
+  gold.unrealised++;
+  sync({ gold });
+  assert.deepEqual(tab.writes, [[2, 1, 2, 9], [5, 11, 1, 2], [7, 11, 1, 2]]);
+  const range = tab.getRange.bind(tab);
+  tab.getRange = (row, column, height, width) => {
+    if (row === 4 && width === 1) tab.rows[4][0] = 'replacement';
+    return range(row, column, height, width);
+  };
+  gold.deletedIDs = gold.trades.splice(2, 3).map(t => t.id);
+  sync({ gold });
+  assert.deepEqual(tab.rows.slice(3, 6).map(row => row[0]), ['', 'replacement', '']);
 });

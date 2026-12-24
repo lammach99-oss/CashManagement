@@ -7,6 +7,7 @@ enum DemoScreen: String {
     case list, detail, review, duplicate, empty, guide
     case wallet, entry, walletEmpty, manyAssets, migrate
     case goldEntry, coinEntry, goldHistory, goldRing
+    case goldTrades, goldTradeForm
     case report, reportQuarter, reportYear, sheetOff, sheetOn
 
     static var current: DemoScreen? {
@@ -84,6 +85,19 @@ enum DemoScreen: String {
                 "Mua rau củ, trái cây, bánh mì và nước uống cho buổi dã ngoại cuối tuần cùng gia đình tại công viên")
         if [DemoScreen.wallet, .entry, .manyAssets, .goldEntry, .coinEntry, .goldHistory, .goldRing].contains(self) {
             try populateAssets(in: context)
+        }
+        if self == .goldTrades || self == .goldTradeForm {
+            try populateAssets(in: context)
+            func trade(_ days: Int, _ kind: GoldKind, _ chi: Decimal, _ price: Int64, buy: Bool = true) throws {
+                let date = today.addingTimeInterval(-Double(days) * 86_400)
+                let draft = GoldTradeDraft(isBuy: buy, kind: kind, chi: chi, pricePerChi: price,
+                                           date: date, note: days == 60 ? "Vàng đã có" : "")
+                try GoldTradeStore.save(draft, editing: nil, in: context)
+            }
+            try trade(60, .sjc, 5, 11_800_000)
+            try trade(30, .ring, Decimal(25) / 10, 12_800_000)
+            try trade(15, .sjc, 2, 12_500_000)
+            try trade(3, .sjc, 2, 12_900_000, buy: false)
         }
         return container
     }

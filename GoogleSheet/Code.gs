@@ -3,6 +3,10 @@ const SETUP = 'Kết nối iPhone';
 const LEDGER = 'Giao dịch';
 const REPORT = 'Báo cáo';
 const ASSETS = 'Tài sản';
+const GOLD = 'Vàng';
+const GOLD_HEADER = ['Mã', 'Ngày', 'Loại', 'Loại vàng', 'Chỉ', 'Giá mỗi chỉ', 'Thành tiền', 'Lãi/lỗ đã chốt', 'Ghi chú'];
+const GOLD_LABELS = ['Trên iPhone', 'SJC (chỉ)', 'Nhẫn 9999 (chỉ)', 'Giá vốn', 'Giá trị hiện tại',
+  'Lãi/lỗ đã chốt', 'Lãi/lỗ tạm tính'];
 
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('Sổ giao dịch')
@@ -97,8 +101,14 @@ function doPost(event) {
       return invalid();
     }
 
+    if (data.gold !== undefined && !validGold_(data.gold)) return invalid();
+
     // Ứng dụng web không có bảng tính đang mở như khi chạy từ trình đơn.
     const book = SpreadsheetApp.openById(props.getProperty('book'));
+    const goldSheet = findSheet_(book, props, GOLD);
+    if (goldSheet && !goldLayout_(goldSheet)) {
+      return json_({ ok: false, code: 'goldLayout', error: 'Các cột của trang Vàng đã bị đổi.' });
+    }
     const header = ['Mã', 'Ngày giờ', 'Ngân hàng', 'Loại', 'Tiền vào', 'Tiền ra', 'Nội dung', 'Trạng thái'];
     let ledger = findSheet_(book, props, LEDGER);
     if (ledger) {
@@ -117,6 +127,9 @@ function doPost(event) {
     const zone = reportZone_(data.timeZone, book.getSpreadsheetTimeZone());
     writeReport_(ownedSheet_(book, props, REPORT), ledgerRows_(ledger), zone);
     if (data.assets.length) writeAssets_(ownedSheet_(book, props, ASSETS), data.assets);
+    if (data.gold && (data.gold.trades.length || (goldSheet && data.gold.deletedIDs.length))) {
+      writeGold_(goldSheet || ownedSheet_(book, props, GOLD), data.gold, book.getSpreadsheetTimeZone());
+    }
     SpreadsheetApp.flush();
     const setup = findSheet_(book, props, SETUP);
     if (setup) {
@@ -303,5 +316,101 @@ function writeReport_(sheet, rows, zone) {
       .addRange(source).setNumHeaders(1).setPosition(15, 16, 0, 0)
       .setOption('title', 'Dòng tiền 12 tháng gần nhất').build();
     sheet.insertChart(chart);
+  }
+}
+
+function validGold_(gold) {
+  const optional = n => n == null || Number.isFinite(n);
+  return gold && Array.isArray(gold.deletedIDs) && gold.deletedIDs.every(id => typeof id === 'string' && id) &&
+    [gold.sjc, gold.ring, gold.cost, gold.realised].every(Number.isFinite) &&
+    optional(gold.value) && optional(gold.unrealised) && Array.isArray(gold.trades) &&
+    gold.trades.every(t => t && typeof t.id === 'string' && t.id && typeof t.isBuy === 'boolean' &&
+      typeof t.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.date) &&
+      Number.isFinite(Date.parse(t.date)) && new Date(t.date).toISOString().slice(0, 10) === t.date &&
+      [t.chi, t.pricePerChi, t.total].every(Number.isFinite) && optional(t.realised) &&
+      typeof t.kind === 'string' && typeof t.note === 'string');
+}
+
+function goldLayout_(sheet) {
+  if (sheet.getMaxColumns() < 12 || sheet.getMaxRows() < GOLD_LABELS.length) return false;
+  const header = sheet.getRange(1, 1, 1, 9).getValues()[0];
+  const summary = sheet.getRange(1, 11, GOLD_LABELS.length, 2).getValues();
+  return GOLD_HEADER.every((label, i) => header[i] === label) && summary[0][1] === 'Giá trị' &&
+    GOLD_LABELS.every((label, i) => summary[i][0] === label);
+}
+
+function writeGold_(sheet, gold, zone) {
+  if (!sheet.getLastRow()) {
+    sheet.getRange(1, 1, 1, GOLD_HEADER.length).setValues([GOLD_HEADER]).setFontWeight('bold');
+    sheet.hideColumns(1);
+    sheet.setFrozenRows(1);
+    sheet.setColumnWidth(11, 150);
+  }
+
+  const count = sheet.getLastRow() - 1;
+  const rows = count > 0 ? sheet.getRange(2, 1, count, 9).getValues() : [];
+  // K:L can extend below the last trade.
+  while (rows.length && rows[rows.length - 1].every(cell => cell === '')) rows.pop();
+  // Clear only A:I. Deleting a whole row would move the summary and user columns.
+  const deleted = new Set(gold.deletedIDs);
+  const removals = rows.map(([id]) => deleted.has(cellValue_(id)) && id);
+  let removed = false;
+  writeGoldRuns_(removals, (start, ids) => {
+    const current = sheet.getRange(start + 2, 1, ids.length, 1).getValues();
+    const matches = current.map(([id], i) => id === ids[i]);
+    writeGoldRuns_(matches, (offset, run) => {
+      sheet.getRange(start + offset + 2, 1, run.length, 9).clearContent();
+      removed = true;
+    });
+  });
+  if (!gold.trades.length && !removed) return;
+
+  const updates = new Map();
+  for (const trade of gold.trades) {
+    if (deleted.has(trade.id)) continue;
+    updates.set(trade.id, [literal_(trade.id), Utilities.parseDate(trade.date, zone, 'yyyy-MM-dd'),
+      trade.isBuy ? 'Mua' : 'Bán', literal_(trade.kind), trade.chi, trade.pricePerChi, trade.total,
+      trade.realised ?? '', literal_(trade.note)]);
+  }
+  const changes = rows.map(row => {
+    const id = cellValue_(row[0]);
+    const next = updates.get(id);
+    updates.delete(id);
+    if (next && next.some((cell, i) => cellValue_(cell) !== cellValue_(row[i]))) return next;
+  });
+  for (const row of updates.values()) changes.push(row);
+  ensureRows_(sheet, Math.max(changes.length + 1, GOLD_LABELS.length));
+  writeGoldRuns_(changes, (start, values) => {
+    const row = start + 2, size = values.length;
+    sheet.getRange(row, 1, size, 9).setValues(values);
+    sheet.getRange(row, 2, size, 1).setNumberFormat('dd/MM/yyyy');
+    sheet.getRange(row, 5, size, 1).setNumberFormat('0.####');
+    sheet.getRange(row, 6, size, 3).setNumberFormat('#,##0');
+  });
+
+  const amounts = ['Giá trị', gold.sjc, gold.ring, gold.cost, gold.value ?? '', gold.realised, gold.unrealised ?? ''];
+  const summary = sheet.getRange(1, 11, GOLD_LABELS.length, 2).getValues();
+  const changed = summary.map(([label, amount], i) => {
+    if (label !== GOLD_LABELS[i] || amount !== amounts[i]) return [GOLD_LABELS[i], amounts[i]];
+  });
+  writeGoldRuns_(changed, (start, values) => {
+    sheet.getRange(start + 1, 11, values.length, 2).setValues(values);
+  });
+  if (changed[0]) {
+    sheet.getRange(1, 11, 1, 2).setFontWeight('bold');
+    sheet.getRange(2, 12, 2, 1).setNumberFormat('0.####');
+    sheet.getRange(4, 12, 4, 1).setNumberFormat('#,##0');
+  }
+}
+
+function writeGoldRuns_(changes, write) {
+  for (let i = 0; i < changes.length;) {
+    if (!changes[i]) {
+      i++;
+      continue;
+    }
+    const start = i;
+    while (i < changes.length && changes[i]) i++;
+    write(start, changes.slice(start, i));
   }
 }
