@@ -6,6 +6,7 @@ import SwiftData
 enum DemoScreen: String {
     case list, detail, review, duplicate, empty, guide
     case wallet, entry, walletEmpty, manyAssets, migrate
+    case report, reportQuarter, reportYear, sheetOff, sheetOn
 
     static var current: DemoScreen? {
         let arguments = ProcessInfo.processInfo.arguments
@@ -19,7 +20,8 @@ enum DemoScreen: String {
         if self == .migrate { return Self.migratedContainer() }
 
         let config = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
-        let container = try ModelContainer(for: StoredNotice.self, StoredAsset.self, configurations: config)
+        let container = try ModelContainer(for: StoredNotice.self, StoredAsset.self,
+                                           PendingSheetDeletion.self, configurations: config)
         let context = container.mainContext
         context.autosaveEnabled = false
         guard self != .empty else { return container }
@@ -41,6 +43,23 @@ enum DemoScreen: String {
             context.insert(record)
             try context.save()
             try NoticeStore.process(record, in: context)
+        }
+
+        if [DemoScreen.report, .reportQuarter, .reportYear, .sheetOff, .sheetOn].contains(self) {
+            let start = Ledger.month(of: today, calendar: calendar)
+            for offset in (0..<14).reversed() {
+                guard let month = calendar.date(byAdding: .month, value: -offset, to: start),
+                      let days = calendar.dateComponents([.day], from: month, to: today).day else { continue }
+                let pay = 15_000_000 + (offset * 7 % 9) * 850_000
+                try add(days, 7, 30, "+ VND \(pay)", "25000000", "Lương tháng")
+                for (week, memo) in ["Tiền nhà", "Đi chợ", "Học phí", "Đi lại"].enumerated() where days >= week * 7 {
+                    let cost = 1_250_000 + ((offset + week) * 5 % 7) * 425_000
+                    try add(days - week * 7, 10, 0, "- VND \(cost)", "19000000", memo)
+                }
+                if days >= 14 {
+                    try add(days - 14, 8, 15, "+ VND 2,500,000", "22000000", "Thưởng dự án")
+                }
+            }
         }
 
         let dayOfMonth = calendar.component(.day, from: today)
@@ -88,38 +107,101 @@ enum DemoScreen: String {
     @MainActor
     private static func migratedContainer() -> ModelContainer {
         do {
-            let files = FileManager.default
-            let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-            try files.createDirectory(at: folder, withIntermediateDirectories: true)
-            let url = folder.appendingPathComponent("notices.store")
-            let input = BankNotice(source: .techcombank, title: "+ VND 5,000", subtitle: "",
-                                   body: "Số dư: VND 15,000\nGiao dịch mẫu", receivedAt: Date())
-
-            // Release the 1.1 store before opening the same SQLite file with the production schema.
-            try autoreleasepool {
-                let schema = Schema([StoredNotice.self])
-                let config = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
-                let legacy = try ModelContainer(for: schema, configurations: [config])
-                let context = ModelContext(legacy)
-                let record = StoredNotice(input)
-                context.insert(record)
-                try context.save()
-                try NoticeStore.process(record, in: context)
-            }
-
-            let container = try NoticeStore.openStore(at: url)
-            let context = container.mainContext
-            let notices = try context.fetch(FetchDescriptor<StoredNotice>())
-            guard notices.count == 1, notices.first?.body == input.body, notices.first?.title == input.title else {
-                fatalError("Migration lost the 1.1 notice")
-            }
-            let assets = try AssetStore.load(in: context)
-            guard assets.count == 7, assets.first(where: { $0.isAutomatic })?.amount == 15_000 else {
-                fatalError("Migration failed to load assets or recover the Techcombank balance")
-            }
-            return container
+            _ = try migrate(withAssets: false)
+            return try migrate(withAssets: true)
         } catch {
             fatalError("Migration check failed: \(error)")
+        }
+    }
+
+    @MainActor
+    private static func migrate(withAssets: Bool) throws -> ModelContainer {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent("notices.store")
+        let input = BankNotice(source: .techcombank, title: "+ VND 5,000", subtitle: "",
+                               body: "Số dư: VND 15,000\nGiao dịch mẫu", receivedAt: Date())
+
+        // Both releases used the same notice entity. Only 1.2 included assets.
+        try autoreleasepool {
+            let schema = withAssets ? Schema([Legacy.StoredNotice.self, Legacy.StoredAsset.self])
+                                    : Schema([Legacy.StoredNotice.self])
+            let config = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
+            let legacy = try ModelContainer(for: schema, configurations: [config])
+            let context = ModelContext(legacy)
+            context.insert(Legacy.StoredNotice(input))
+            if withAssets { context.insert(Legacy.StoredAsset()) }
+            try context.save()
+        }
+
+        let container = try NoticeStore.openStore(at: url)
+        let context = container.mainContext
+        let notices = try context.fetch(FetchDescriptor<StoredNotice>())
+        guard notices.count == 1, let row = notices.first, row.syncID == nil,
+              row.body == input.body, row.title == input.title, row.processed,
+              row.amount == 5_000, row.balance == 15_000, row.memo == "Giao dịch mẫu" else {
+            fatalError("Migration lost the saved notice")
+        }
+        let assets = try AssetStore.load(in: context)
+        if withAssets {
+            guard assets.count == 1, assets.first?.name == "Tiết kiệm", assets.first?.amount == 42_000,
+                  assets.first?.updatedAt != nil else { fatalError("Migration lost the 1.2 asset") }
+        } else if assets.count != 7 || assets.first(where: { $0.isAutomatic })?.amount != 15_000 {
+            fatalError("Migration failed to load assets or recover the 1.1 Techcombank balance")
+        }
+        return container
+    }
+}
+
+// Frozen SQLite fixtures. Keep these declarations independent of future model changes.
+private enum Legacy {
+    @Model
+    final class StoredNotice {
+        var source: String
+        var title: String
+        var subtitle: String
+        var body: String
+        var receivedAt: Date
+        var processed = false
+        var direction: String?
+        var amount: Int64?
+        var balance: Int64?
+        var accountLast4: String?
+        var memo: String?
+        var reviewReason: String?
+        var possibleDuplicate = false
+
+        init(_ notice: BankNotice) {
+            source = notice.source.rawValue
+            title = notice.title
+            subtitle = notice.subtitle
+            body = notice.body
+            receivedAt = notice.receivedAt
+            processed = true
+            direction = "incoming"
+            amount = 5_000
+            balance = 15_000
+            memo = "Giao dịch mẫu"
+        }
+    }
+
+    @Model
+    final class StoredAsset {
+        var name: String
+        var isAutomatic: Bool
+        var amount: Int64 = 0
+        var updatedAt: Date?
+        var colorIndex: Int
+        var sortOrder: Int
+
+        init() {
+            name = "Tiết kiệm"
+            isAutomatic = false
+            colorIndex = 0
+            sortOrder = 2
+            amount = 42_000
+            updatedAt = Date()
         }
     }
 }

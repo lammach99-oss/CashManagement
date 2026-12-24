@@ -4,6 +4,7 @@ import SwiftData
 
 @Model
 final class StoredNotice {
+    var syncID: String?
     var source: String
     var title: String
     var subtitle: String
@@ -38,5 +39,15 @@ final class StoredNotice {
         case .momo: return "MoMo"
         case nil: return source
         }
+    }
+}
+
+// Saved in the same transaction as the deletion, including while offline.
+@Model
+final class PendingSheetDeletion {
+    var syncID: String
+
+    init(_ syncID: String) {
+        self.syncID = syncID
     }
 }

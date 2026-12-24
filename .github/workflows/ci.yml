@@ -26,9 +26,17 @@ jobs:
           persist-credentials: false
       - run: swift test --package-path Packages/CashCore
 
+  sheet-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node --test GoogleSheet/Code.test.js
+
   screenshots:
     if: github.event_name == 'workflow_dispatch' && inputs.target != 'ipa'
-    needs: core-tests
+    needs: [core-tests, sheet-tests]
     runs-on: xcode-27
     timeout-minutes: 25
     steps:
@@ -52,7 +60,7 @@ jobs:
 
   build-ipa:
     if: github.event_name == 'workflow_dispatch' && inputs.target != 'screenshots'
-    needs: core-tests
+    needs: [core-tests, sheet-tests]
     runs-on: xcode-27
     timeout-minutes: 25
     steps:

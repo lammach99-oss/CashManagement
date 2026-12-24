@@ -4,13 +4,24 @@
 
 ## Tài sản
 
-Chọn từng loại tài sản để nhập số tiền hiện có, cộng thêm hoặc trừ đi một khoản. Ứng dụng không tra giá thị trường. Số dư Techcombank tự cập nhật theo thông báo mới nhất của từng tài khoản. Nếu bạn nhập số dư bằng tay, ứng dụng dùng số đó cho đến khi nhận được thông báo mới có số dư. Dữ liệu chỉ lưu trên iPhone và không nằm trong bản sao lưu hệ thống.
+Chọn từng loại tài sản để nhập số tiền hiện có, cộng thêm hoặc trừ đi một khoản. Ứng dụng không tra giá thị trường. Số dư Techcombank tự cập nhật theo thông báo mới nhất của từng tài khoản. Nếu bạn nhập số dư bằng tay, ứng dụng dùng số đó cho đến khi nhận được thông báo mới có số dư. Kho dữ liệu trên iPhone không nằm trong bản sao lưu hệ thống. Bạn có thể bật đồng bộ một chiều sang Google Sheet.
+
+## Báo cáo và Google Sheet
+
+Mở **Báo cáo** để xem tiền vào, tiền ra và chênh lệch theo tháng, quý hoặc năm. Giao dịch **Cần xem lại** và **Có thể trùng** không tính vào tổng.
+
+1. Trên máy tính, tạo một bảng tính Google riêng tư. Chọn **Tiện ích mở rộng → Apps Script**, thay nội dung tệp bằng toàn bộ [Code.gs](GoogleSheet/Code.gs), lưu rồi tải lại bảng tính.
+2. Trong Apps Script, chọn **Triển khai → Tùy chọn triển khai mới → Chọn loại → Ứng dụng web**. Chọn **Thực thi với tư cách: Tôi** và **Người có quyền truy cập: Bất kỳ ai**. Bấm **Triển khai**, chọn tài khoản, xem và chấp thuận màn hình cấp quyền. Sao chép URL ứng dụng web kết thúc bằng `/exec`. Tài khoản Google công ty có thể cấm **Bất kỳ ai**.
+3. Trong bảng tính, chọn **Sổ giao dịch → Kết nối iPhone**, dán URL và xác nhận. Trên iPhone, mở cùng bảng tính, sao chép cả ô **A2** của trang **Kết nối iPhone**. Trong ứng dụng, vào **Báo cáo → Google Sheet**, dán mã và kết nối. Trang chứa mã tự xóa sau lần đồng bộ đầu tiên thành công.
+4. Giữ bí mật mã và bảng tính. Nếu lộ mã, chọn **Sổ giao dịch → Tạo mã mới** rồi kết nối lại. Để dừng gửi, chọn **Ngắt kết nối** trong màn hình Google Sheet trên iPhone. Dữ liệu đã gửi vẫn còn trong bảng tính.
+
+Khi kết nối, iPhone gửi lại toàn bộ giao dịch với mã ngẫu nhiên, thời gian, ngân hàng, chiều, số tiền, nội dung đã che dãy từ 9 chữ số (chỉ giữ 4 số cuối) và trạng thái. Dòng **Cần xem lại** không gửi số tiền và nội dung. Ứng dụng không gửi tiêu đề, phụ đề, thân thông báo gốc, trường tài khoản hay số dư sau từng giao dịch. Mỗi tài sản đã có số tiền, gồm cả số dư Techcombank đang hiện trong ứng dụng, được gửi với tên, số tiền, tỷ lệ và lúc cập nhật. Chỉ giao dịch bạn xóa rõ ràng trong ứng dụng mới bị xóa khỏi bảng tính. Cài lại ứng dụng không xóa các dòng cũ và không tải dữ liệu về máy.
 
 ## Tạo IPA, chụp màn hình và cài trên Windows
 
-1. Trong kho GitHub, mở **Actions → Cash Management → Run workflow**. Chọn nhánh và chọn `target` rồi chạy. Mặc định `both` tạo cả IPA và ảnh chụp màn hình. Chọn `screenshots` để chỉ chụp ảnh hoặc `ipa` để chỉ tạo IPA. Mỗi lần push hoặc mở pull request chỉ chạy kiểm thử CashCore trên Linux.
-2. Sau khi CashCore vượt qua kiểm thử, các job đã chọn chạy trên macOS với Xcode 27.2. Tải kết quả trong mục **Artifacts** của lần chạy (lưu 14 ngày).
-   - **CashManagement-screenshots** gồm 20 ảnh PNG tiếng Việt với dữ liệu giả trên trình mô phỏng iPhone, ở chế độ sáng, tối và cỡ chữ lớn trợ năng. Nếu job bị lỗi, bạn vẫn có thể tải những ảnh đã chụp được.
+1. Trong kho GitHub, mở **Actions → Cash Management → Run workflow**. Chọn nhánh và chọn `target` rồi chạy. Mặc định `both` tạo cả IPA và ảnh chụp màn hình. Chọn `screenshots` để chỉ chụp ảnh hoặc `ipa` để chỉ tạo IPA. Mỗi lần push hoặc mở pull request chỉ chạy kiểm thử CashCore và Google Sheet trên Linux.
+2. Sau khi cả hai bộ kiểm thử đều đạt, các job đã chọn chạy trên macOS với Xcode 27.2. Tải kết quả trong mục **Artifacts** của lần chạy (lưu 14 ngày).
+   - **CashManagement-screenshots** gồm 28 ảnh PNG tiếng Việt với dữ liệu giả trên trình mô phỏng iPhone, ở chế độ sáng, tối và cỡ chữ lớn trợ năng. Nếu job bị lỗi, bạn vẫn có thể tải những ảnh đã chụp được.
    - **CashManagement-unsigned** chứa bản Release chưa ký. Giải nén ZIP để lấy `CashManagement-unsigned.ipa`.
 3. Kết nối iPhone với Windows, tin cậy máy tính, rồi mở Sideloadly. Chọn iPhone, kéo IPA vào, nhập Apple ID của bạn và chọn **Start**. IPA cần được ký trước khi chạy.
 4. Nếu iOS yêu cầu, tin cậy hồ sơ nhà phát triển trong **Cài đặt → Cài đặt chung → VPN & Quản lý thiết bị** và bật **Chế độ nhà phát triển**. Mở **Sổ giao dịch** một lần.
@@ -32,4 +43,4 @@ Trong hướng dẫn về Phím tắt, Apple chưa liệt kê **Thông báo** tr
 - Sau khi khởi động lại iPhone, mở khóa ít nhất một lần rồi khóa màn hình. Chờ thông báo ngân hàng khi máy vẫn khóa. Giữ máy khóa thêm hai phút rồi ghi lại giờ mở khóa. Trong **Sổ giao dịch**, giờ của dòng mới là lúc tác vụ chạy và phải sớm hơn giờ mở khóa. Đối chiếu các trường gốc với bản dự phòng. Nếu giờ ghi trùng lúc mở khóa hoặc máy yêu cầu xác nhận thì phép thử chưa đạt.
 - Nếu thiếu bản ghi, kiểm tra ghi chú dự phòng và lỗi tự động hóa để xác định tác vụ nào bị dừng. Nếu đã lưu bản gốc nhưng chưa phân tích xong, mở **Chi tiết → Phân tích lại**.
 
-Ứng dụng lưu cục bộ, loại kho dữ liệu khỏi bản sao lưu hệ thống và không gửi phân tích sử dụng. Bản gốc có thể chứa số tài khoản đầy đủ, số điện thoại và mã giao dịch. **Không commit thông báo thật**, ảnh chụp hoặc bản xuất dữ liệu lên Git.
+Ứng dụng không gửi phân tích sử dụng. Đồng bộ sang Google Sheet chỉ hoạt động khi bạn kết nối. Bản gốc có thể chứa số tài khoản đầy đủ, số điện thoại và mã giao dịch. **Không commit thông báo thật**, ảnh chụp hoặc bản xuất dữ liệu lên Git.

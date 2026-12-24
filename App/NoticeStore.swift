@@ -52,6 +52,7 @@ enum NoticeStore {
             let container = try openStore(at: folder.appendingPathComponent("notices.store"))
             try protectStoreFiles()
             cached = container
+            _ = SheetSync.shared
             return container
         } catch {
             throw NoticeError.openStore
@@ -59,7 +60,7 @@ enum NoticeStore {
     }
 
     static func openStore(at url: URL) throws -> ModelContainer {
-        let schema = Schema([StoredNotice.self, StoredAsset.self])
+        let schema = Schema([StoredNotice.self, StoredAsset.self, PendingSheetDeletion.self])
         let config = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
         let container = try ModelContainer(for: schema, configurations: [config])
         container.mainContext.autosaveEnabled = false
@@ -140,6 +141,7 @@ enum NoticeStore {
                     survivor?.receivedAt = min(deleted.notice.receivedAt, survivor?.receivedAt ?? .distantFuture)
                 }
             }
+            if let id = record.syncID { context.insert(PendingSheetDeletion(id)) }
             context.delete(record)
             try context.save()
             NotificationCenter.default.post(name: didChange, object: nil)

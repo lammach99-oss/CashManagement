@@ -59,6 +59,14 @@ enum AssetStore {
         }
     }
 
+    /// The wallet as shown in the app, so both totals agree. Categories never filled in are left out.
+    static func sheetAssets(in context: ModelContext) throws -> [SheetAsset] {
+        try load(in: context).compactMap { asset in
+            guard let updated = asset.updatedAt else { return nil }
+            return SheetAsset(name: asset.name, amount: asset.amount, percent: asset.percent, updated: updated)
+        }
+    }
+
     private static func bankBalance(in context: ModelContext) throws -> BankBalance? {
         let source = BankSource.techcombank.rawValue
         let descriptor = FetchDescriptor<StoredNotice>(predicate: #Predicate {
