@@ -289,12 +289,12 @@ struct ReportTableCard: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             } else {
-                AmountText(value: LedgerFormat.unsignedAmount(bucket.incoming))
+                AmountText(value: LedgerFormat.displayAmount(bucket.incoming))
                     .font(AppFont.tableStrong)
                     .foregroundStyle(bucket.incoming > 0 ? LedgerColors.moneyIn : .secondary)
                     .frame(maxWidth: .infinity, alignment: .trailing)
 
-                AmountText(value: LedgerFormat.unsignedAmount(bucket.outgoing))
+                AmountText(value: LedgerFormat.displayAmount(bucket.outgoing))
                     .font(AppFont.tableStrong)
                     .foregroundStyle(bucket.outgoing > 0 ? LedgerColors.moneyOut : .secondary)
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -340,7 +340,7 @@ struct ReportTableCard: View {
                     Text("Tiền vào")
                         .font(AppFont.label)
                         .foregroundStyle(.secondary)
-                    AmountText(value: LedgerFormat.unsignedAmount(bucket.incoming))
+                    AmountText(value: LedgerFormat.displayAmount(bucket.incoming))
                         .font(AppFont.tableStrong)
                         .foregroundStyle(bucket.incoming > 0 ? LedgerColors.moneyIn : .secondary)
                 }
@@ -349,7 +349,7 @@ struct ReportTableCard: View {
                     Text("Tiền ra")
                         .font(AppFont.label)
                         .foregroundStyle(.secondary)
-                    AmountText(value: LedgerFormat.unsignedAmount(bucket.outgoing))
+                    AmountText(value: LedgerFormat.displayAmount(bucket.outgoing))
                         .font(AppFont.tableStrong)
                         .foregroundStyle(bucket.outgoing > 0 ? LedgerColors.moneyOut : .secondary)
                 }

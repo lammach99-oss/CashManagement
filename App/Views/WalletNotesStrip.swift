@@ -88,7 +88,7 @@ struct WalletNotesStrip: View {
                 name: card.name,
                 colorIndex: card.colorIndex,
                 leadingSymbol: nil,
-                defaultBottomText: card.updatedAt != nil ? LedgerFormat.unsignedAmount(card.amount) : "Chưa nhập",
+                defaultBottomText: card.updatedAt != nil ? LedgerFormat.displayAmount(card.amount) : "Chưa nhập",
                 isSelected: isSelected,
                 preview: isSelected ? preview : nil,
                 fullWidth: fullWidth
@@ -102,8 +102,8 @@ struct WalletNotesStrip: View {
             let choice = CardChoice.credit(credit.id)
             let isSelected = selectedCard == choice
             let currentText = credit.status.owed < 0
-                ? "Dư có \(LedgerFormat.unsignedAmount(-credit.status.owed))"
-                : "Nợ \(LedgerFormat.unsignedAmount(credit.status.owed))"
+                ? "Dư có \(LedgerFormat.displayAmount(-credit.status.owed))"
+                : "Nợ \(LedgerFormat.displayAmount(credit.status.owed))"
             WalletNoteItemButton(
                 name: credit.name,
                 colorIndex: credit.colorIndex,
@@ -143,19 +143,22 @@ private struct WalletNoteItemButton: View {
 
     private var voiceOverLabel: String {
         let prefix = leadingSymbol != nil ? "Thẻ tín dụng \(name)" : name
+        let raw: String
         switch preview {
         case .remaining(let remaining):
-            return "\(prefix), còn \(LedgerFormat.unsignedAmount(remaining))."
+            raw = "\(prefix), còn \(LedgerFormat.displayAmount(remaining))."
         case .missing(let missing):
-            return "\(prefix), thiếu \(LedgerFormat.unsignedAmount(missing))."
+            raw = "\(prefix), thiếu \(LedgerFormat.displayAmount(missing))."
         case .owed(let owed):
             if owed < 0 {
-                return "\(prefix), dư có \(LedgerFormat.unsignedAmount(-owed))."
+                raw = "\(prefix), dư có \(LedgerFormat.displayAmount(-owed))."
+            } else {
+                raw = "\(prefix), nợ \(LedgerFormat.displayAmount(owed))."
             }
-            return "\(prefix), nợ \(LedgerFormat.unsignedAmount(owed))."
         case nil:
-            return "\(prefix), \(defaultBottomText)."
+            raw = "\(prefix), \(defaultBottomText)."
         }
+        return LedgerFormat.spoken(raw)
     }
 
     var body: some View {
@@ -237,7 +240,7 @@ private struct WalletNoteItemButton: View {
     private var bottomLine: some View {
         switch preview {
         case .remaining(let remaining):
-            let text = "Còn \(LedgerFormat.unsignedAmount(remaining))"
+            let text = "Còn \(LedgerFormat.displayAmount(remaining))"
             Text(verbatim: text)
                 .font(AppFont.captionStrong)
                 .monospacedDigit()
@@ -249,7 +252,7 @@ private struct WalletNoteItemButton: View {
                 .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: text)
 
         case .missing(let missing):
-            let text = "Thiếu \(LedgerFormat.unsignedAmount(missing))"
+            let text = "Thiếu \(LedgerFormat.displayAmount(missing))"
             HStack(spacing: 4) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(AppFont.axis)
@@ -267,8 +270,8 @@ private struct WalletNoteItemButton: View {
 
         case .owed(let owed):
             let text = owed < 0
-                ? "Dư có \(LedgerFormat.unsignedAmount(-owed))"
-                : "Nợ \(LedgerFormat.unsignedAmount(owed))"
+                ? "Dư có \(LedgerFormat.displayAmount(-owed))"
+                : "Nợ \(LedgerFormat.displayAmount(owed))"
             Text(verbatim: text)
                 .font(AppFont.captionStrong)
                 .monospacedDigit()

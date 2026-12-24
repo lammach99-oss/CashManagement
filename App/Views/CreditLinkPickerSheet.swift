@@ -109,7 +109,7 @@ struct CreditLinkPickerSheet: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("\(credit.name), \(CreditFormat.kindShortTitle(credit.kind)), \(CreditFormat.owedText(credit.status.owed)).")
+                            .accessibilityLabel(LedgerFormat.spoken("\(credit.name), \(CreditFormat.kindShortTitle(credit.kind)), \(CreditFormat.owedText(credit.status.owed))."))
                             .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
                     }

@@ -503,24 +503,31 @@ private struct ReportPocketCard: View {
     var body: some View {
         PocketContainer(showsShadow: false, horizontalPadding: 20, verticalPadding: 22) {
             VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Chênh lệch")
-                        .font(AppFont.labelMedium)
-                        .foregroundStyle(LedgerColors.pocketSecondary)
+                HStack(alignment: .top, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Chênh lệch")
+                            .font(AppFont.labelMedium)
+                            .foregroundStyle(LedgerColors.pocketSecondary)
 
-                    AmountText(value: LedgerFormat.netAmount(report.net))
-                        .font(AppFont.hero)
-                        .foregroundStyle(LedgerColors.onPocket)
-                        .contentTransition(reduceMotion ? .identity : .numericText())
-                        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: report.net)
+                        AmountText(value: LedgerFormat.netAmount(report.net))
+                            .font(AppFont.hero)
+                            .foregroundStyle(LedgerColors.onPocket)
+                            .contentTransition(reduceMotion ? .identity : .numericText())
+                            .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: report.net)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .combine)
+
+                    PrivacyEyeButton()
+                        .padding(.top, -8)
+                        .padding(.trailing, -10)
                 }
-                .accessibilityElement(children: .combine)
 
                 flowFigures
                     .padding(.top, 18)
 
                 if let previousOutgoing = report.previousOutgoing {
-                    Text(verbatim: LedgerFormat.spendingComparison(
+                    let comparison = LedgerFormat.spendingComparison(
                         outgoing: report.outgoing,
                         previousOutgoing: previousOutgoing,
                         previousStart: previousStart,
@@ -528,11 +535,13 @@ private struct ReportPocketCard: View {
                         period: period,
                         isRunningPeriod: isRunningPeriod,
                         calendar: calendar
-                    ))
-                    .font(AppFont.label)
-                    .foregroundStyle(LedgerColors.pocketSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 14)
+                    )
+                    Text(verbatim: comparison)
+                        .font(AppFont.label)
+                        .foregroundStyle(LedgerColors.pocketSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 14)
+                        .accessibilityLabel(LedgerFormat.spoken(comparison))
                 }
             }
         }
@@ -565,7 +574,7 @@ private struct ReportPocketCard: View {
             Text("Tiền vào")
                 .font(AppFont.label)
                 .foregroundStyle(LedgerColors.pocketSecondary)
-            AmountText(value: LedgerFormat.unsignedAmount(report.incoming))
+            AmountText(value: LedgerFormat.displayAmount(report.incoming))
                 .font(AppFont.strong)
                 .foregroundStyle(report.incoming > 0 ? LedgerColors.pocketMoneyIn : LedgerColors.pocketSecondary)
         }
@@ -577,7 +586,7 @@ private struct ReportPocketCard: View {
             Text("Tiền ra")
                 .font(AppFont.label)
                 .foregroundStyle(LedgerColors.pocketSecondary)
-            AmountText(value: LedgerFormat.unsignedAmount(report.outgoing))
+            AmountText(value: LedgerFormat.displayAmount(report.outgoing))
                 .font(AppFont.strong)
                 .foregroundStyle(report.outgoing > 0 ? LedgerColors.pocketMoneyOut : LedgerColors.pocketSecondary)
         }

@@ -1,0 +1,1200 @@
+import Combine
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+
+struct BackupView: View {
+    @State private var isLocalBusy = false
+    @State private var busyMessage = "Đang xử lý…"
+    @State private var localError: String?
+    @State private var passwordSheetMode: BackupPasswordMode?
+    @State private var showingRestoreSheet = Self.initialShowRestoreSheet()
+    @State private var showingRestorePending = false
+    @State private var showingGoogleSheet = false
+    @State private var confirmingTurnOff = false
+    @State private var confirmingPreviousData = false
+    @State private var exportedFile: ExportedBackupFile?
+    @State private var referenceNow = Date()
+
+    private var sheetSync: SheetSync { SheetSync.shared }
+
+    private var isDemo: Bool {
+        #if DEBUG
+        return DemoScreen.current != nil
+        #else
+        return false
+        #endif
+    }
+
+    private var effectiveIsOn: Bool {
+        #if DEBUG
+        if DemoScreen.current != nil { return true }
+        #endif
+        return BackupStore.shared.isOn
+    }
+
+    private var effectiveLastBackup: Date? {
+        #if DEBUG
+        if DemoScreen.current != nil {
+            return Self.demoToday(hour: 8, minute: 12)
+        }
+        #endif
+        return BackupStore.shared.lastBackup
+    }
+
+    private var effectiveLastError: String? {
+        if let localError { return localError }
+        #if DEBUG
+        if DemoScreen.current != nil { return nil }
+        #endif
+        return BackupStore.shared.lastError
+    }
+
+    private var effectivePreviousDataDate: Date? {
+        #if DEBUG
+        if DemoScreen.current != nil {
+            return LedgerFormat.calendar.date(byAdding: .day, value: -3, to: Self.demoToday(hour: 19, minute: 30))
+        }
+        #endif
+        return BackupStore.shared.previousDataDate
+    }
+
+    private var effectiveRestorePending: Bool {
+        #if DEBUG
+        if DemoScreen.current != nil { return false }
+        #endif
+        return BackupStore.shared.restorePending
+    }
+
+    private var isSheetConnected: Bool {
+        #if DEBUG
+        if DemoScreen.current != nil { return true }
+        #endif
+        return sheetSync.status != .disconnected
+    }
+
+    private var isBusy: Bool {
+        if isLocalBusy { return true }
+        #if DEBUG
+        if DemoScreen.current != nil { return false }
+        #endif
+        return BackupStore.shared.isWorking
+    }
+
+    private var enableSwitchBinding: Binding<Bool> {
+        Binding(
+            get: { effectiveIsOn },
+            set: { newValue in
+                guard !isBusy, !isDemo else { return }
+                if newValue {
+                    passwordSheetMode = .enable
+                } else {
+                    confirmingTurnOff = true
+                }
+            }
+        )
+    }
+
+    var body: some View {
+        let calendar = LedgerFormat.calendar
+
+        List {
+            statusSection(calendar: calendar)
+
+            if !isSheetConnected {
+                noSheetSection
+            }
+
+            if effectiveIsOn {
+                actionsSection
+            }
+
+            restoreSection(calendar: calendar)
+
+            if effectiveIsOn {
+                turnOffSection
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(LedgerColors.canvas)
+        .navigationTitle("Sao lưu")
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $passwordSheetMode) { mode in
+            BackupPasswordSheet(mode: mode) {
+                localError = nil
+                referenceNow = Date()
+            }
+        }
+        .sheet(isPresented: $showingRestoreSheet, onDismiss: {
+            syncRestorePending()
+        }) {
+            BackupRestoreSheet(isSheetConnected: isSheetConnected)
+        }
+        .sheet(isPresented: $showingGoogleSheet) {
+            GoogleSheetView()
+        }
+        .sheet(item: $exportedFile) { item in
+            ActivityShareSheet(url: item.url)
+        }
+        .fullScreenCover(isPresented: $showingRestorePending) {
+            RestorePendingView()
+                .interactiveDismissDisabled(true)
+        }
+        .onAppear {
+            syncRestorePending()
+        }
+        .onChange(of: effectiveRestorePending) { _, _ in
+            syncRestorePending()
+        }
+        .confirmationDialog(
+            "Tắt sao lưu?",
+            isPresented: $confirmingTurnOff,
+            titleVisibility: .visible
+        ) {
+            Button("Tắt sao lưu", role: .destructive) {
+                handleTurnOff()
+            }
+            Button("Hủy", role: .cancel) {}
+        } message: {
+            Text("Các bản sao lưu đã có trong Google Sheet vẫn được giữ lại.")
+        }
+        .confirmationDialog(
+            "Quay về dữ liệu trước khi khôi phục?",
+            isPresented: $confirmingPreviousData,
+            titleVisibility: .visible
+        ) {
+            Button("Quay về dữ liệu cũ", role: .destructive) {
+                handleStagePreviousData()
+            }
+            Button("Hủy", role: .cancel) {}
+        } message: {
+            Text("Dữ liệu hiện có trên iPhone sẽ được thay bằng dữ liệu lưu trước lần khôi phục gần nhất. Sau đó bạn cần mở lại ứng dụng để hoàn tất.")
+        }
+        .onReceive(Publishers.Merge3(
+            NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange),
+            NotificationCenter.default.publisher(for: .NSCalendarDayChanged),
+            NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
+        ).receive(on: DispatchQueue.main)) { _ in
+            referenceNow = Date()
+        }
+    }
+
+    // MARK: - Sections
+
+    private func statusSection(calendar: Calendar) -> some View {
+        Section {
+            if isBusy {
+                HStack(spacing: 12) {
+                    ProgressView()
+                    Text(verbatim: busyMessage)
+                        .font(AppFont.body)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(minHeight: 44)
+                .accessibilityElement(children: .combine)
+            } else if let error = effectiveLastError {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(LedgerColors.attention)
+                            .accessibilityHidden(true)
+                        Text(verbatim: error)
+                            .font(AppFont.body)
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityElement(children: .combine)
+
+                    if effectiveIsOn && isSheetConnected {
+                        Button {
+                            handleBackUpNow()
+                        } label: {
+                            Text("Thử lại")
+                                .font(AppFont.strong)
+                                .foregroundStyle(LedgerColors.accent)
+                                .frame(minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isBusy)
+                    }
+                }
+                .padding(.vertical, 2)
+            } else if effectiveIsOn {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(AppFont.heading)
+                        .foregroundStyle(LedgerColors.moneyIn)
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let lastBackup = effectiveLastBackup {
+                            Text(verbatim: "Đã sao lưu \(LedgerFormat.backupStatusDate(lastBackup, now: referenceNow, calendar: calendar))")
+                                .font(AppFont.strong)
+                                .foregroundStyle(.primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text("Đã bật sao lưu")
+                                .font(AppFont.strong)
+                                .foregroundStyle(.primary)
+                            Text("Chưa có bản sao lưu nào.")
+                                .font(AppFont.label)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.vertical, 2)
+                .accessibilityElement(children: .combine)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Chưa bật")
+                        .font(AppFont.strong)
+                        .foregroundStyle(.primary)
+                    Text("Sao lưu mã hóa dữ liệu bằng mật khẩu riêng của bạn trước khi lưu vào Google Sheet hoặc xuất ra file.")
+                        .font(AppFont.label)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 2)
+                .accessibilityElement(children: .combine)
+            }
+
+            if !effectiveIsOn {
+                Toggle(isOn: enableSwitchBinding) {
+                    Text("Bật sao lưu")
+                        .font(AppFont.strong)
+                        .foregroundStyle(.primary)
+                }
+                .frame(minHeight: 44)
+                .disabled(isBusy)
+            }
+        }
+        .listRowBackground(LedgerColors.surface)
+    }
+
+    private var noSheetSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "tablecells")
+                        .font(AppFont.body)
+                        .foregroundStyle(LedgerColors.accent)
+                        .accessibilityHidden(true)
+
+                    Text("Chưa kết nối Google Sheet. Bản sao lưu khi đó chỉ tồn tại dưới dạng file khi bạn xuất thủ công.")
+                        .font(AppFont.label)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+
+                Button {
+                    showingGoogleSheet = true
+                } label: {
+                    Text("Kết nối Google Sheet")
+                        .font(AppFont.strong)
+                        .foregroundStyle(LedgerColors.accent)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isBusy)
+            }
+            .padding(.vertical, 2)
+        }
+        .listRowBackground(LedgerColors.surface)
+    }
+
+    private var actionsSection: some View {
+        Section {
+            Button {
+                handleBackUpNow()
+            } label: {
+                HStack(spacing: 12) {
+                    Text("Sao lưu ngay")
+                        .font(AppFont.strong)
+                        .foregroundStyle(isSheetConnected && !isBusy ? LedgerColors.accent : .secondary)
+                    Spacer(minLength: 8)
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(AppFont.labelStrong)
+                        .foregroundStyle(isSheetConnected && !isBusy ? LedgerColors.accent : .secondary)
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isBusy || !isSheetConnected)
+
+            Button {
+                handleExportFile()
+            } label: {
+                HStack(spacing: 12) {
+                    Text("Xuất file")
+                        .font(AppFont.body)
+                        .foregroundStyle(isBusy ? .secondary : .primary)
+                    Spacer(minLength: 8)
+                    Image(systemName: "square.and.arrow.up")
+                        .font(AppFont.labelStrong)
+                        .foregroundStyle(isBusy ? .secondary : LedgerColors.accent)
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isBusy)
+
+            Button {
+                guard !isBusy, !isDemo else { return }
+                passwordSheetMode = .change
+            } label: {
+                HStack(spacing: 12) {
+                    Text("Đổi mật khẩu")
+                        .font(AppFont.body)
+                        .foregroundStyle(isBusy ? .secondary : .primary)
+                    Spacer(minLength: 8)
+                    Image(systemName: "key")
+                        .font(AppFont.labelStrong)
+                        .foregroundStyle(isBusy ? .secondary : LedgerColors.accent)
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isBusy)
+        }
+        .listRowBackground(LedgerColors.surface)
+    }
+
+    private func restoreSection(calendar: Calendar) -> some View {
+        Section {
+            Button {
+                guard !isBusy else { return }
+                showingRestoreSheet = true
+            } label: {
+                HStack(spacing: 12) {
+                    Text("Khôi phục")
+                        .font(AppFont.body)
+                        .foregroundStyle(isBusy ? .secondary : .primary)
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(AppFont.caption)
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isBusy)
+
+            if let previousDate = effectivePreviousDataDate {
+                Button {
+                    guard !isBusy, !isDemo else { return }
+                    confirmingPreviousData = true
+                } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Quay về dữ liệu trước khi khôi phục")
+                            .font(AppFont.body)
+                            .foregroundStyle(isBusy ? .secondary : LedgerColors.accent)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(verbatim: "Đã lưu \(LedgerFormat.backupStatusDate(previousDate, now: referenceNow, calendar: calendar))")
+                            .font(AppFont.label)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isBusy)
+            }
+        }
+        .listRowBackground(LedgerColors.surface)
+    }
+
+    private var turnOffSection: some View {
+        Section {
+            Button(role: .destructive) {
+                guard !isBusy, !isDemo else { return }
+                confirmingTurnOff = true
+            } label: {
+                Text("Tắt sao lưu")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .disabled(isBusy)
+        }
+        .listRowBackground(LedgerColors.surface)
+    }
+
+    // MARK: - Actions
+
+    @MainActor
+    private func handleBackUpNow() {
+        guard !isBusy, !isDemo, isSheetConnected else { return }
+        isLocalBusy = true
+        busyMessage = "Đang sao lưu…"
+        localError = nil
+        Task { @MainActor in
+            defer { isLocalBusy = false }
+            do {
+                try await BackupStore.shared.backUpNow()
+                referenceNow = Date()
+            } catch {
+                localError = error.localizedDescription
+            }
+        }
+    }
+
+    @MainActor
+    private func handleExportFile() {
+        guard !isBusy, !isDemo else { return }
+        isLocalBusy = true
+        busyMessage = "Đang xuất file…"
+        localError = nil
+        Task { @MainActor in
+            defer { isLocalBusy = false }
+            do {
+                let url = try await BackupStore.shared.exportFile()
+                exportedFile = ExportedBackupFile(url: url)
+            } catch {
+                localError = error.localizedDescription
+            }
+        }
+    }
+
+    @MainActor
+    private func handleTurnOff() {
+        guard !isBusy, !isDemo else { return }
+        do {
+            try BackupStore.shared.turnOff()
+            localError = nil
+        } catch {
+            localError = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func handleStagePreviousData() {
+        guard !isBusy, !isDemo else { return }
+        do {
+            try BackupStore.shared.stagePreviousData()
+            localError = nil
+            syncRestorePending()
+        } catch {
+            localError = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func syncRestorePending() {
+        if effectiveRestorePending && !showingRestoreSheet {
+            showingRestorePending = true
+        }
+    }
+
+    private static func initialShowRestoreSheet() -> Bool {
+        #if DEBUG
+        return DemoScreen.current == .backupRestore
+        #else
+        return false
+        #endif
+    }
+
+    #if DEBUG
+    fileprivate static func demoToday(hour: Int, minute: Int) -> Date {
+        let calendar = LedgerFormat.calendar
+        let today = calendar.startOfDay(for: Date())
+        return calendar.date(bySettingHour: hour, minute: minute, second: 0, of: today) ?? today
+    }
+    #endif
+}
+
+// MARK: - Password Sheet
+
+private enum BackupPasswordMode: String, Identifiable {
+    case enable
+    case change
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .enable: return "Bật sao lưu"
+        case .change: return "Đổi mật khẩu"
+        }
+    }
+
+    var actionTitle: String {
+        switch self {
+        case .enable: return "Bật sao lưu"
+        case .change: return "Đổi mật khẩu"
+        }
+    }
+}
+
+private struct BackupPasswordSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let mode: BackupPasswordMode
+    let onSuccess: @MainActor () -> Void
+
+    @State private var password = ""
+    @State private var confirmPassword = ""
+    @State private var isSubmitting = false
+    @State private var submitError: String?
+    @FocusState private var focusedField: Field?
+
+    private enum Field: Hashable {
+        case password
+        case confirm
+    }
+
+    private var validationError: String? {
+        if !password.isEmpty && password.count < 8 {
+            return "Mật khẩu cần ít nhất 8 ký tự."
+        }
+        if !confirmPassword.isEmpty && confirmPassword != password {
+            return "Mật khẩu nhập lại chưa khớp."
+        }
+        return nil
+    }
+
+    private var canSubmit: Bool {
+        password.count >= 8 && confirmPassword == password && !isSubmitting
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(AppFont.body)
+                            .foregroundStyle(LedgerColors.attention)
+                            .accessibilityHidden(true)
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Quên mật khẩu thì không mở được bản sao lưu. Ứng dụng không lấy lại được mật khẩu.")
+                                .font(AppFont.body)
+                                .foregroundStyle(.primary)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            if mode == .change {
+                                Text("Các bản sao lưu cũ vẫn mở bằng mật khẩu trước đó.")
+                                    .font(AppFont.label)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                    .accessibilityElement(children: .combine)
+                }
+                .listRowBackground(LedgerColors.surface)
+
+                Section {
+                    SecureField("Mật khẩu (ít nhất 8 ký tự)", text: $password)
+                        .textContentType(.newPassword)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.next)
+                        .focused($focusedField, equals: .password)
+                        .disabled(isSubmitting)
+                        .frame(minHeight: 44)
+                        .onSubmit {
+                            focusedField = .confirm
+                        }
+                        .onChange(of: password) { _, _ in
+                            submitError = nil
+                        }
+
+                    SecureField("Nhập lại mật khẩu", text: $confirmPassword)
+                        .textContentType(.newPassword)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.done)
+                        .focused($focusedField, equals: .confirm)
+                        .disabled(isSubmitting)
+                        .frame(minHeight: 44)
+                        .onSubmit {
+                            handleSubmit()
+                        }
+                        .onChange(of: confirmPassword) { _, _ in
+                            submitError = nil
+                        }
+
+                    if let message = submitError ?? validationError {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .accessibilityHidden(true)
+                            Text(verbatim: message)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .font(AppFont.label)
+                        .foregroundStyle(LedgerColors.attention)
+                    }
+                }
+                .listRowBackground(LedgerColors.surface)
+
+                Section {
+                    Button {
+                        handleSubmit()
+                    } label: {
+                        HStack(spacing: 8) {
+                            if isSubmitting {
+                                ProgressView()
+                                    .tint(LedgerColors.onAccent)
+                            }
+                            Text(isSubmitting ? "Đang lưu…" : mode.actionTitle)
+                                .font(AppFont.strong)
+                        }
+                        .foregroundStyle(LedgerColors.onAccent)
+                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .background(
+                            canSubmit ? LedgerColors.action : LedgerColors.action.opacity(0.45),
+                            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        )
+                    }
+                    .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
+                    .disabled(!canSubmit)
+                }
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(LedgerColors.canvas)
+            .navigationTitle(mode.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Hủy") {
+                        dismiss()
+                    }
+                    .disabled(isSubmitting)
+                }
+            }
+        }
+        .interactiveDismissDisabled(isSubmitting)
+    }
+
+    @MainActor
+    private func handleSubmit() {
+        guard canSubmit else { return }
+        focusedField = nil
+        isSubmitting = true
+        submitError = nil
+        let chosen = password
+        Task { @MainActor in
+            defer { isSubmitting = false }
+            do {
+                try await BackupStore.shared.setPassword(chosen)
+                onSuccess()
+                dismiss()
+            } catch {
+                submitError = error.localizedDescription
+            }
+        }
+    }
+}
+
+// MARK: - Restore Sheet
+
+private struct RestoreCopyItem: Identifiable, Hashable {
+    let id: String
+    let date: Date
+    let bytes: Int
+    let appVersion: String
+    let copy: BackupCopy?
+
+    init(copy: BackupCopy) {
+        self.id = copy.id
+        self.date = copy.date
+        self.bytes = copy.bytes
+        self.appVersion = copy.appVersion
+        self.copy = copy
+    }
+
+    #if DEBUG
+    init(id: String, date: Date, bytes: Int, appVersion: String) {
+        self.id = id
+        self.date = date
+        self.bytes = bytes
+        self.appVersion = appVersion
+        self.copy = nil
+    }
+    #endif
+}
+
+private enum RestoreSource: Hashable {
+    case sheetCopy(RestoreCopyItem)
+    case file(URL)
+}
+
+private struct BackupRestoreSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let isSheetConnected: Bool
+
+    @State private var copies: [RestoreCopyItem] = []
+    @State private var isLoadingCopies = false
+    @State private var loadError: String?
+    @State private var showingFileImporter = false
+    @State private var fileError: String?
+    @State private var navigationPath: [RestoreSource] = []
+    @State private var isRestoring = false
+    @State private var referenceNow = Date()
+
+    private var allowedTypes: [UTType] {
+        var types: [UTType] = []
+        if let custom = UTType(filenameExtension: "sogiaodich") {
+            types.append(custom)
+        }
+        types.append(.data)
+        types.append(.item)
+        return types
+    }
+
+    var body: some View {
+        let calendar = LedgerFormat.calendar
+
+        NavigationStack(path: $navigationPath) {
+            List {
+                if isSheetConnected {
+                    Section {
+                        if isLoadingCopies {
+                            HStack(spacing: 12) {
+                                ProgressView()
+                                Text("Đang tải danh sách bản sao lưu…")
+                                    .font(AppFont.body)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(minHeight: 44)
+                        } else if let loadError {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack(alignment: .top, spacing: 10) {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .foregroundStyle(LedgerColors.attention)
+                                        .accessibilityHidden(true)
+                                    Text(verbatim: loadError)
+                                        .font(AppFont.body)
+                                        .foregroundStyle(.primary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Button {
+                                    Task { await loadCopies() }
+                                } label: {
+                                    Text("Thử lại")
+                                        .font(AppFont.strong)
+                                        .foregroundStyle(LedgerColors.accent)
+                                        .frame(minHeight: 44, alignment: .leading)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.vertical, 2)
+                        } else if copies.isEmpty {
+                            Text("Chưa có bản sao lưu nào trong Google Sheet.")
+                                .font(AppFont.label)
+                                .foregroundStyle(.secondary)
+                                .padding(.vertical, 4)
+                        } else {
+                            ForEach(copies) { item in
+                                Button {
+                                    navigationPath.append(.sheetCopy(item))
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(verbatim: LedgerFormat.backupCopyDate(item.date, now: referenceNow, calendar: calendar))
+                                                .font(AppFont.strong)
+                                                .foregroundStyle(.primary)
+                                                .monospacedDigit()
+                                                .fixedSize(horizontal: false, vertical: true)
+
+                                            Text(verbatim: copyMetadata(item))
+                                                .font(AppFont.label)
+                                                .foregroundStyle(.secondary)
+                                                .monospacedDigit()
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                                        Image(systemName: "chevron.right")
+                                            .font(AppFont.caption)
+                                            .foregroundStyle(.tertiary)
+                                            .accessibilityHidden(true)
+                                    }
+                                    .padding(.vertical, 2)
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityElement(children: .combine)
+                            }
+                        }
+                    } header: {
+                        Text("Bản sao lưu trên Google Sheet")
+                            .font(AppFont.labelStrong)
+                            .textCase(nil)
+                    }
+                    .listRowBackground(LedgerColors.surface)
+                }
+
+                Section {
+                    Button {
+                        fileError = nil
+                        showingFileImporter = true
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "doc.badge.plus")
+                                .font(AppFont.body)
+                                .foregroundStyle(LedgerColors.accent)
+                                .accessibilityHidden(true)
+                            Text("Chọn file")
+                                .font(AppFont.strong)
+                                .foregroundStyle(.primary)
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.right")
+                                .font(AppFont.caption)
+                                .foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if let fileError {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .accessibilityHidden(true)
+                            Text(verbatim: fileError)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .font(AppFont.label)
+                        .foregroundStyle(LedgerColors.attention)
+                    }
+                } header: {
+                    Text("Từ file sao lưu")
+                        .font(AppFont.labelStrong)
+                        .textCase(nil)
+                }
+                .listRowBackground(LedgerColors.surface)
+            }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(LedgerColors.canvas)
+            .navigationTitle("Khôi phục")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Hủy") {
+                        dismiss()
+                    }
+                    .disabled(isRestoring)
+                }
+            }
+            .navigationDestination(for: RestoreSource.self) { source in
+                BackupRestoreConfirmView(
+                    source: source,
+                    referenceNow: referenceNow,
+                    isRestoring: $isRestoring
+                ) {
+                    dismiss()
+                }
+            }
+            .fileImporter(
+                isPresented: $showingFileImporter,
+                allowedContentTypes: allowedTypes
+            ) { result in
+                switch result {
+                case .success(let url):
+                    fileError = nil
+                    navigationPath.append(.file(url))
+                case .failure(let error):
+                    fileError = error.localizedDescription
+                }
+            }
+        }
+        .interactiveDismissDisabled(isRestoring)
+        .task {
+            await loadCopies()
+        }
+    }
+
+    private func copyMetadata(_ item: RestoreCopyItem) -> String {
+        let size = LedgerFormat.byteSize(item.bytes)
+        if !item.appVersion.isEmpty {
+            return "\(size) · Phiên bản \(item.appVersion)"
+        }
+        return size
+    }
+
+    @MainActor
+    private func loadCopies() async {
+        #if DEBUG
+        if DemoScreen.current != nil {
+            let calendar = LedgerFormat.calendar
+            let todayMorning = BackupView.demoToday(hour: 8, minute: 12)
+            let yesterday = calendar.date(byAdding: .day, value: -1, to: BackupView.demoToday(hour: 20, minute: 45)) ?? todayMorning
+            let fiveDaysAgo = calendar.date(byAdding: .day, value: -5, to: BackupView.demoToday(hour: 9, minute: 10)) ?? todayMorning
+            copies = [
+                RestoreCopyItem(id: "demo-1", date: todayMorning, bytes: 148_480, appVersion: "1.4"),
+                RestoreCopyItem(id: "demo-2", date: yesterday, bytes: 144_120, appVersion: "1.4"),
+                RestoreCopyItem(id: "demo-3", date: fiveDaysAgo, bytes: 139_264, appVersion: "1.4")
+            ]
+            return
+        }
+        #endif
+
+        guard isSheetConnected, !isLoadingCopies else { return }
+        isLoadingCopies = true
+        loadError = nil
+        defer { isLoadingCopies = false }
+        do {
+            let loaded = try await BackupStore.shared.copies()
+            copies = loaded.map(RestoreCopyItem.init(copy:))
+            referenceNow = Date()
+        } catch {
+            loadError = error.localizedDescription
+        }
+    }
+}
+
+private struct BackupRestoreConfirmView: View {
+    let source: RestoreSource
+    let referenceNow: Date
+    @Binding var isRestoring: Bool
+    let onStaged: @MainActor () -> Void
+
+    @State private var password = ""
+    @State private var confirmingRestore = false
+    @State private var restoreError: String?
+
+    private var isDemo: Bool {
+        #if DEBUG
+        return DemoScreen.current != nil
+        #else
+        return false
+        #endif
+    }
+
+    private var isBusy: Bool {
+        if isRestoring { return true }
+        #if DEBUG
+        if DemoScreen.current != nil { return false }
+        #endif
+        return BackupStore.shared.isWorking
+    }
+
+    private var canContinue: Bool {
+        !password.isEmpty && !isBusy
+    }
+
+    var body: some View {
+        let calendar = LedgerFormat.calendar
+
+        List {
+            Section {
+                switch source {
+                case .sheetCopy(let item):
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Bản sao lưu trên Google Sheet")
+                            .font(AppFont.label)
+                            .foregroundStyle(.secondary)
+                        Text(verbatim: LedgerFormat.backupCopyDate(item.date, now: referenceNow, calendar: calendar))
+                            .font(AppFont.strong)
+                            .foregroundStyle(.primary)
+                            .monospacedDigit()
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(verbatim: LedgerFormat.byteSize(item.bytes))
+                            .font(AppFont.label)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    .padding(.vertical, 2)
+                    .accessibilityElement(children: .combine)
+
+                case .file(let url):
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("File sao lưu")
+                            .font(AppFont.label)
+                            .foregroundStyle(.secondary)
+                        Text(verbatim: url.lastPathComponent)
+                            .font(AppFont.strong)
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.vertical, 2)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .listRowBackground(LedgerColors.surface)
+
+            Section {
+                SecureField("Mật khẩu bản sao lưu", text: $password)
+                    .textContentType(.password)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .disabled(isBusy)
+                    .frame(minHeight: 44)
+                    .onSubmit {
+                        if canContinue {
+                            confirmingRestore = true
+                        }
+                    }
+                    .onChange(of: password) { _, _ in
+                        restoreError = nil
+                    }
+
+                if let restoreError {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .accessibilityHidden(true)
+                        Text(verbatim: restoreError)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.attention)
+                }
+            }
+            .listRowBackground(LedgerColors.surface)
+
+            Section {
+                Button {
+                    guard canContinue else { return }
+                    confirmingRestore = true
+                } label: {
+                    HStack(spacing: 8) {
+                        if isBusy {
+                            ProgressView()
+                                .tint(LedgerColors.onAccent)
+                        }
+                        Text(isBusy ? "Đang khôi phục…" : "Khôi phục")
+                            .font(AppFont.strong)
+                    }
+                    .foregroundStyle(LedgerColors.onAccent)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .background(
+                        canContinue ? LedgerColors.action : LedgerColors.action.opacity(0.45),
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    )
+                }
+                .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
+                .disabled(!canContinue)
+            }
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(LedgerColors.canvas)
+        .navigationTitle("Nhập mật khẩu")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(isBusy)
+        .confirmationDialog(
+            "Khôi phục dữ liệu?",
+            isPresented: $confirmingRestore,
+            titleVisibility: .visible
+        ) {
+            Button("Khôi phục dữ liệu", role: .destructive) {
+                performRestore()
+            }
+            Button("Hủy", role: .cancel) {}
+        } message: {
+            Text("Toàn bộ dữ liệu trên iPhone này sẽ bị thay thế. Dữ liệu hiện tại vẫn được giữ lại để bạn quay về nếu cần.")
+        }
+    }
+
+    @MainActor
+    private func performRestore() {
+        guard !isBusy, !isDemo, !password.isEmpty else { return }
+        isRestoring = true
+        restoreError = nil
+        let enteredPassword = password
+        Task { @MainActor in
+            defer { isRestoring = false }
+            do {
+                switch source {
+                case .sheetCopy(let item):
+                    guard let copy = item.copy else { return }
+                    try await BackupStore.shared.stageRestore(copy: copy, password: enteredPassword)
+                case .file(let url):
+                    let accessed = url.startAccessingSecurityScopedResource()
+                    defer {
+                        if accessed {
+                            url.stopAccessingSecurityScopedResource()
+                        }
+                    }
+                    try await BackupStore.shared.stageRestore(file: url, password: enteredPassword)
+                }
+                onStaged()
+            } catch {
+                restoreError = error.localizedDescription
+            }
+        }
+    }
+}
+
+// MARK: - Full Screen After Staging
+
+struct RestorePendingView: View {
+    var body: some View {
+        GeometryReader { proxy in
+            ScrollView {
+                VStack(spacing: 18) {
+                    Spacer(minLength: 48)
+
+                    Image(systemName: "arrow.clockwise.circle.fill")
+                        .font(.system(size: 56, weight: .semibold))
+                        .foregroundStyle(LedgerColors.accent)
+                        .accessibilityHidden(true)
+
+                    Text("Mở lại ứng dụng để hoàn tất")
+                        .font(AppFont.hero)
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Text("Dữ liệu khôi phục đã sẵn sàng. Hãy vuốt từ cạnh dưới lên để mở trình chuyển đổi ứng dụng, vuốt Sổ giao dịch lên để đóng hẳn, rồi mở lại ứng dụng.")
+                        .font(AppFont.body)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Spacer(minLength: 48)
+                }
+                .padding(.horizontal, 28)
+                .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .background(LedgerColors.canvas.ignoresSafeArea())
+        .accessibilityAddTraits(.isModal)
+    }
+}
+
+// MARK: - Share Sheet
+
+private struct ExportedBackupFile: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+private struct ActivityShareSheet: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}

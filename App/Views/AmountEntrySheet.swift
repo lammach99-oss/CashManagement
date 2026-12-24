@@ -563,7 +563,7 @@ private struct AmountNoteCard: View {
     private var amountDisplay: some View {
         if asset.usesGoldTrades {
             if asset.updatedAt != nil {
-                AmountText(value: LedgerFormat.unsignedAmount(asset.amount))
+                AmountText(value: LedgerFormat.displayAmount(asset.amount))
                     .font(AppFont.hero)
                     .foregroundStyle(LedgerColors.onNote)
             } else {
@@ -578,17 +578,17 @@ private struct AmountNoteCard: View {
                     .font(AppFont.hero)
                     .foregroundStyle(LedgerColors.onNote)
             } else {
-                AmountText(value: LedgerFormat.unsignedAmount(currentAmount))
+                AmountText(value: LedgerFormat.displayAmount(currentAmount))
                     .font(AppFont.hero)
                     .foregroundStyle(LedgerColors.onNote.opacity(0.62))
             }
         } else {
             if quantityState.validationError != nil || quantityState.holdings.isEmpty {
-                AmountText(value: LedgerFormat.unsignedAmount(currentAmount))
+                AmountText(value: LedgerFormat.displayAmount(currentAmount))
                     .font(AppFont.hero)
                     .foregroundStyle(LedgerColors.onNote.opacity(0.62))
             } else if let liveAmount = quantityState.valued?.amount {
-                AmountText(value: LedgerFormat.unsignedAmount(liveAmount))
+                AmountText(value: LedgerFormat.displayAmount(liveAmount))
                     .font(AppFont.hero)
                     .foregroundStyle(LedgerColors.onNote)
             } else {
@@ -611,11 +611,13 @@ private struct AmountNoteCard: View {
             if let amountValidationError {
                 errorFooter(amountValidationError)
             } else if let computedResult, mode != .set {
-                Text(verbatim: "Sau khi lưu: \(LedgerFormat.unsignedAmount(computedResult))")
+                let resultText = "Sau khi lưu: \(LedgerFormat.displayAmount(computedResult))"
+                Text(verbatim: resultText)
                     .font(AppFont.labelMedium)
                     .monospacedDigit()
                     .foregroundStyle(LedgerColors.onNote)
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(LedgerFormat.spoken(resultText))
             } else {
                 previousAmountFooter
             }
@@ -655,12 +657,14 @@ private struct AmountNoteCard: View {
     }
 
     private var previousAmountFooter: some View {
-        Text(verbatim: asset.updatedAt != nil
-             ? "Trước đó \(LedgerFormat.unsignedAmount(asset.amount))"
-             : "Chưa nhập")
+        let text = asset.updatedAt != nil
+            ? "Trước đó \(LedgerFormat.displayAmount(asset.amount))"
+            : "Chưa nhập"
+        return Text(verbatim: text)
             .font(AppFont.labelMedium)
             .monospacedDigit()
             .foregroundStyle(LedgerColors.onNote)
             .fixedSize(horizontal: false, vertical: true)
+            .accessibilityLabel(LedgerFormat.spoken(text))
     }
 }

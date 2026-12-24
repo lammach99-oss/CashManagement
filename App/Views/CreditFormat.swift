@@ -212,9 +212,9 @@ enum CreditFormat {
 
     static func owedText(_ owed: Int64) -> String {
         if owed < 0 {
-            return "Dư có \(LedgerFormat.unsignedAmount(-owed))"
+            return "Dư có \(LedgerFormat.displayAmount(-owed))"
         }
-        return LedgerFormat.unsignedAmount(owed)
+        return LedgerFormat.displayAmount(owed)
     }
 
     static func scheduleSummary(_ schedule: CreditSchedule, calendar: Calendar) -> String {

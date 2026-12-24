@@ -344,7 +344,7 @@ struct CreditPaySheet: View {
                 let summary = "\(notice.rowTitle) (\(notice.sourceName), \(timeText))"
                 return "Có giao dịch giống vậy: \(summary). Vẫn lưu?"
             case .notEnough(let card, let balance):
-                return "Thẻ \(card) chỉ còn \(LedgerFormat.unsignedAmount(balance)). Lưu và đưa thẻ về 0\u{00A0}₫?"
+                return "Thẻ \(card) chỉ còn \(LedgerFormat.displayAmount(balance)). Lưu và đưa thẻ về 0\u{00A0}₫?"
             }
         }.joined(separator: "\n")
     }
@@ -431,10 +431,10 @@ struct CreditPaySheet: View {
         guard let current = move, let amount = current.amount else { return }
         do {
             let savedID = try CreditStore.record(current, accepting: accepting, in: context)
-            let message = "Đã ghi \(sheetTitle) · \(LedgerFormat.unsignedAmount(amount))"
             QuickEntryRouter.shared.notifyCreditMoveSaved(
                 noticeID: savedID,
-                message: message,
+                title: sheetTitle,
+                amount: amount,
                 in: context
             )
             onSaved()

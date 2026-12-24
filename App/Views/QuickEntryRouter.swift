@@ -63,11 +63,29 @@ struct SavedEntrySnapshot: Equatable {
 }
 
 struct SavedEntryToast: Identifiable, Equatable {
+    enum Content: Equatable {
+        case entry(amount: Int64, direction: Direction, categoryName: String?)
+        case creditMove(title: String, amount: Int64)
+    }
+
     let id: UUID
     let noticeID: PersistentIdentifier
     let snapshot: SavedEntrySnapshot
-    let message: String
+    let content: Content
     let autoDismiss: Bool
+
+    var displayMessage: String {
+        switch content {
+        case .entry(let amount, let direction, let categoryName):
+            let signed = LedgerFormat.signedAmount(amount, direction: direction)
+            if let categoryName, !categoryName.isEmpty {
+                return "Đã ghi \(signed) · \(categoryName)"
+            }
+            return "Đã ghi \(signed)"
+        case .creditMove(let title, let amount):
+            return "Đã ghi \(title) · \(LedgerFormat.displayAmount(amount))"
+        }
+    }
 }
 
 @MainActor
@@ -138,7 +156,8 @@ final class QuickEntryRouter {
 
     func notifyCreditMoveSaved(
         noticeID: PersistentIdentifier,
-        message: String,
+        title: String,
+        amount: Int64,
         in context: ModelContext
     ) {
         saveFeedbackCount += 1
@@ -150,7 +169,7 @@ final class QuickEntryRouter {
             id: UUID(),
             noticeID: noticeID,
             snapshot: snapshot,
-            message: message,
+            content: .creditMove(title: title, amount: amount),
             autoDismiss: true
         )
         cancelTimers()
@@ -271,19 +290,15 @@ final class QuickEntryRouter {
         categoryName: String?,
         autoDismiss: Bool
     ) -> SavedEntryToast {
-        let signed = LedgerFormat.signedAmount(snapshot.amount, direction: snapshot.direction)
-        let message: String
-        if let categoryName, !categoryName.isEmpty {
-            message = "Đã ghi \(signed) · \(categoryName)"
-        } else {
-            message = "Đã ghi \(signed)"
-        }
-
-        return SavedEntryToast(
+        SavedEntryToast(
             id: UUID(),
             noticeID: noticeID,
             snapshot: snapshot,
-            message: message,
+            content: .entry(
+                amount: snapshot.amount,
+                direction: snapshot.direction,
+                categoryName: categoryName
+            ),
             autoDismiss: autoDismiss
         )
     }
@@ -295,7 +310,7 @@ final class QuickEntryRouter {
 
         if UIAccessibility.isVoiceOverRunning {
             let toastID = toast.id
-            let announcement = "\(toast.message). Có thể hoàn tác."
+            let announcement = "\(LedgerFormat.spoken(toast.displayMessage)). Có thể hoàn tác."
             announcementTask = Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(200))
                 guard !Task.isCancelled,

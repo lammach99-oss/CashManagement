@@ -42,6 +42,13 @@ struct RootTabView: View {
             }
         }
         .savedEntryToast(router: quickEntryRouter)
+        #if DEBUG
+        .overlay {
+            if DemoScreen.current == .lock {
+                LockView()
+            }
+        }
+        #endif
         .sheet(item: $quickEntryRouter.target, onDismiss: {
             quickEntryRouter.handleEntrySheetDismissed(in: context)
         }) { target in
@@ -84,9 +91,11 @@ struct RootTabView: View {
         switch screen {
         case .wallet, .entry, .walletEmpty, .manyAssets,
              .goldEntry, .coinEntry, .goldHistory, .goldRing,
-             .goldTrades, .goldTradeForm:
+             .goldTrades, .goldTradeForm,
+             .settings, .backup, .backupRestore, .lock, .walletHidden:
             return .wallet
-        case .creditDebts, .creditLent, .creditForm, .creditDetail, .creditPay, .installment, .creditEmpty:
+        case .creditDebts, .creditLent, .creditForm, .creditDetail, .creditPay, .installment, .creditEmpty,
+             .creditHidden:
             return .credits
         case .report, .reportQuarter, .reportYear, .reportCategory,
              .sheetOff, .sheetOn:
@@ -118,7 +127,7 @@ private struct SavedEntryToastOverlay: ViewModifier {
                 ZStack(alignment: .top) {
                     if let toast = router.savedToast {
                         SavedEntryToastBar(
-                            message: toast.message,
+                            message: toast.displayMessage,
                             onUndo: { router.undoSavedToast(in: context) },
                             onDismiss: { router.dismissSavedToast() }
                         )
@@ -194,6 +203,7 @@ private struct SavedEntryToastBar: View {
             .foregroundStyle(LedgerColors.onPocket)
             .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
             .minimumScaleFactor(0.85)
+            .accessibilityLabel(LedgerFormat.spoken(message))
     }
 
     private var undoButton: some View {

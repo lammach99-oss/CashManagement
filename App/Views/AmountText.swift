@@ -5,7 +5,7 @@ struct AmountText: View {
 
     var body: some View {
         let minimumScale: CGFloat = 0.7
-        ViewThatFits(in: .horizontal) {
+        let text = ViewThatFits(in: .horizontal) {
             ScalableLine(minimumScale: minimumScale) {
                 Text(verbatim: value)
                     .lineLimit(1)
@@ -16,6 +16,12 @@ struct AmountText: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .monospacedDigit()
+
+        if value.contains(LedgerFormat.maskedAmount) {
+            text.accessibilityLabel(LedgerFormat.spoken(value))
+        } else {
+            text
+        }
     }
 }
 

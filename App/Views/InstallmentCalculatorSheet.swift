@@ -863,7 +863,7 @@ struct InstallmentCalculatorSheet: View {
             ) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(result.periods.enumerated()), id: \.element.number) { index, period in
-                        InstallmentPeriodRow(period: period)
+                        InstallmentPeriodRow(period: period, allowsMasking: false)
                         if index < result.periods.count - 1 {
                             Divider()
                         }

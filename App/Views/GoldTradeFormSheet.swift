@@ -209,7 +209,10 @@ struct GoldTradeFormSheet: View {
                 chiText = Quantity.text(typedChi)
                 storeError = nil
             } label: {
-                Text(verbatim: "Điền sẵn \(Quantity.text(typedChi)) chỉ")
+                let buttonLabel = LedgerFormat.hidesAmounts
+                    ? "Điền sẵn \(LedgerFormat.maskedAmount) chỉ"
+                    : "Điền sẵn \(Quantity.text(typedChi)) chỉ"
+                Text(verbatim: buttonLabel)
                     .font(AppFont.labelStrong)
                     .foregroundStyle(LedgerColors.accent)
                     .padding(.horizontal, 12)
@@ -218,6 +221,7 @@ struct GoldTradeFormSheet: View {
                         LedgerColors.accent.opacity(0.12),
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                     )
+                    .accessibilityLabel(LedgerFormat.spoken(buttonLabel))
             }
             .buttonStyle(TactilePressStyle(pressedScale: 0.97, pressedOpacity: 0.88))
         }

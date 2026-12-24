@@ -364,14 +364,16 @@ private struct GoldTradesPocketCard: View {
     }
 
     private var holdingColumn: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let holdingText = LedgerFormat.displayQuantity(totalChi, unit: "chỉ")
+        return VStack(alignment: .leading, spacing: 4) {
             Text("Số vàng đang giữ")
                 .font(AppFont.label)
                 .foregroundStyle(LedgerColors.pocketSecondary)
-            Text(verbatim: "\(Quantity.text(totalChi)) chỉ")
+            Text(verbatim: holdingText)
                 .font(AppFont.strong)
                 .monospacedDigit()
                 .foregroundStyle(LedgerColors.onPocket)
+                .accessibilityLabel(LedgerFormat.spoken(holdingText))
         }
         .accessibilityElement(children: .combine)
     }
@@ -401,21 +403,25 @@ private struct GoldPositionRow: View {
                     .font(AppFont.strong)
                     .foregroundStyle(.primary)
                 Spacer(minLength: 8)
-                Text(verbatim: "\(Quantity.text(position.chi)) chỉ")
+                let chiText = LedgerFormat.displayQuantity(position.chi, unit: "chỉ")
+                Text(verbatim: chiText)
                     .font(AppFont.strong)
                     .monospacedDigit()
                     .foregroundStyle(.primary)
+                    .accessibilityLabel(LedgerFormat.spoken(chiText))
             }
 
             metricRow(
                 label: "Giá vốn bình quân",
-                value: "\(LedgerFormat.unsignedAmount(position.averagePerChi))/chỉ",
+                value: LedgerFormat.hidesAmounts
+                    ? LedgerFormat.maskedAmount
+                    : "\(LedgerFormat.displayAmount(position.averagePerChi))/chỉ",
                 color: .primary
             )
 
             metricRow(
                 label: "Giá trị hiện tại",
-                value: position.value.map(LedgerFormat.unsignedAmount) ?? "Chưa có giá",
+                value: position.value.map(LedgerFormat.displayAmount) ?? "Chưa có giá",
                 color: position.value == nil ? .secondary : .primary
             )
 
@@ -470,19 +476,22 @@ private struct GoldTradeListRow: View {
 
     private var titleText: String {
         let action = trade.isBuy ? "Mua" : "Bán"
-        return "\(action) \(Quantity.text(trade.chi)) chỉ \(LedgerFormat.goldKindName(trade.kind))"
+        return "\(action) \(LedgerFormat.displayQuantity(trade.chi)) chỉ \(LedgerFormat.goldKindName(trade.kind))"
     }
 
     private var totalText: String {
         if let total = try? GoldTrades.roundedTotal(chi: trade.chi, pricePerChi: trade.pricePerChi) {
-            return LedgerFormat.unsignedAmount(total)
+            return LedgerFormat.displayAmount(total)
         }
         return "\u{2013}"
     }
 
     private var subtitleText: String {
         let dateText = LedgerFormat.dayMonthYear(trade.date, calendar: calendar)
-        return "\(dateText) · \(LedgerFormat.unsignedAmount(trade.pricePerChi))/chỉ"
+        if LedgerFormat.hidesAmounts {
+            return "\(dateText) · \(LedgerFormat.maskedAmount)"
+        }
+        return "\(dateText) · \(LedgerFormat.displayAmount(trade.pricePerChi))/chỉ"
     }
 
     private var trimmedNote: String? {
@@ -557,7 +566,7 @@ private struct GoldTradeListRow: View {
         var parts = [
             titleText,
             "ngày \(LedgerFormat.dayMonthYear(trade.date, calendar: calendar))",
-            "đơn giá \(LedgerFormat.unsignedAmount(trade.pricePerChi)) mỗi chỉ",
+            "đơn giá \(LedgerFormat.displayAmount(trade.pricePerChi)) mỗi chỉ",
             "tổng \(totalText)"
         ]
         if let profit = realisedProfit {
@@ -567,6 +576,6 @@ private struct GoldTradeListRow: View {
         if let trimmedNote {
             parts.append(trimmedNote)
         }
-        return parts.joined(separator: ", ") + "."
+        return LedgerFormat.spoken(parts.joined(separator: ", ") + ".")
     }
 }

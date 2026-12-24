@@ -109,14 +109,16 @@ struct NoticeSnapshot: Identifiable, Hashable {
            LedgerFormat.normalizeForSearch(memo).contains(normalizedQuery) {
             return true
         }
-        if !trimmedTitle.isEmpty,
-           LedgerFormat.normalizeForSearch(trimmedTitle).contains(normalizedQuery) {
-            return true
+        if !LedgerFormat.hidesAmounts || isManual {
+            if !trimmedTitle.isEmpty,
+               LedgerFormat.normalizeForSearch(trimmedTitle).contains(normalizedQuery) {
+                return true
+            }
         }
         if LedgerFormat.normalizeForSearch(sourceName).contains(normalizedQuery) {
             return true
         }
-        if let queryDigits, let amount, String(amount).contains(queryDigits) {
+        if !LedgerFormat.hidesAmounts, let queryDigits, let amount, String(amount).contains(queryDigits) {
             return true
         }
         return false
