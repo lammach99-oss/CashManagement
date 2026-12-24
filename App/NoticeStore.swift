@@ -115,8 +115,24 @@ enum NoticeStore {
     }
 
     static func delete(_ record: StoredNotice, in context: ModelContext) throws {
-        context.delete(record)
+        func candidate(_ notice: StoredNotice) -> DuplicateRule.Candidate<PersistentIdentifier>? {
+            guard let input = notice.input else { return nil }
+            return .init(id: notice.persistentModelID, notice: input, balance: notice.balance,
+                         isFlagged: notice.possibleDuplicate)
+        }
+
         do {
+            if let deleted = candidate(record), !deleted.isFlagged, deleted.balance != nil {
+                let start = deleted.notice.receivedAt.addingTimeInterval(-DuplicateRule.window)
+                let end = deleted.notice.receivedAt.addingTimeInterval(DuplicateRule.window)
+                let nearby = try context.fetch(FetchDescriptor<StoredNotice>(predicate: #Predicate {
+                    $0.receivedAt >= start && $0.receivedAt <= end
+                }))
+                if let id = DuplicateRule.promoted(afterDeleting: deleted, among: nearby.compactMap(candidate)) {
+                    nearby.first { $0.persistentModelID == id }?.possibleDuplicate = false
+                }
+            }
+            context.delete(record)
             try context.save()
             NotificationCenter.default.post(name: didChange, object: nil)
         } catch {

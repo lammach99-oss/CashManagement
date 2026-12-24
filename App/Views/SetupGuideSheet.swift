@@ -43,7 +43,6 @@ struct SetupGuideSheet: View {
                                 .font(.footnote.weight(.semibold))
                                 .accessibilityHidden(true)
                         }
-                        .frame(minHeight: 44)
                         .contentShape(Rectangle())
                     }
                 } footer: {
@@ -81,6 +80,7 @@ private struct GuideStepRow: View {
 
             Text(text)
                 .font(.body)
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.vertical, 2)

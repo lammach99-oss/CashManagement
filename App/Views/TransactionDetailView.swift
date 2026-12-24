@@ -51,10 +51,13 @@ struct TransactionDetailView: View {
             )
 
             Section {
-                Button("Xóa giao dịch", role: .destructive) {
+                Button(role: .destructive) {
                     confirmingDelete = true
+                } label: {
+                    Text("Xóa giao dịch")
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
                 }
-                .frame(maxWidth: .infinity, minHeight: 44)
             }
         }
         .listStyle(.insetGrouped)
@@ -120,12 +123,10 @@ private struct DetailAmountHeader: View {
         Section {
             VStack(spacing: 6) {
                 if let amount = snapshot.amount, let direction = snapshot.direction {
-                    Text(verbatim: LedgerFormat.signedAmount(amount, direction: direction))
+                    AmountText(value: LedgerFormat.signedAmount(amount, direction: direction))
                         .font(.largeTitle.weight(.semibold))
-                        .monospacedDigit()
                         .foregroundStyle(direction == .incoming ? LedgerColors.moneyIn : .primary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+                        .multilineTextAlignment(.center)
 
                     Text(direction == .incoming ? "Tiền vào" : "Tiền ra")
                         .font(.subheadline)
@@ -240,11 +241,15 @@ private struct DetailInfoSection: View {
             }
 
             if let balance = snapshot.balance {
-                LabeledContent("Số dư sau giao dịch") {
-                    Text(verbatim: LedgerFormat.balanceAmount(balance))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+                let amount = AmountText(value: LedgerFormat.balanceAmount(balance))
+                ViewThatFits(in: .horizontal) {
+                    LabeledContent("Số dư sau giao dịch") {
+                        amount
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Số dư sau giao dịch")
+                        amount.foregroundStyle(.secondary)
+                    }
                 }
             }
 

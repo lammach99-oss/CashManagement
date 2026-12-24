@@ -1,0 +1,37 @@
+import SwiftUI
+
+struct AmountText: View {
+    let value: String
+
+    var body: some View {
+        let minimumScale: CGFloat = 0.7
+        ViewThatFits(in: .horizontal) {
+            ScalableLine(minimumScale: minimumScale) {
+                Text(verbatim: value)
+                    .lineLimit(1)
+                    .minimumScaleFactor(minimumScale)
+            }
+            Text(verbatim: value)
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .monospacedDigit()
+    }
+}
+
+// ViewThatFits checks ideal width. Report the smallest readable line for that
+// check, but use the full font size whenever the actual proposal allows it.
+private struct ScalableLine: Layout {
+    let minimumScale: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let size = subviews[0].sizeThatFits(.unspecified)
+        let minimum = (size.width * minimumScale).rounded(.up) + 1
+        let width = min(size.width, max(minimum, proposal.width ?? minimum))
+        return CGSize(width: width, height: size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
+    }
+}

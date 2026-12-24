@@ -1,6 +1,8 @@
 import CashCore
+import Combine
 import SwiftData
 import SwiftUI
+import UIKit
 
 struct TransactionsView: View {
     @Environment(\.modelContext) private var context
@@ -96,7 +98,11 @@ struct TransactionsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NoticeStore.didChange)) { _ in
             reload()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+        .onReceive(Publishers.Merge3(
+            NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange),
+            NotificationCenter.default.publisher(for: .NSCalendarDayChanged),
+            NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
+        ).receive(on: DispatchQueue.main)) { _ in
             referenceNow = Date()
         }
     }
@@ -118,7 +124,10 @@ struct TransactionsView: View {
                         showingGuide = true
                     }
                     .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
             } else {
                 Color.clear
             }
@@ -137,16 +146,15 @@ struct TransactionsView: View {
         availableMonths: [Date],
         effectiveMonth: Date
     ) -> some View {
-        let trimmedQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isSearching = !trimmedQuery.isEmpty
+        let normalized = LedgerFormat.normalizeForSearch(searchText)
+        let isSearching = !normalized.isEmpty
 
         let summary: MonthSummary?
         let visibleSnapshots: [NoticeSnapshot]
 
         if isSearching {
             summary = nil
-            let normalized = LedgerFormat.normalizeForSearch(trimmedQuery)
-            let queryDigits = LedgerFormat.searchDigits(from: trimmedQuery)
+            let queryDigits = LedgerFormat.searchDigits(from: normalized)
             visibleSnapshots = snapshots.filter {
                 $0.matches(normalizedQuery: normalized, queryDigits: queryDigits)
             }
@@ -166,7 +174,10 @@ struct TransactionsView: View {
         let snapshotsByID = Dictionary(uniqueKeysWithValues: visibleSnapshots.map { ($0.id, $0) })
         let monthSelection = Binding<Date>(
             get: { effectiveMonth },
-            set: { selectedMonth = $0 }
+            set: { month in
+                let currentMonth = Ledger.month(of: referenceNow, calendar: calendar)
+                selectedMonth = month < currentMonth ? month : nil
+            }
         )
 
         return List {
@@ -227,6 +238,7 @@ struct TransactionsView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .listSectionSpacing(8)
         .overlay {
             if isSearching && groupedDays.isEmpty {
                 ContentUnavailableView.search(text: searchText)
@@ -266,6 +278,7 @@ struct TransactionsView: View {
                 sortBy: [SortDescriptor(\.receivedAt, order: .reverse)]
             ))
             snapshots = fetched.map(NoticeSnapshot.init)
+            resetSelectionIfEmpty()
         } catch {
             errorMessage = "Không đọc được danh sách thông báo."
         }
@@ -279,12 +292,18 @@ struct TransactionsView: View {
 
     @MainActor
     private func deleteNotice(id: PersistentIdentifier) throws {
-        guard let record = try fetchRecord(id: id) else {
-            snapshots.removeAll { $0.id == id }
-            return
+        if let record = try fetchRecord(id: id) {
+            try NoticeStore.delete(record, in: context)
         }
-        try NoticeStore.delete(record, in: context)
         snapshots.removeAll { $0.id == id }
+        resetSelectionIfEmpty()
+    }
+
+    private func resetSelectionIfEmpty() {
+        guard snapshots.isEmpty else { return }
+        selectedMonth = nil
+        selectedFilter = .all
+        searchText = ""
     }
 
     @MainActor
@@ -352,6 +371,7 @@ private struct MonthSummarySection: View {
                 .frame(minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
+            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
             .accessibilityLabel("Chọn tháng")
             .accessibilityValue(LedgerFormat.monthTitle(selectedMonth, calendar: calendar))
 
@@ -394,20 +414,27 @@ private struct MonthSummaryRow: View {
     var body: some View {
         Group {
             if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 2) {
-                    labelView
-                    amountView
-                }
+                stacked
             } else {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    labelView
-                    Spacer(minLength: 8)
-                    amountView
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        labelView.fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: 8)
+                        amountView
+                    }
+                    stacked
                 }
             }
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
+    }
+
+    private var stacked: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            labelView
+            amountView
+        }
     }
 
     private var labelView: some View {
@@ -417,12 +444,9 @@ private struct MonthSummaryRow: View {
     }
 
     private var amountView: some View {
-        Text(verbatim: amount)
+        AmountText(value: amount)
             .font(amountFont)
-            .monospacedDigit()
             .foregroundStyle(amountColor)
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
             .layoutPriority(1)
     }
 }
@@ -430,6 +454,7 @@ private struct MonthSummaryRow: View {
 private struct TransactionRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .body) private var badgeSize: CGFloat = 36
+    @ScaledMetric(relativeTo: .body) private var minimumMemoWidth: CGFloat = 80
 
     let snapshot: NoticeSnapshot
     let calendar: Calendar
@@ -437,29 +462,39 @@ private struct TransactionRow: View {
     var body: some View {
         Group {
             if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(alignment: .top, spacing: 12) {
-                        leadingBadge
-                        textColumn
-                    }
-                    if let amountText {
-                        amountView(amountText)
-                    }
-                }
+                stacked
             } else {
-                HStack(alignment: .center, spacing: 12) {
-                    leadingBadge
-                    textColumn
-                    Spacer(minLength: 8)
-                    if let amountText {
-                        amountView(amountText)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        leadingBadge
+                        // Measure the space needed for a column, independent of memo length.
+                        textColumn
+                            .frame(minWidth: minimumMemoWidth, idealWidth: minimumMemoWidth, alignment: .leading)
+                        Spacer(minLength: 8)
+                        if let amountText {
+                            amountView(amountText)
+                        }
                     }
+                    stacked
                 }
             }
         }
+        .alignmentGuide(.listRowSeparatorLeading) { [badgeSize] in $0[.leading] + badgeSize + 12 }
         .padding(.vertical, 2)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(voiceOverLabel)
+    }
+
+    private var stacked: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 12) {
+                leadingBadge
+                textColumn
+            }
+            if let amountText {
+                amountView(amountText)
+            }
+        }
     }
 
     private var leadingBadge: some View {
@@ -484,26 +519,29 @@ private struct TransactionRow: View {
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
 
             if snapshot.needsReview {
-                Label("Cần xem lại", systemImage: "exclamationmark.circle")
-                    .font(.footnote)
-                    .foregroundStyle(LedgerColors.attention)
+                status("Cần xem lại", symbol: "exclamationmark.circle")
             }
 
             if snapshot.possibleDuplicate {
-                Label("Có thể trùng", systemImage: "doc.on.doc")
-                    .font(.footnote)
-                    .foregroundStyle(LedgerColors.attention)
+                status("Có thể trùng", symbol: "doc.on.doc")
             }
         }
     }
 
+    private func status(_ title: String, symbol: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol)
+            Text(title)
+        }
+        .font(.footnote)
+        .foregroundStyle(LedgerColors.attention)
+    }
+
     private func amountView(_ text: String) -> some View {
-        Text(verbatim: text)
+        let color: Color = snapshot.direction == .incoming ? LedgerColors.moneyIn : .primary
+        return AmountText(value: text)
             .font(.body.weight(.semibold))
-            .monospacedDigit()
-            .foregroundStyle(snapshot.direction == .incoming ? LedgerColors.moneyIn : .primary)
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
+            .foregroundStyle(snapshot.possibleDuplicate ? .secondary : color)
             .layoutPriority(1)
     }
 

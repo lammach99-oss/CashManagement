@@ -98,6 +98,8 @@ enum LedgerFormat {
         // Unicode diacritic folding keeps Vietnamese 'đ', so fold it explicitly.
         text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: locale)
             .replacingOccurrences(of: "đ", with: "d")
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
     }
 
     static func searchDigits(from query: String) -> String? {
