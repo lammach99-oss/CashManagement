@@ -178,7 +178,7 @@ struct CreditDetailView: View {
                         Text(CreditFormat.dueLabel(for: credit.kind))
                             .font(AppFont.labelStrong)
                             .foregroundStyle(.secondary)
-                        AmountText(value: LedgerFormat.unsignedAmount(dueAmount))
+                        AmountText(value: LedgerFormat.displayAmount(dueAmount))
                             .font(AppFont.subtotal)
                             .foregroundStyle(.primary)
                             .contentTransition(reduceMotion ? .identity : .numericText())
@@ -190,7 +190,7 @@ struct CreditDetailView: View {
                             .font(AppFont.strong)
                             .foregroundStyle(.secondary)
                         Spacer(minLength: 8)
-                        AmountText(value: LedgerFormat.unsignedAmount(dueAmount))
+                        AmountText(value: LedgerFormat.displayAmount(dueAmount))
                             .font(AppFont.subtotal)
                             .foregroundStyle(.primary)
                             .contentTransition(reduceMotion ? .identity : .numericText())
@@ -213,7 +213,7 @@ struct CreditDetailView: View {
             }
             .padding(.vertical, 4)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(CreditFormat.dueLabel(for: credit.kind)) \(LedgerFormat.unsignedAmount(dueAmount)), \(dueDateLine(for: credit, stateDisplay: stateDisplay, calendar: calendar)).")
+            .accessibilityLabel(LedgerFormat.spoken("\(CreditFormat.dueLabel(for: credit.kind)) \(LedgerFormat.displayAmount(dueAmount)), \(dueDateLine(for: credit, stateDisplay: stateDisplay, calendar: calendar))."))
 
             actionButtonsRow(for: credit)
                 .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
@@ -361,14 +361,18 @@ struct CreditDetailView: View {
             LabeledContent("Lịch", value: CreditFormat.scheduleSummary(credit.schedule, calendar: calendar))
 
             if let limit = credit.limit, limit > 0 {
-                LabeledContent("Hạn mức", value: LedgerFormat.unsignedAmount(limit))
+                let limitText = LedgerFormat.displayAmount(limit)
+                LabeledContent("Hạn mức", value: limitText)
+                    .accessibilityValue(LedgerFormat.spoken(limitText))
             }
 
             if let installment = credit.installment, installment > 0 {
+                let installmentText = LedgerFormat.displayAmount(installment)
                 LabeledContent(
                     credit.kind == .lent ? "Thu mỗi tháng" : "Trả mỗi tháng",
-                    value: LedgerFormat.unsignedAmount(installment)
+                    value: installmentText
                 )
+                .accessibilityValue(LedgerFormat.spoken(installmentText))
             }
 
             if credit.kind == .loan {
@@ -505,9 +509,9 @@ private struct CreditDetailHeaderNote: View {
 
     private var heroAmount: String {
         if credit.status.owed < 0 {
-            return LedgerFormat.unsignedAmount(-credit.status.owed)
+            return LedgerFormat.displayAmount(-credit.status.owed)
         }
-        return LedgerFormat.unsignedAmount(credit.status.owed)
+        return LedgerFormat.displayAmount(credit.status.owed)
     }
 
     var body: some View {
@@ -569,8 +573,8 @@ private struct CreditDetailHeaderNote: View {
                     .accessibilityHidden(true)
 
                     Text(verbatim: used > limit
-                         ? "Vượt hạn mức \(LedgerFormat.unsignedAmount(used - limit))"
-                         : "Còn dùng được \(LedgerFormat.unsignedAmount(available))")
+                         ? "Vượt hạn mức \(LedgerFormat.displayAmount(used - limit))"
+                         : "Còn dùng được \(LedgerFormat.displayAmount(available))")
                         .font(AppFont.captionStrong)
                         .monospacedDigit()
                         .foregroundStyle(LedgerColors.onNote)
@@ -627,7 +631,7 @@ private struct CreditDetailHeaderNote: View {
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .shadow(color: LedgerColors.noteShadow, radius: 5, x: 0, y: 2)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(credit.name), \(heroLabel) \(heroAmount), \(stateDisplay.spoken).")
+        .accessibilityLabel(LedgerFormat.spoken("\(credit.name), \(heroLabel) \(heroAmount), \(stateDisplay.spoken)."))
         .onAppear {
             guard !barFilled else { return }
             if reduceMotion {
@@ -646,14 +650,19 @@ struct InstallmentPeriodRow: View {
 
     let period: InstallmentPeriod
     var isPaid: Bool = false
+    var allowsMasking: Bool = true
+
+    private func formatAmount(_ value: Int64) -> String {
+        allowsMasking ? LedgerFormat.displayAmount(value) : LedgerFormat.unsignedAmount(value)
+    }
 
     private var breakdownText: String {
         var parts = [
-            "Gốc \(LedgerFormat.unsignedAmount(period.principal))",
-            "Lãi \(LedgerFormat.unsignedAmount(period.interest))"
+            "Gốc \(formatAmount(period.principal))",
+            "Lãi \(formatAmount(period.interest))"
         ]
         if period.fee > 0 {
-            parts.append("Phí \(LedgerFormat.unsignedAmount(period.fee))")
+            parts.append("Phí \(formatAmount(period.fee))")
         }
         return parts.joined(separator: " · ")
     }
@@ -663,7 +672,7 @@ struct InstallmentPeriodRow: View {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 2) {
                     periodTitle
-                    AmountText(value: LedgerFormat.unsignedAmount(period.payment))
+                    AmountText(value: formatAmount(period.payment))
                         .font(AppFont.tableStrong)
                         .foregroundStyle(isPaid ? .secondary : .primary)
                 }
@@ -671,7 +680,7 @@ struct InstallmentPeriodRow: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     periodTitle
                     Spacer(minLength: 8)
-                    AmountText(value: LedgerFormat.unsignedAmount(period.payment))
+                    AmountText(value: formatAmount(period.payment))
                         .font(AppFont.tableStrong)
                         .foregroundStyle(isPaid ? .secondary : .primary)
                 }
@@ -683,14 +692,14 @@ struct InstallmentPeriodRow: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            Text(verbatim: "Còn lại \(LedgerFormat.unsignedAmount(period.remaining))")
+            Text(verbatim: "Còn lại \(formatAmount(period.remaining))")
                 .font(AppFont.caption)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Kỳ \(period.number)\(isPaid ? ", đã trả" : ""), thanh toán \(LedgerFormat.unsignedAmount(period.payment)), \(breakdownText), còn lại \(LedgerFormat.unsignedAmount(period.remaining)).")
+        .accessibilityLabel(LedgerFormat.spoken("Kỳ \(period.number)\(isPaid ? ", đã trả" : ""), thanh toán \(formatAmount(period.payment)), \(breakdownText), còn lại \(formatAmount(period.remaining))."))
     }
 
     private var periodTitle: some View {

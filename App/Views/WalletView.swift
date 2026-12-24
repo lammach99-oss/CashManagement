@@ -16,6 +16,7 @@ struct WalletView: View {
     @State private var referenceNow = Date()
     @State private var sheetTarget: AmountSheetTarget?
     @State private var goldHistoryTarget: GoldHistorySheetTarget?
+    @State private var showingSettings = false
     @State private var showingAddAlert = false
     @State private var newAssetName = ""
     @State private var errorMessage: String?
@@ -52,6 +53,16 @@ struct WalletView: View {
                 .background(LedgerColors.canvas.ignoresSafeArea())
                 .navigationTitle("Tài sản")
                 .navigationBarTitleDisplayMode(.large)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            showingSettings = true
+                        } label: {
+                            Image(systemName: "gearshape")
+                        }
+                        .accessibilityLabel("Cài đặt")
+                    }
+                }
                 .navigationDestination(for: GoldTradesRoute.self) { route in
                     GoldTradesView(autoOpenNewForm: route.autoOpenForm)
                 }
@@ -75,6 +86,9 @@ struct WalletView: View {
         }
         .sheet(item: $goldHistoryTarget) { target in
             GoldPriceHistorySheet(initialKind: target.kind)
+        }
+        .sheet(isPresented: $showingSettings) {
+            SettingsView()
         }
         .alert("Lỗi dữ liệu", isPresented: hasError) {
             Button("Đóng", role: .cancel) {}
@@ -388,6 +402,8 @@ struct WalletView: View {
             navigationPath = [GoldTradesRoute(autoOpenForm: false)]
         case .goldTradeForm:
             navigationPath = [GoldTradesRoute(autoOpenForm: true)]
+        case .settings, .backup, .backupRestore:
+            showingSettings = true
         default:
             break
         }
@@ -490,7 +506,7 @@ private struct WalletCardButton: View {
     @ViewBuilder
     private var trailingAmount: some View {
         if asset.updatedAt != nil {
-            AmountText(value: LedgerFormat.plainAmount(asset.amount))
+            AmountText(value: LedgerFormat.displayPlainAmount(asset.amount))
                 .font(AppFont.cardAmount)
                 .foregroundStyle(LedgerColors.onNote)
         } else if !asset.holdings.isEmpty {
@@ -537,7 +553,9 @@ private struct WalletCardButton: View {
                 ? "\(asset.name), chưa nhập, tự cập nhật"
                 : "\(asset.name), chưa nhập"
         }
-        let amountSpoken = "\(LedgerFormat.plainAmount(asset.amount)) đồng"
+        let amountSpoken = LedgerFormat.hidesAmounts
+            ? LedgerFormat.maskedAmountSpoken
+            : "\(LedgerFormat.plainAmount(asset.amount)) đồng"
         let percentSpoken: String
         if asset.percent > 0 {
             percentSpoken = "\(asset.percent) phần trăm"
@@ -576,18 +594,25 @@ private struct WalletPocketView: View {
     var body: some View {
         PocketContainer {
             VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Tổng tài sản")
-                        .font(AppFont.labelMedium)
-                        .foregroundStyle(LedgerColors.pocketSecondary)
+                HStack(alignment: .top, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Tổng tài sản")
+                            .font(AppFont.labelMedium)
+                            .foregroundStyle(LedgerColors.pocketSecondary)
 
-                    AmountText(value: LedgerFormat.unsignedAmount(totalAmount))
-                        .font(AppFont.hero)
-                        .foregroundStyle(LedgerColors.onPocket)
-                        .contentTransition(reduceMotion ? .identity : .numericText())
-                        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: totalAmount)
+                        AmountText(value: LedgerFormat.displayAmount(totalAmount))
+                            .font(AppFont.hero)
+                            .foregroundStyle(LedgerColors.onPocket)
+                            .contentTransition(reduceMotion ? .identity : .numericText())
+                            .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: totalAmount)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .combine)
+
+                    PrivacyEyeButton()
+                        .padding(.top, -8)
+                        .padding(.trailing, -10)
                 }
-                .accessibilityElement(children: .combine)
 
                 Group {
                     if hasAnyEntered {
@@ -715,7 +740,7 @@ private struct WalletPocketView: View {
             Text(verbatim: "Chi tháng \(monthNumber)")
                 .font(AppFont.label)
                 .foregroundStyle(LedgerColors.pocketSecondary)
-            AmountText(value: LedgerFormat.unsignedAmount(outgoing))
+            AmountText(value: LedgerFormat.displayAmount(outgoing))
                 .font(AppFont.strong)
                 .foregroundStyle(outgoing > 0 ? LedgerColors.pocketMoneyOut : LedgerColors.pocketSecondary)
         }
@@ -727,7 +752,7 @@ private struct WalletPocketView: View {
             Text(verbatim: "Nhận tháng \(monthNumber)")
                 .font(AppFont.label)
                 .foregroundStyle(LedgerColors.pocketSecondary)
-            AmountText(value: LedgerFormat.unsignedAmount(incoming))
+            AmountText(value: LedgerFormat.displayAmount(incoming))
                 .font(AppFont.strong)
                 .foregroundStyle(LedgerColors.pocketMoneyIn)
         }

@@ -98,7 +98,7 @@ struct ReportCategoryCard: View {
                             .accessibilityHidden(true)
                     }
 
-                    AmountText(value: LedgerFormat.unsignedAmount(row.amount))
+                    AmountText(value: LedgerFormat.displayAmount(row.amount))
                         .font(AppFont.tableStrong)
                         .foregroundStyle(LedgerColors.moneyOut)
 
@@ -124,7 +124,7 @@ struct ReportCategoryCard: View {
                                 .lineLimit(1)
                                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                            AmountText(value: LedgerFormat.unsignedAmount(row.amount))
+                            AmountText(value: LedgerFormat.displayAmount(row.amount))
                                 .font(AppFont.tableStrong)
                                 .foregroundStyle(LedgerColors.moneyOut)
                                 .layoutPriority(1)
@@ -180,7 +180,7 @@ struct ReportCategoryCard: View {
         let shareSpoken = row.percent > 0
             ? "\(row.percent) phần trăm"
             : (row.amount > 0 ? "dưới 1 phần trăm" : "0 phần trăm")
-        return "\(row.name), \(LedgerFormat.unsignedAmount(row.amount)), \(shareSpoken)"
+        return LedgerFormat.spoken("\(row.name), \(LedgerFormat.displayAmount(row.amount)), \(shareSpoken)")
     }
 }
 
@@ -219,7 +219,7 @@ struct CategoryTransactionsView: View {
                     Text(verbatim: drilldown.periodTitle)
                         .font(AppFont.label)
                         .foregroundStyle(.secondary)
-                    AmountText(value: LedgerFormat.unsignedAmount(totalAmount))
+                    AmountText(value: LedgerFormat.displayAmount(totalAmount))
                         .font(AppFont.hero)
                         .foregroundStyle(LedgerColors.moneyOut)
                     Text(verbatim: "\(matchingSnapshots.count) giao dịch")

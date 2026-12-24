@@ -3,6 +3,8 @@ import SwiftUI
 import UIKit
 
 struct GoogleSheetView: View {
+    var embedded: Bool = false
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -37,50 +39,58 @@ struct GoogleSheetView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List {
-                if isConnected {
-                    connectedContent
-                } else {
-                    disconnectedContent
-                }
-            }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background(LedgerColors.canvas)
-            .navigationTitle("Google Sheet")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Xong") {
-                        dismiss()
+        if embedded {
+            sheetListContent
+        } else {
+            NavigationStack {
+                sheetListContent
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Xong") {
+                                dismiss()
+                            }
+                        }
                     }
-                }
             }
-            .confirmationDialog(
-                "Ngắt kết nối Google Sheet?",
-                isPresented: $confirmingDisconnect,
-                titleVisibility: .visible
-            ) {
-                Button("Ngắt kết nối", role: .destructive) {
-                    handleDisconnect()
-                }
-                Button("Hủy", role: .cancel) {}
-            } message: {
-                Text("Dữ liệu đã ghi trong Google Sheet vẫn được giữ.")
+        }
+    }
+
+    private var sheetListContent: some View {
+        List {
+            if isConnected {
+                connectedContent
+            } else {
+                disconnectedContent
             }
-            .alert("Lỗi dữ liệu", isPresented: hasDisconnectError) {
-                Button("Đóng", role: .cancel) {}
-            } message: {
-                Text(disconnectError ?? "")
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(LedgerColors.canvas)
+        .navigationTitle("Google Sheet")
+        .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog(
+            "Ngắt kết nối Google Sheet?",
+            isPresented: $confirmingDisconnect,
+            titleVisibility: .visible
+        ) {
+            Button("Ngắt kết nối", role: .destructive) {
+                handleDisconnect()
             }
-            .onReceive(Publishers.Merge3(
-                NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange),
-                NotificationCenter.default.publisher(for: .NSCalendarDayChanged),
-                NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
-            ).receive(on: DispatchQueue.main)) { _ in
-                referenceNow = Date()
-            }
+            Button("Hủy", role: .cancel) {}
+        } message: {
+            Text("Dữ liệu đã ghi trong Google Sheet vẫn được giữ.")
+        }
+        .alert("Lỗi dữ liệu", isPresented: hasDisconnectError) {
+            Button("Đóng", role: .cancel) {}
+        } message: {
+            Text(disconnectError ?? "")
+        }
+        .onReceive(Publishers.Merge3(
+            NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange),
+            NotificationCenter.default.publisher(for: .NSCalendarDayChanged),
+            NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
+        ).receive(on: DispatchQueue.main)) { _ in
+            referenceNow = Date()
         }
     }
 

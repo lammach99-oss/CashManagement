@@ -488,9 +488,17 @@ private struct DetailRawNoticeSection: View {
     var body: some View {
         Section {
             DisclosureGroup("Thông báo gốc", isExpanded: $isExpanded) {
-                RawNoticeField(label: "Tiêu đề", value: snapshot.title)
-                RawNoticeField(label: "Phụ đề", value: snapshot.subtitle)
-                RawNoticeField(label: "Nội dung", value: snapshot.body)
+                if LedgerFormat.hidesAmounts {
+                    Text(LedgerFormat.hiddenRawNoticeText)
+                        .font(AppFont.body)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 2)
+                } else {
+                    RawNoticeField(label: "Tiêu đề", value: snapshot.title)
+                    RawNoticeField(label: "Phụ đề", value: snapshot.subtitle)
+                    RawNoticeField(label: "Nội dung", value: snapshot.body)
+                }
             }
         }
         .listRowBackground(LedgerColors.surface)

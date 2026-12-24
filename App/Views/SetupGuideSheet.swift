@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct SetupGuideSheet: View {
+    var embedded: Bool = false
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
@@ -19,72 +21,80 @@ struct SetupGuideSheet: View {
     ]
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    Text(SheetSync.shared.status != .disconnected
-                         ? "iPhone không cho ứng dụng đọc thông báo của ứng dụng khác. Phím tắt sẽ chuyển thông báo ngân hàng vào sổ này trên máy của bạn; các giao dịch đã đọc sẽ được đồng bộ sang Google Sheet."
-                         : "iPhone không cho ứng dụng đọc thông báo của ứng dụng khác. Phím tắt sẽ chuyển thông báo ngân hàng vào sổ này, ngay trên máy của bạn.")
-                        .font(AppFont.body)
-                }
-                .listRowBackground(LedgerColors.surface)
-
-                Section {
-                    ForEach(Array(Self.steps.enumerated()), id: \.offset) { index, step in
-                        GuideStepRow(number: index + 1, text: step)
-                    }
-                } header: {
-                    Text("Thực hiện một lần cho mỗi ngân hàng")
-                        .font(AppFont.labelStrong)
-                        .textCase(nil)
-                }
-                .listRowBackground(LedgerColors.surface)
-
-                Section {
-                    ForEach(Array(Self.quickEntrySteps.enumerated()), id: \.offset) { index, step in
-                        GuideStepRow(number: index + 1, text: step)
-                    }
-                } header: {
-                    Text("Nhập nhanh")
-                        .font(AppFont.labelStrong)
-                        .textCase(nil)
-                }
-                .listRowBackground(LedgerColors.surface)
-
-                Section {
-                    Button {
-                        if let url = URL(string: "shortcuts://") {
-                            openURL(url)
+        if embedded {
+            guideListContent
+        } else {
+            NavigationStack {
+                guideListContent
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Xong") {
+                                dismiss()
+                            }
                         }
-                    } label: {
-                        HStack {
-                            Text("Mở Phím tắt")
-                                .font(AppFont.strong)
-                            Spacer()
-                            Image(systemName: "arrow.up.forward")
-                                .font(AppFont.labelStrong)
-                                .accessibilityHidden(true)
-                        }
-                        .contentShape(Rectangle())
                     }
-                } footer: {
-                    Text("MoMo hiện chỉ lưu thông báo gốc, chưa tự đọc số tiền.")
-                        .font(AppFont.label)
-                }
-                .listRowBackground(LedgerColors.surface)
-            }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background(LedgerColors.canvas)
-            .navigationTitle("Kết nối ngân hàng")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Xong") {
-                        dismiss()
-                    }
-                }
             }
         }
+    }
+
+    private var guideListContent: some View {
+        List {
+            Section {
+                Text(SheetSync.shared.status != .disconnected
+                     ? "iPhone không cho ứng dụng đọc thông báo của ứng dụng khác. Phím tắt sẽ chuyển thông báo ngân hàng vào sổ này trên máy của bạn; các giao dịch đã đọc sẽ được đồng bộ sang Google Sheet."
+                     : "iPhone không cho ứng dụng đọc thông báo của ứng dụng khác. Phím tắt sẽ chuyển thông báo ngân hàng vào sổ này, ngay trên máy của bạn.")
+                    .font(AppFont.body)
+            }
+            .listRowBackground(LedgerColors.surface)
+
+            Section {
+                ForEach(Array(Self.steps.enumerated()), id: \.offset) { index, step in
+                    GuideStepRow(number: index + 1, text: step)
+                }
+            } header: {
+                Text("Thực hiện một lần cho mỗi ngân hàng")
+                    .font(AppFont.labelStrong)
+                    .textCase(nil)
+            }
+            .listRowBackground(LedgerColors.surface)
+
+            Section {
+                ForEach(Array(Self.quickEntrySteps.enumerated()), id: \.offset) { index, step in
+                    GuideStepRow(number: index + 1, text: step)
+                }
+            } header: {
+                Text("Nhập nhanh")
+                    .font(AppFont.labelStrong)
+                    .textCase(nil)
+            }
+            .listRowBackground(LedgerColors.surface)
+
+            Section {
+                Button {
+                    if let url = URL(string: "shortcuts://") {
+                        openURL(url)
+                    }
+                } label: {
+                    HStack {
+                        Text("Mở Phím tắt")
+                            .font(AppFont.strong)
+                        Spacer()
+                        Image(systemName: "arrow.up.forward")
+                            .font(AppFont.labelStrong)
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(Rectangle())
+                }
+            } footer: {
+                Text("MoMo hiện chỉ lưu thông báo gốc, chưa tự đọc số tiền.")
+                    .font(AppFont.label)
+            }
+            .listRowBackground(LedgerColors.surface)
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(LedgerColors.canvas)
+        .navigationTitle("Kết nối ngân hàng")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

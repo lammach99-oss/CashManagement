@@ -165,14 +165,14 @@ struct TransactionRow: View {
         if let transferCaption {
             parts.append(transferCaption)
             if let amountText {
-                parts.append(amountText)
+                parts.append(LedgerFormat.spoken(amountText))
             }
             if let memo = snapshot.singleLineMemo {
                 parts.append(memo)
             }
         } else if let amountText, let direction = snapshot.direction {
             parts.append(direction == .incoming ? "Tiền vào" : "Tiền ra")
-            parts.append(amountText)
+            parts.append(LedgerFormat.spoken(amountText))
             if let memo = snapshot.singleLineMemo {
                 parts.append(memo)
             }

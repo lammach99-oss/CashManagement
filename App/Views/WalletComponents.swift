@@ -387,3 +387,25 @@ private struct CalculatorOperationButton: View {
         .accessibilityLabel(voiceOverLabel)
     }
 }
+
+struct PrivacyEyeButton: View {
+    private var privacy: Privacy { Privacy.shared }
+
+    var body: some View {
+        let hides = LedgerFormat.hidesAmounts
+        Button {
+            #if DEBUG
+            if DemoScreen.current != nil { return }
+            #endif
+            privacy.hidesAmounts.toggle()
+        } label: {
+            Image(systemName: hides ? "eye.slash" : "eye")
+                .font(AppFont.body)
+                .foregroundStyle(LedgerColors.pocketSecondary)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(TactilePressStyle(pressedScale: 0.92, pressedOpacity: 0.75))
+        .accessibilityLabel(hides ? "Hiện số tiền" : "Che số tiền")
+    }
+}

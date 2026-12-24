@@ -175,7 +175,7 @@ struct TransactionsView: View {
                 effectiveMonth: effectiveMonth
             )
             .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always),
-                        prompt: "Tìm nội dung hoặc số tiền")
+                        prompt: LedgerFormat.hidesAmounts ? "Tìm nội dung" : "Tìm nội dung hoặc số tiền")
         }
     }
 
@@ -192,7 +192,7 @@ struct TransactionsView: View {
 
         if isSearching {
             summary = nil
-            let queryDigits = LedgerFormat.searchDigits(from: normalized)
+            let queryDigits = LedgerFormat.hidesAmounts ? nil : LedgerFormat.searchDigits(from: normalized)
             visibleSnapshots = snapshots.filter {
                 $0.matches(normalizedQuery: normalized, queryDigits: queryDigits)
             }
@@ -463,35 +463,41 @@ private struct MonthSummarySection: View {
         Section {
             PocketContainer(showsShadow: false, horizontalPadding: 20, verticalPadding: 22) {
                 VStack(alignment: .leading, spacing: 14) {
-                    Menu {
-                        Picker("Chọn tháng", selection: $selectedMonth) {
-                            ForEach(availableMonths, id: \.self) { month in
-                                Text(LedgerFormat.monthTitle(month, calendar: calendar))
-                                    .tag(month)
+                    HStack(alignment: .center, spacing: 8) {
+                        Menu {
+                            Picker("Chọn tháng", selection: $selectedMonth) {
+                                ForEach(availableMonths, id: \.self) { month in
+                                    Text(LedgerFormat.monthTitle(month, calendar: calendar))
+                                        .tag(month)
+                                }
                             }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(LedgerFormat.monthTitle(selectedMonth, calendar: calendar))
+                                    .font(AppFont.strong)
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(AppFont.labelStrong)
+                            }
+                            .foregroundStyle(LedgerColors.onPocket)
+                            .frame(minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text(LedgerFormat.monthTitle(selectedMonth, calendar: calendar))
-                                .font(AppFont.strong)
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(AppFont.labelStrong)
-                            Spacer()
-                        }
-                        .foregroundStyle(LedgerColors.onPocket)
-                        .frame(minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
+                        .tint(LedgerColors.onPocket)
+                        .accessibilityLabel("Chọn tháng")
+                        .accessibilityValue(LedgerFormat.monthTitle(selectedMonth, calendar: calendar))
+
+                        Spacer(minLength: 8)
+
+                        PrivacyEyeButton()
+                            .padding(.trailing, -10)
                     }
-                    .tint(LedgerColors.onPocket)
                     .padding(.vertical, -8)
-                    .accessibilityLabel("Chọn tháng")
-                    .accessibilityValue(LedgerFormat.monthTitle(selectedMonth, calendar: calendar))
 
                     MonthSummaryRow(
                         label: "Tiền ra",
                         amount: summary.outgoing > 0
                             ? LedgerFormat.signedAmount(summary.outgoing, direction: .outgoing)
-                            : LedgerFormat.unsignedAmount(0),
+                            : LedgerFormat.displayAmount(0),
                         amountFont: AppFont.subtotal,
                         amountColor: summary.outgoing > 0 ? LedgerColors.pocketMoneyOut : LedgerColors.pocketSecondary
                     )
@@ -500,7 +506,7 @@ private struct MonthSummarySection: View {
                         label: "Tiền vào",
                         amount: summary.incoming > 0
                             ? LedgerFormat.signedAmount(summary.incoming, direction: .incoming)
-                            : LedgerFormat.unsignedAmount(0),
+                            : LedgerFormat.displayAmount(0),
                         amountFont: AppFont.strong,
                         amountColor: summary.incoming > 0 ? LedgerColors.pocketMoneyIn : LedgerColors.pocketSecondary
                     )

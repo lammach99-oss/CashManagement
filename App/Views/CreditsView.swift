@@ -595,19 +595,26 @@ private struct CreditsPocketCard: View {
     var body: some View {
         PocketContainer(showsShadow: false, horizontalPadding: 20, verticalPadding: 22) {
             VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Tài sản sau nợ")
-                        .font(AppFont.labelMedium)
-                        .foregroundStyle(LedgerColors.pocketSecondary)
+                HStack(alignment: .top, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Tài sản sau nợ")
+                            .font(AppFont.labelMedium)
+                            .foregroundStyle(LedgerColors.pocketSecondary)
 
-                    AmountText(value: LedgerFormat.balanceAmount(netAmount))
-                        .font(AppFont.hero)
-                        .foregroundStyle(LedgerColors.onPocket)
-                        .contentTransition(reduceMotion ? .identity : .numericText())
-                        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: netAmount)
+                        AmountText(value: LedgerFormat.balanceAmount(netAmount))
+                            .font(AppFont.hero)
+                            .foregroundStyle(LedgerColors.onPocket)
+                            .contentTransition(reduceMotion ? .identity : .numericText())
+                            .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: netAmount)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(LedgerFormat.spoken("Tài sản sau nợ là \(LedgerFormat.balanceAmount(netAmount))."))
+
+                    PrivacyEyeButton()
+                        .padding(.top, -8)
+                        .padding(.trailing, -10)
                 }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Tài sản sau nợ là \(LedgerFormat.balanceAmount(netAmount)).")
 
                 secondaryFigures
                     .padding(.top, 18)
@@ -642,14 +649,14 @@ private struct CreditsPocketCard: View {
             Text("Tổng nợ")
                 .font(AppFont.label)
                 .foregroundStyle(LedgerColors.pocketSecondary)
-            AmountText(value: LedgerFormat.unsignedAmount(debtsAmount))
+            AmountText(value: LedgerFormat.displayAmount(debtsAmount))
                 .font(AppFont.strong)
                 .foregroundStyle(LedgerColors.pocketMoneyOut)
                 .contentTransition(reduceMotion ? .identity : .numericText())
                 .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: debtsAmount)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Tổng nợ là \(LedgerFormat.unsignedAmount(debtsAmount)).")
+        .accessibilityLabel(LedgerFormat.spoken("Tổng nợ là \(LedgerFormat.displayAmount(debtsAmount))."))
     }
 
     private var lentColumn: some View {
@@ -657,14 +664,14 @@ private struct CreditsPocketCard: View {
             Text("Đang cho vay")
                 .font(AppFont.label)
                 .foregroundStyle(LedgerColors.pocketSecondary)
-            AmountText(value: LedgerFormat.unsignedAmount(lentAmount))
+            AmountText(value: LedgerFormat.displayAmount(lentAmount))
                 .font(AppFont.strong)
                 .foregroundStyle(LedgerColors.pocketMoneyIn)
                 .contentTransition(reduceMotion ? .identity : .numericText())
                 .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: lentAmount)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Đang cho vay là \(LedgerFormat.unsignedAmount(lentAmount)).")
+        .accessibilityLabel(LedgerFormat.spoken("Đang cho vay là \(LedgerFormat.displayAmount(lentAmount))."))
     }
 }
 
@@ -705,15 +712,15 @@ private struct CreditNoteCard: View {
 
     private var mainAmountText: String {
         if let dueAmount {
-            return LedgerFormat.unsignedAmount(dueAmount)
+            return LedgerFormat.displayAmount(dueAmount)
         }
         if case .open = credit.status.state {
             return CreditFormat.owedText(credit.status.owed)
         }
         if credit.status.owed < 0 {
-            return LedgerFormat.unsignedAmount(-credit.status.owed)
+            return LedgerFormat.displayAmount(-credit.status.owed)
         }
-        return LedgerFormat.unsignedAmount(credit.status.owed)
+        return LedgerFormat.displayAmount(credit.status.owed)
     }
 
     private var secondaryDebtText: String? {
@@ -721,10 +728,10 @@ private struct CreditNoteCard: View {
         let owed = credit.status.owed
         guard owed != dueAmount else { return nil }
         if owed < 0 {
-            return "Dư có \(LedgerFormat.unsignedAmount(-owed))"
+            return "Dư có \(LedgerFormat.displayAmount(-owed))"
         }
         let prefix = credit.kind == .lent ? "Tổng còn lại" : "Tổng nợ"
-        return "\(prefix) \(LedgerFormat.unsignedAmount(owed))"
+        return "\(prefix) \(LedgerFormat.displayAmount(owed))"
     }
 
     var body: some View {
@@ -911,12 +918,12 @@ private struct CreditNoteCard: View {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(AppFont.caption)
                         .accessibilityHidden(true)
-                    Text(verbatim: "Vượt hạn mức \(LedgerFormat.unsignedAmount(used - limit))")
+                    Text(verbatim: "Vượt hạn mức \(LedgerFormat.displayAmount(used - limit))")
                         .font(AppFont.captionStrong)
                         .monospacedDigit()
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text(verbatim: "Còn dùng được \(LedgerFormat.unsignedAmount(available))")
+                    Text(verbatim: "Còn dùng được \(LedgerFormat.displayAmount(available))")
                         .font(AppFont.caption)
                         .monospacedDigit()
                         .fixedSize(horizontal: false, vertical: true)
@@ -976,14 +983,14 @@ private struct CreditNoteCard: View {
         if credit.kind == .card, let limit = credit.limit, limit > 0 {
             let used = max(Int64(0), credit.status.owed)
             if used > limit {
-                parts.append("vượt hạn mức \(LedgerFormat.unsignedAmount(used - limit))")
+                parts.append("vượt hạn mức \(LedgerFormat.displayAmount(used - limit))")
             } else {
-                parts.append("còn dùng được \(LedgerFormat.unsignedAmount(limit - used))")
+                parts.append("còn dùng được \(LedgerFormat.displayAmount(limit - used))")
             }
         }
         if let plan = credit.plan, plan.months > 0 {
             parts.append("đã trả \(credit.paidPeriods) trên \(plan.months) kỳ")
         }
-        return parts.joined(separator: ", ") + "."
+        return LedgerFormat.spoken(parts.joined(separator: ", ") + ".")
     }
 }

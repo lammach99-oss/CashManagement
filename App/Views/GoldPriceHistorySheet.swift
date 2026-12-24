@@ -356,7 +356,7 @@ private struct GoldSummaryPocketCard: View {
         let deltaText: String
         let deltaColor: Color
         if let delta = row.buyDelta {
-            deltaText = LedgerFormat.netAmount(delta)
+            deltaText = LedgerFormat.netAmount(delta, masked: false)
             if delta > 0 {
                 deltaColor = LedgerColors.pocketMoneyIn
             } else if delta < 0 {
@@ -525,7 +525,7 @@ private struct GoldHistoryChartCard: View {
                         .foregroundStyle(Color.primary.opacity(0.1))
                     AxisValueLabel {
                         if let amount = value.as(Double.self) {
-                            Text(verbatim: LedgerFormat.shortAxisAmount(amount))
+                            Text(verbatim: LedgerFormat.shortAxisAmount(amount, masked: false))
                                 .font(AppFont.axis)
                                 .foregroundStyle(Color(uiColor: .secondaryLabel))
                                 .monospacedDigit()

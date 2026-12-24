@@ -125,8 +125,24 @@ enum AppFont {
 
 enum LedgerFormat {
     static let locale = Locale(identifier: "vi_VN")
+    static let maskedAmount = "\u{2022}\u{2022}\u{2022}"
+    static let maskedAmountSpoken = "đã ẩn số tiền"
+    static let hiddenRawNoticeText = "Nội dung gốc đã ẩn"
     private static let minusSign = "\u{2212}"
     private static let currencySuffix = "\u{00A0}₫"
+
+    static var hidesAmounts: Bool {
+        #if DEBUG
+        if let screen = DemoScreen.current {
+            return screen.hidesAmounts
+        }
+        #endif
+        return Privacy.shared.hidesAmounts
+    }
+
+    static func spoken(_ text: String) -> String {
+        text.replacingOccurrences(of: maskedAmount, with: maskedAmountSpoken)
+    }
 
     // Computed fresh so time-zone changes are never stale.
     static var calendar: Calendar {
@@ -150,8 +166,28 @@ enum LedgerFormat {
         value.formatted(.number.locale(locale))
     }
 
+    static func displayPlainAmount(_ value: Int64) -> String {
+        if hidesAmounts { return maskedAmount }
+        return plainAmount(value)
+    }
+
     static func unsignedAmount(_ value: Int64) -> String {
         plainAmount(value) + currencySuffix
+    }
+
+    static func displayAmount(_ value: Int64) -> String {
+        if hidesAmounts { return maskedAmount }
+        return unsignedAmount(value)
+    }
+
+    static func displayQuantity(_ value: Decimal) -> String {
+        if hidesAmounts { return maskedAmount }
+        return Quantity.text(value)
+    }
+
+    static func displayQuantity(_ value: Decimal, unit: String) -> String {
+        if hidesAmounts { return maskedAmount }
+        return "\(Quantity.text(value)) \(unit)"
     }
 
     static func entryAmount(_ value: Int64, mode: EntryMode) -> String {
@@ -163,20 +199,23 @@ enum LedgerFormat {
         }
     }
 
-    static func signedAmount(_ value: Int64, direction: Direction) -> String {
+    static func signedAmount(_ value: Int64, direction: Direction, masked: Bool = true) -> String {
+        if masked && hidesAmounts { return maskedAmount }
         let sign = direction == .incoming ? "+" : minusSign
         let formatted = value.magnitude.formatted(.number.locale(locale))
         return sign + formatted + currencySuffix
     }
 
     static func balanceAmount(_ value: Int64) -> String {
+        if hidesAmounts { return maskedAmount }
         if value < 0 {
             return minusSign + value.magnitude.formatted(.number.locale(locale)) + currencySuffix
         }
         return value.formatted(.number.locale(locale)) + currencySuffix
     }
 
-    static func netAmount(_ value: Int64) -> String {
+    static func netAmount(_ value: Int64, masked: Bool = true) -> String {
+        if masked && hidesAmounts { return maskedAmount }
         if value > 0 {
             return "+" + value.formatted(.number.locale(locale)) + currencySuffix
         }
@@ -186,7 +225,8 @@ enum LedgerFormat {
         return "0" + currencySuffix
     }
 
-    static func shortAxisAmount(_ value: Double) -> String {
+    static func shortAxisAmount(_ value: Double, masked: Bool = true) -> String {
+        if masked && hidesAmounts { return maskedAmount }
         let amount = abs(value)
         if amount < 1 { return "0" }
         let units: [(threshold: Double, suffix: String)] = [
@@ -252,11 +292,11 @@ enum LedgerFormat {
         let suffix = isRunningPeriod ? ", tính đến hôm nay." : "."
         if outgoing > previousOutgoing {
             let diff = outgoing - previousOutgoing
-            return "Chi nhiều hơn \(previousName) là \(unsignedAmount(diff))\(suffix)"
+            return "Chi nhiều hơn \(previousName) là \(displayAmount(diff))\(suffix)"
         }
         if outgoing < previousOutgoing {
             let diff = previousOutgoing - outgoing
-            return "Chi ít hơn \(previousName) là \(unsignedAmount(diff))\(suffix)"
+            return "Chi ít hơn \(previousName) là \(displayAmount(diff))\(suffix)"
         }
         return "Chi bằng \(previousName)\(suffix)"
     }
@@ -318,7 +358,9 @@ enum LedgerFormat {
             let month = calendar.component(.month, from: bucket.start)
             title = "Tháng \(month)"
         }
-        return "\(title), tiền vào \(unsignedAmount(bucket.incoming)), tiền ra \(unsignedAmount(bucket.outgoing))"
+        let incomingText = hidesAmounts ? maskedAmountSpoken : unsignedAmount(bucket.incoming)
+        let outgoingText = hidesAmounts ? maskedAmountSpoken : unsignedAmount(bucket.outgoing)
+        return "\(title), tiền vào \(incomingText), tiền ra \(outgoingText)"
     }
 
     private static func bucketDayRange(_ bucket: ReportBucket, calendar: Calendar) -> (start: Int, end: Int) {
@@ -431,6 +473,28 @@ enum LedgerFormat {
             return "hôm qua lúc \(time(date, calendar: calendar))"
         }
         return detailDateTime(date, calendar: calendar)
+    }
+
+    static func backupStatusDate(_ date: Date, now: Date, calendar: Calendar) -> String {
+        if calendar.isDate(date, inSameDayAs: now) {
+            return "hôm nay, \(time(date, calendar: calendar))"
+        }
+        let todayStart = calendar.startOfDay(for: now)
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: todayStart),
+           calendar.isDate(date, inSameDayAs: yesterday) {
+            return "hôm qua, \(time(date, calendar: calendar))"
+        }
+        return "\(dayMonthYear(date, calendar: calendar)), \(time(date, calendar: calendar))"
+    }
+
+    static func backupCopyDate(_ date: Date, now: Date, calendar: Calendar) -> String {
+        let status = backupStatusDate(date, now: now, calendar: calendar)
+        guard let first = status.first else { return status }
+        return first.uppercased() + status.dropFirst()
+    }
+
+    static func byteSize(_ bytes: Int) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(max(0, bytes)), countStyle: .file)
     }
 
     static func dayHeader(_ day: Date, now: Date, calendar: Calendar) -> String {

@@ -379,7 +379,7 @@ struct QuickEntrySheet: View {
                 let summary = "\(notice.rowTitle) (\(notice.sourceName), \(timeText))"
                 return "Có giao dịch giống vậy: \(summary). Vẫn lưu?"
             case .notEnough(let card, let balance):
-                return "Thẻ \(card) chỉ còn \(LedgerFormat.unsignedAmount(balance)). Lưu và đưa thẻ về 0\u{00A0}₫?"
+                return "Thẻ \(card) chỉ còn \(LedgerFormat.displayAmount(balance)). Lưu và đưa thẻ về 0\u{00A0}₫?"
             }
         }.joined(separator: "\n")
     }
@@ -615,7 +615,7 @@ private struct QuickEntryAmountHeader: View {
             return "\u{2013}"
         }
         if let value = expression.value, value > 0 {
-            return LedgerFormat.signedAmount(value, direction: direction)
+            return LedgerFormat.signedAmount(value, direction: direction, masked: false)
         }
         return LedgerFormat.unsignedAmount(0)
     }
@@ -806,6 +806,9 @@ private struct CollapsibleRawNoticeRow: View {
     @Binding var isExpanded: Bool
 
     private var previewText: String {
+        if LedgerFormat.hidesAmounts {
+            return LedgerFormat.hiddenRawNoticeText
+        }
         let parts = [snapshot.title, snapshot.subtitle, snapshot.body]
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
@@ -856,15 +859,22 @@ private struct CollapsibleRawNoticeRow: View {
 
             if isExpanded {
                 Divider()
-                VStack(alignment: .leading, spacing: 4) {
-                    if !snapshot.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        rawField(label: "Tiêu đề", value: snapshot.title)
-                    }
-                    if !snapshot.subtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        rawField(label: "Phụ đề", value: snapshot.subtitle)
-                    }
-                    if !snapshot.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        rawField(label: "Nội dung", value: snapshot.body)
+                if LedgerFormat.hidesAmounts {
+                    Text(LedgerFormat.hiddenRawNoticeText)
+                        .font(AppFont.label)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if !snapshot.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            rawField(label: "Tiêu đề", value: snapshot.title)
+                        }
+                        if !snapshot.subtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            rawField(label: "Phụ đề", value: snapshot.subtitle)
+                        }
+                        if !snapshot.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            rawField(label: "Nội dung", value: snapshot.body)
+                        }
                     }
                 }
             }

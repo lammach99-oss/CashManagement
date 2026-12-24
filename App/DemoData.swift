@@ -11,6 +11,16 @@ enum DemoScreen: String {
     case goldTrades, goldTradeForm
     case report, reportQuarter, reportYear, sheetOff, sheetOn
     case creditDebts, creditLent, creditForm, creditDetail, creditPay, installment, creditEmpty
+    case settings, backup, backupRestore, lock, walletHidden, transactionsHidden, creditHidden
+
+    var hidesAmounts: Bool {
+        switch self {
+        case .walletHidden, .transactionsHidden, .creditHidden:
+            return true
+        default:
+            return false
+        }
+    }
 
     static var current: DemoScreen? {
         let arguments = ProcessInfo.processInfo.arguments
@@ -89,10 +99,12 @@ enum DemoScreen: String {
         try add(0, 9, 35, "- VND 350,000", "7,100,000",
                 "Mua rau củ, trái cây, bánh mì và nước uống cho buổi dã ngoại cuối tuần cùng gia đình tại công viên")
         if [DemoScreen.wallet, .entry, .manyAssets, .goldEntry, .coinEntry, .goldHistory, .goldRing, .quickCalc,
-            .creditDebts, .creditLent, .creditForm, .creditDetail, .creditPay, .installment, .creditEmpty].contains(self) {
+            .creditDebts, .creditLent, .creditForm, .creditDetail, .creditPay, .installment, .creditEmpty,
+            .settings, .backup, .backupRestore, .lock, .walletHidden, .creditHidden].contains(self) {
             try populateAssets(in: context)
         }
-        if [DemoScreen.creditDebts, .creditLent, .creditForm, .creditDetail, .creditPay, .installment].contains(self) {
+        if [DemoScreen.creditDebts, .creditLent, .creditForm, .creditDetail, .creditPay, .installment,
+            .creditHidden].contains(self) {
             try populateCredits(in: context, today: today, calendar: calendar)
         }
         if self == .goldTrades || self == .goldTradeForm {
