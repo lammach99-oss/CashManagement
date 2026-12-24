@@ -12,7 +12,6 @@ struct QuickEntrySheet: View {
 
     @State private var draft: EntryDraft? = nil
     @State private var expression = AmountExpression()
-    @State private var editingCardContext: EditingCardContext? = nil
     @State private var categories: [SpendingCategory] = []
     @State private var cards: [AssetSnapshot] = []
     @State private var maxDate = Date()
@@ -145,9 +144,7 @@ struct QuickEntrySheet: View {
                                 direction: currentDraft.direction,
                                 cards: cards,
                                 selectedCard: currentDraft.card,
-                                previewForCard: { card in
-                                    cardPreview(for: card, direction: currentDraft.direction)
-                                },
+                                preview: cardPreview(currentDraft),
                                 onSelect: { choice in
                                     isContentFocused = false
                                     draft?.card = choice
@@ -384,39 +381,11 @@ struct QuickEntrySheet: View {
         }.joined(separator: "\n")
     }
 
-    private func cardPreview(for card: AssetSnapshot, direction: Direction) -> WalletNotePreview? {
-        guard expression.problem == nil, let amount = expression.value, amount > 0 else {
-            return nil
-        }
-        var previous: Int64 = 0
-        var shortfall: Int64 = 0
-        if let editCtx = editingCardContext, editCtx.cardID == card.id {
-            if editCtx.isCorrected {
-                return nil
-            }
-            previous = editCtx.delta
-            shortfall = editCtx.shortfall
-        }
-        let baseBalance: Int64 = card.updatedAt != nil ? card.amount : 0
-        guard let effect = CardEffect(
-            balance: baseBalance,
-            amount: amount,
-            direction: direction,
-            replacing: previous,
-            shortfall: shortfall
-        ) else {
-            return nil
-        }
-        if effect.notEnough {
-            let missing: Int64
-            if direction == .outgoing {
-                missing = Int64(clamping: Int128(amount) + Int128(effect.delta) + Int128(effect.shortfall))
-            } else {
-                missing = effect.shortfall
-            }
-            return .shortfall(missing)
-        }
-        return .remaining(effect.balance)
+    private func cardPreview(_ draft: EntryDraft) -> WalletPreview? {
+        guard expression.problem == nil, let amount = expression.value, amount > 0 else { return nil }
+        var current = draft
+        current.amount = amount
+        return try? EntryStore.preview(current, editing: editingID, in: context)
     }
 
     @MainActor
@@ -446,7 +415,6 @@ struct QuickEntrySheet: View {
                 loadedDraft = try EntryStore.newDraft(in: context)
             case .edit(let id):
                 loadedDraft = try EntryStore.draft(for: id, in: context)
-                editingCardContext = loadEditingCardContext(for: id)
             case .review(let snapshot):
                 loadedDraft = try EntryStore.draft(for: snapshot.id, in: context)
             #if DEBUG
@@ -491,28 +459,6 @@ struct QuickEntrySheet: View {
         } catch {
             errorMessage = error.localizedDescription
         }
-    }
-
-    @MainActor
-    private func loadEditingCardContext(for id: PersistentIdentifier) -> EditingCardContext? {
-        guard let record = try? NoticeSnapshotQueries.fetchRecord(id: id, in: context),
-              record.isManual,
-              let card = record.card else {
-            return nil
-        }
-        let bank = card.isAutomatic ? (try? AssetStore.bankBalance(in: context)) : nil
-        let isCorrected: Bool
-        if let entered = record.enteredAt {
-            isCorrected = CardEffect.corrected(since: entered, typedAt: card.lastTypedAt, bankAt: bank?.date)
-        } else {
-            isCorrected = true
-        }
-        return EditingCardContext(
-            cardID: card.persistentModelID,
-            delta: record.cardDelta,
-            shortfall: card.shortfall,
-            isCorrected: isCorrected
-        )
     }
 
     @MainActor
@@ -631,18 +577,6 @@ struct QuickEntrySheet: View {
         case .incoming: return "Thu"
         }
     }
-}
-
-private struct EditingCardContext {
-    let cardID: PersistentIdentifier
-    let delta: Int64
-    let shortfall: Int64
-    let isCorrected: Bool
-}
-
-private enum WalletNotePreview: Equatable {
-    case remaining(Int64)
-    case shortfall(Int64)
 }
 
 private struct QuickEntryAmountHeader: View {
@@ -868,7 +802,7 @@ private struct QuickEntryWalletNotesRow: View {
     let direction: Direction
     let cards: [AssetSnapshot]
     let selectedCard: CardChoice
-    let previewForCard: (AssetSnapshot) -> WalletNotePreview?
+    let preview: WalletPreview?
     let onSelect: (CardChoice) -> Void
 
     var body: some View {
@@ -923,7 +857,7 @@ private struct QuickEntryWalletNotesRow: View {
             WalletNoteButton(
                 card: card,
                 isSelected: isSelected,
-                preview: isSelected ? previewForCard(card) : nil,
+                preview: isSelected ? preview : nil,
                 fullWidth: fullWidth
             ) {
                 onSelect(choice)
@@ -947,7 +881,7 @@ private struct WalletNoteButton: View {
 
     let card: AssetSnapshot
     let isSelected: Bool
-    let preview: WalletNotePreview?
+    let preview: WalletPreview?
     let fullWidth: Bool
     let action: () -> Void
 
@@ -959,7 +893,7 @@ private struct WalletNoteButton: View {
         switch preview {
         case .remaining(let remaining):
             return "Còn \(LedgerFormat.unsignedAmount(remaining))"
-        case .shortfall(let missing):
+        case .missing(let missing):
             return "Thiếu \(LedgerFormat.unsignedAmount(missing))"
         case nil:
             return balanceText
@@ -1049,7 +983,7 @@ private struct WalletNoteButton: View {
                 .contentTransition(reduceMotion ? .identity : .numericText())
                 .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: text)
 
-        case .shortfall(let missing):
+        case .missing(let missing):
             let text = "Thiếu \(LedgerFormat.unsignedAmount(missing))"
             HStack(spacing: 4) {
                 Image(systemName: "exclamationmark.triangle.fill")

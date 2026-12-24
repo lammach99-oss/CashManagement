@@ -6,11 +6,9 @@ import SwiftData
 final class StoredAsset {
     @Relationship(deleteRule: .nullify, inverse: \StoredNotice.card) var entries: [StoredNotice]?
     @Relationship(deleteRule: .nullify, inverse: \EntryPreference.lastCard) var preferences: [EntryPreference]?
-    var lastTypedAt: Date?
     var name: String
     var isAutomatic: Bool
     var amount: Int64 = 0
-    var shortfall: Int64 = 0
     var updatedAt: Date?
     var holdingsData: Data?
     var usesGoldTrades: Bool = false
@@ -22,10 +20,14 @@ final class StoredAsset {
         return try JSONDecoder().decode([Holding].self, from: holdingsData)
     }
 
-    func remember(_ value: HoldingValue) {
-        guard let current = value.amount else { return }
-        if amount != current { amount = current }
-        if updatedAt != value.priceDate { updatedAt = value.priceDate }
+    var selectableForEntry: Bool { holdingsData == nil && !usesGoldTrades }
+
+    func wallet(bank: BankBalance?, excluding row: StoredNotice? = nil) -> WalletBalance {
+        WalletBalance(typed: amount, updatedAt: updatedAt, bank: isAutomatic ? bank : nil,
+                      entries: (entries ?? []).compactMap { entry in
+            guard entry !== row, let date = entry.enteredAt else { return nil }
+            return (date, entry.cardDelta)
+        })
     }
 
     init(name: String, isAutomatic: Bool = false, colorIndex: Int, sortOrder: Int) {

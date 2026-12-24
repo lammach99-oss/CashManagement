@@ -46,10 +46,11 @@ class Sheet {
   getRange(row, column, height = 1, width = 1) {
     assert.ok(height > 0 && row + height - 1 <= this.capacity);
     const { rows, writes, formats } = this;
+    const values = () => Array.from({ length: height }, (_, i) =>
+      Array.from({ length: width }, (_, j) => rows[row - 1 + i]?.[column - 1 + j] ?? ''));
     return {
-      isBlank() { return this.getValues().every(line => line.every(cell => cell === '')); },
-      getValues: () => Array.from({ length: height }, (_, i) =>
-        Array.from({ length: width }, (_, j) => rows[row - 1 + i]?.[column - 1 + j] ?? '')),
+      isBlank: () => values().every(line => line.every(cell => cell === '')),
+      getValues: values,
       clearContent() {
         for (const line of rows.slice(row - 1, row - 1 + height)) {
           if (line) line.fill('', column - 1, column - 1 + width);
@@ -233,8 +234,8 @@ test('ledger writes only changed runs and appends new IDs together', () => {
   assert.equal(ledger.rows[0][9], 'extra');
 });
 
-test('deletion rechecks IDs and deletes matching runs from the bottom', () => {
-  const { sync, sheet } = setup();
+test('a moved deletion stops the entire run until retry', () => {
+  const { sync, post, sheet } = setup();
   sync({ notices: ['a', 'b', 'c', 'd', 'e'].map(id => notice(id)) });
   const ledger = sheet('Giao dịch');
   const range = ledger.getRange.bind(ledger);
@@ -251,7 +252,10 @@ test('deletion rechecks IDs and deletes matching runs from the bottom', () => {
     }
     return result;
   };
-  sync({ deletedIDs: ['a', 'b', 'c', 'd', 'e'] });
+  const request = { deletedIDs: ['a', 'b', 'c', 'd', 'e'] };
+  assert.equal(post(request).code, 'busy');
+  assert.deepEqual(ledger.deletions, []);
+  sync(request);
   assert.deepEqual(ledger.deletions, [[5, 2], [2, 2]]);
   assert.deepEqual(ledger.rows.slice(1).map(row => row[0]), ['replacement']);
 });
@@ -470,7 +474,7 @@ function goldBook() {
     value: 3048500, realised: 1000000, unrealised: 234500 };
 }
 
-test('gold writes real dates, numeric quantities, literal notes and a phone summary only when changed', () => {
+test('gold writes real dates, numeric quantities, literal notes and the complete phone summary every sync', () => {
   const { book, sync, sheet } = setup();
   const foreign = book.insertSheet('Vàng');
   const gold = goldBook();
@@ -488,10 +492,11 @@ test('gold writes real dates, numeric quantities, literal notes and a phone summ
   tab.writes.length = 0;
   tab.rows[1][8] = '=literal';
   sync({ gold });
-  assert.deepEqual(tab.writes, []);
+  assert.deepEqual(tab.writes, [[1, 11, 7, 2]]);
+  tab.writes.length = 0;
   gold.trades[1].note = 'Mới';
   sync({ gold });
-  assert.deepEqual(tab.writes, [[3, 1, 1, 9]]);
+  assert.deepEqual(tab.writes, [[3, 1, 1, 9], [1, 11, 7, 2]]);
   assert.equal(sheet('Vàng (app)'), undefined);
 });
 
@@ -535,9 +540,11 @@ test('gold follows sorted IDs, preserves manual cells, and clears only explicitl
   tab.rows[3][1] = 'manual';
   const before = structuredClone(tab.rows);
   sync({});
+  assert.deepEqual(tab.rows, before);
   sync({ gold: empty });
   sync({ gold: { ...empty, deletedIDs: ['unknown'] } });
-  assert.deepEqual(tab.rows, before);
+  assert.deepEqual(tab.rows.map(row => row.slice(0, 11)), before.map(row => row.slice(0, 11)));
+  assert.deepEqual(tab.rows.slice(1, 7).map(row => row[11]), [0, 0, 0, 0, 0, 0]);
   const ordered = tab.getRange(2, 1, 2, 9).getValues().reverse();
   tab.getRange(2, 1, 2, 9).setValues(ordered);
   const buy = { ...gold.trades[0], note: 'updated' };
@@ -556,7 +563,7 @@ test('gold follows sorted IDs, preserves manual cells, and clears only explicitl
 });
 
 test('gold appends beyond summary and row limits, batches changes and rechecks IDs on deletion', () => {
-  const { sync, sheet } = setup();
+  const { sync, post, sheet } = setup();
   const gold = goldBook();
   sync({ gold });
   const tab = sheet('Vàng');
@@ -564,20 +571,22 @@ test('gold appends beyond summary and row limits, batches changes and rechecks I
   gold.trades.push(...extra);
   tab.writes.length = 0;
   sync({ gold });
-  assert.deepEqual(tab.writes, [[4, 1, 30, 9]]);
+  assert.deepEqual(tab.writes, [[4, 1, 30, 9], [1, 11, 7, 2]]);
   tab.writes.length = 0;
   gold.trades[0].note = 'edited';
   gold.trades[1].note = 'edited';
   gold.value++;
   gold.unrealised++;
   sync({ gold });
-  assert.deepEqual(tab.writes, [[2, 1, 2, 9], [5, 11, 1, 2], [7, 11, 1, 2]]);
+  assert.deepEqual(tab.writes, [[2, 1, 2, 9], [1, 11, 7, 2]]);
   const range = tab.getRange.bind(tab);
   tab.getRange = (row, column, height, width) => {
     if (row === 4 && width === 1) tab.rows[4][0] = 'replacement';
     return range(row, column, height, width);
   };
   gold.deletedIDs = gold.trades.splice(2, 3).map(t => t.id);
+  assert.equal(post({ gold }).code, 'busy');
+  assert.deepEqual(tab.rows.slice(3, 6).map(row => row[0]), ['extra0', 'replacement', 'extra2']);
   sync({ gold });
   assert.deepEqual(tab.rows.slice(3, 6).map(row => row[0]), ['', 'replacement', '']);
 });
@@ -693,5 +702,189 @@ test('gold checks the last existing run separately from adjacent appends', () =>
   gold.trades[1].note = 'edited';
   gold.trades.push({ ...gold.trades[0], id: 'new', kind: 'Nhẫn 9999' });
   sync({ gold });
-  assert.deepEqual(tab.writes, [[3, 1, 1, 9], [4, 1, 1, 9]]);
+  assert.deepEqual(tab.writes, [[3, 1, 1, 9], [4, 1, 1, 9], [1, 11, 7, 2]]);
+});
+
+function interceptOnce(tab, method, matches, act) {
+  const range = tab.getRange.bind(tab);
+  tab.getRange = (...args) => {
+    const result = range(...args);
+    if (matches(...args)) {
+      const original = result[method].bind(result);
+      result[method] = (...params) => {
+        tab.getRange = range;
+        const value = original(...params);
+        act();
+        return value;
+      };
+    }
+    return result;
+  };
+}
+
+test('sorting during receipt checks cannot delete a historical payment', () => {
+  const { sync, post, sheet } = setup();
+  sync({ notices: ['a', 'b', 'c'].map(id => notice(id)) });
+  const tab = sheet('Giao dịch');
+  tab.rows[3][9] = 'receipt';
+  interceptOnce(tab, 'isBlank', (r, c) => r === 2 && c === 10, () => {
+    [tab.rows[2], tab.rows[3]] = [tab.rows[3], tab.rows[2]];
+  });
+  assert.equal(post({ deletedIDs: ['a', 'b'] }).code, 'busy');
+  assert.equal(tab.rows[2][0], 'c');
+  assert.equal(tab.rows[2][9], 'receipt');
+});
+
+test('a new receipt after inspection prevents physical deletion', () => {
+  const { sync, post, sheet } = setup();
+  sync({ notices: [notice('a'), notice('b')] });
+  const tab = sheet('Giao dịch');
+  tab.rows[0][9] = 'receipts';
+  interceptOnce(tab, 'isBlank', (r, c) => r === 2 && c === 10, () => { tab.rows[2][10] = 'new'; });
+  assert.equal(post({ deletedIDs: ['a', 'b'] }).code, 'busy');
+  assert.equal(tab.rows[2][10], 'new');
+});
+
+test('sorting while formatting a category prevents writing the old row', () => {
+  const { sync, post, sheet } = setup();
+  sync({ notices: [notice('a'), notice('b')] });
+  const tab = sheet('Giao dịch');
+  interceptOnce(tab, 'setNumberFormat', (r, c) => r === 2 && c === 9, () => {
+    [tab.rows[1], tab.rows[2]] = [tab.rows[2], tab.rows[1]];
+  });
+  assert.equal(post({ notices: [notice('a', 42)] }).code, 'busy');
+  assert.deepEqual(tab.rows.slice(1).map(row => row[0]), ['b', 'a']);
+});
+
+for (const name of ['Giao dịch', 'Vàng']) {
+  for (const action of ['delete', 'update']) {
+    test(name + ' stops ' + action + ' when the last record moves beyond the scan', () => {
+      const { sync, post, sheet } = setup();
+      const gold = goldBook();
+      sync({ notices: [notice('a', 80000)], gold });
+      const tab = sheet(name);
+      const ledger = name === 'Giao dịch';
+      const id = ledger ? 'a' : 'sale';
+      if (!ledger) {
+        tab.getRange(7, 1, 1, 9).setValues([tab.rows[2].slice(0, 9)]);
+        tab.getRange(3, 1, 1, 9).clearContent();
+      }
+      const last = tab.getLastRow();
+      const original = tab.rows[last - 1].slice(0, 9);
+      const range = tab.getRange.bind(tab);
+      tab.getRange = (r, c, h, w) => {
+        if (r === 2 && c === 1 && w === 9) {
+          tab.getRange = range;
+          range(last, 1, 1, 9).clearContent();
+          range(last + 2, 1, 1, 9).setValues([original]);
+        }
+        return range(r, c, h, w);
+      };
+      const remove = action === 'delete';
+      const deletedIDs = remove ? [id] : [];
+      const request = ledger ? { notices: remove ? [] : [notice(id, 70000)], deletedIDs } :
+        { gold: { ...gold, trades: remove ? [] : [{ ...gold.trades[1], note: 'updated' }], deletedIDs } };
+      assert.equal(post(request).code, 'busy');
+      assert.deepEqual(tab.rows[last + 1].slice(0, 9), original);
+      assert.equal(tab.rows.filter(row => row[0] === id).length, 1);
+    });
+  }
+
+  test(name + ' preserves a manual row inserted at the append destination', () => {
+    const { sync, post, sheet } = setup();
+    const gold = goldBook();
+    sync({ notices: [notice('a'), notice('b')], gold });
+    const tab = sheet(name);
+    interceptOnce(tab, 'getValues', (r, c, h, w) => r === 2 && w === 9, () => {
+      (tab.rows[3] ??= [])[8] = 'manual';
+    });
+    gold.trades.push({ ...gold.trades[0], id: 'new' });
+    assert.equal(post({ notices: [notice('new')], gold }).code, 'busy');
+    assert.equal(tab.rows[3][8], 'manual');
+  });
+}
+
+test('a receipt moved into K7:L7 after layout validation survives the summary rewrite', () => {
+  const { sync, post, sheet } = setup();
+  const gold = goldBook();
+  sync({ gold });
+  const tab = sheet('Vàng');
+  const receipt = ['Biên nhận', 14814000];
+  tab.getRange(8, 11, 1, 2).setValues([receipt]);
+  interceptOnce(tab, 'getValues', (r, c) => r === 1 && c === 11, () => {
+    [tab.rows[6], tab.rows[7]] = [tab.rows[7], tab.rows[6]];
+  });
+  assert.equal(post({ gold }).code, 'busy');
+  assert.deepEqual(tab.rows[6].slice(10), receipt);
+  assert.equal(tab.rows[7][11], 234500);
+});
+
+test('clearing a validated gold summary mid-sync stops the rewrite', () => {
+  const { sync, post, sheet } = setup();
+  const gold = goldBook();
+  sync({ gold });
+  const tab = sheet('Vàng');
+  interceptOnce(tab, 'getValues', (r, c) => r === 1 && c === 11, () => {
+    tab.getRange(1, 11, 7, 2).clearContent();
+  });
+  assert.equal(post({ gold }).code, 'busy');
+  assert.ok(tab.getRange(1, 11, 7, 2).isBlank());
+  sync({ gold });
+});
+
+test('a sale sorted into the gold append row survives', () => {
+  const { sync, post, sheet } = setup();
+  const gold = goldBook();
+  sync({ gold });
+  const tab = sheet('Vàng');
+  interceptOnce(tab, 'getValues', (r, c, h, w) => r === 2 && w === 9, () => {
+    for (let i = 0; i < 9; i++) [tab.rows[2][i], tab.rows[3][i]] = ['', tab.rows[2][i]];
+  });
+  gold.trades.push({ ...gold.trades[0], id: 'new' });
+  assert.equal(post({ gold }).code, 'busy');
+  assert.equal(tab.rows[3][0], 'sale');
+  assert.equal(tab.rows[3][7], 1000000);
+});
+
+for (const replacement of [true, false]) {
+  test('gold recovers after clearing trades before ' + (replacement ? 'replacement' : 'an unrelated deletion'), () => {
+    const { sync, post, sheet } = setup();
+    const [buy] = goldBook().trades;
+    const gold = { trades: [buy], deletedIDs: [], sjc: 1.2345, ring: 0, cost: 14814000, realised: 0 };
+    const empty = { trades: [], deletedIDs: ['buy'], sjc: 0, ring: 0, cost: 0, realised: 0 };
+    sync({ gold });
+    const tab = sheet('Vàng');
+    interceptOnce(tab, 'clearContent', (r, c) => r === 2 && c === 1, () => { throw Error('interrupted'); });
+    const next = { ...gold, trades: [{ ...buy, id: 'new' }], deletedIDs: ['buy'] };
+    assert.equal(post({ gold: replacement ? next : empty }).code, 'write');
+    assert.equal(tab.rows[1][0], '');
+    assert.equal(tab.rows[3][11], 14814000);
+    if (!replacement) sync({ gold: { ...empty, deletedIDs: ['unrelated'] } });
+    sync({ gold: { ...empty, deletedIDs: replacement ? ['buy', 'new'] : ['buy'] } });
+    assert.deepEqual(tab.rows.slice(1, 7).map(row => row[11]), [0, 0, 0, '', 0, '']);
+  });
+}
+
+test('a changed receipt blocks clearing the managed cells of its row', () => {
+  const { sync, post, sheet } = setup();
+  sync({ notices: [notice('a')] });
+  const tab = sheet('Giao dịch');
+  tab.rows[1][9] = 'original';
+  interceptOnce(tab, 'getValues', (r, c) => r === 2 && c === 10, () => { tab.rows[1][9] = 'replacement'; });
+  assert.equal(post({ deletedIDs: ['a'] }).code, 'busy');
+  assert.equal(tab.rows[1][0], 'a');
+  assert.equal(tab.rows[1][9], 'replacement');
+});
+
+test('a sorted row with a receipt cannot be cleared under a stale ID', () => {
+  const { sync, post, sheet } = setup();
+  sync({ notices: [notice('a'), notice('b')] });
+  const tab = sheet('Giao dịch');
+  tab.rows[1][9] = tab.rows[2][9] = 'receipt';
+  interceptOnce(tab, 'isBlank', (r, c) => r === 2 && c === 10, () => {
+    [tab.rows[1], tab.rows[2]] = [tab.rows[2], tab.rows[1]];
+  });
+  assert.equal(post({ deletedIDs: ['a'] }).code, 'busy');
+  assert.equal(tab.rows[1][0], 'b');
+  assert.equal(tab.rows[2][0], 'a');
 });
