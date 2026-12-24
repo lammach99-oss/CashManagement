@@ -1,3 +1,4 @@
+import CashCore
 import Foundation
 import SwiftData
 
@@ -7,8 +8,20 @@ final class StoredAsset {
     var isAutomatic: Bool
     var amount: Int64 = 0
     var updatedAt: Date?
+    var holdingsData: Data?
     var colorIndex: Int
     var sortOrder: Int
+
+    func holdings() throws -> [Holding] {
+        guard let holdingsData else { return [] }
+        return try JSONDecoder().decode([Holding].self, from: holdingsData)
+    }
+
+    func remember(_ value: HoldingValue) {
+        guard let current = value.amount else { return }
+        if amount != current { amount = current }
+        if updatedAt != value.priceDate { updatedAt = value.priceDate }
+    }
 
     init(name: String, isAutomatic: Bool = false, colorIndex: Int, sortOrder: Int) {
         self.name = name
@@ -26,4 +39,7 @@ struct AssetSnapshot: Identifiable, Hashable {
     let colorIndex: Int
     let isAutomatic: Bool
     let percent: Int
+    let holdings: [Holding]
+    let priceDate: Date?
+    let goldKind: GoldKind?
 }

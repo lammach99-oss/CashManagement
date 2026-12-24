@@ -3,13 +3,14 @@ import Foundation
 import SwiftData
 
 enum AssetError: LocalizedError {
-    case emptyName, duplicateName, invalidAmount, automatic, missing, save
+    case emptyName, duplicateName, invalidAmount, invalidHoldings, automatic, missing, save
 
     var errorDescription: String? {
         switch self {
         case .emptyName: return "Hãy nhập tên tài sản."
         case .duplicateName: return "Tên tài sản này đã có. Hãy chọn tên khác."
         case .invalidAmount: return "Số tiền không hợp lệ."
+        case .invalidHoldings: return "Số lượng hoặc loại tài sản không hợp lệ."
         case .automatic: return "Danh mục này nhận số dư từ thông báo Techcombank nên không xóa được."
         case .missing: return "Không tìm thấy tài sản này."
         case .save: return "Không lưu được thay đổi. Hãy thử lại."
@@ -39,11 +40,20 @@ enum AssetStore {
 
         // Keep the manual entry intact so removing a notice can reveal it again.
         let bank = try bankBalance(in: context)
-        let rows = assets.map { asset -> (asset: StoredAsset, amount: Int64, updatedAt: Date?) in
-            if asset.isAutomatic, let bank, asset.updatedAt.map({ $0 <= bank.date }) ?? true {
-                return (asset, bank.amount, bank.date)
+        let rows = try assets.map { asset in
+            let holdings = try asset.holdings()
+            var value: HoldingValue?
+            var amount = asset.amount
+            var updatedAt = asset.updatedAt
+            if !holdings.isEmpty {
+                value = try PriceStore.shared.value(of: holdings, in: context)
+                amount = value?.amount ?? 0
+                updatedAt = value?.priceDate
+            } else if asset.isAutomatic, let bank, asset.updatedAt.map({ $0 <= bank.date }) ?? true {
+                amount = bank.amount
+                updatedAt = bank.date
             }
-            return (asset, asset.amount, asset.updatedAt)
+            return (asset: asset, amount: amount, updatedAt: updatedAt, holdings: holdings, value: value)
         }.sorted { lhs, rhs in
             if (lhs.updatedAt == nil) != (rhs.updatedAt == nil) { return lhs.updatedAt != nil }
             if lhs.amount != rhs.amount { return lhs.amount > rhs.amount }
@@ -55,7 +65,9 @@ enum AssetStore {
             let asset = row.asset
             return AssetSnapshot(id: asset.persistentModelID, name: asset.name, amount: row.amount,
                                  updatedAt: row.updatedAt, colorIndex: asset.colorIndex,
-                                 isAutomatic: asset.isAutomatic, percent: percent)
+                                 isAutomatic: asset.isAutomatic, percent: percent,
+                                 holdings: row.holdings, priceDate: row.value?.priceDate,
+                                 goldKind: row.value?.goldKind)
         }
     }
 
@@ -100,9 +112,39 @@ enum AssetStore {
     static func setAmount(_ amount: Int64, id: PersistentIdentifier, in context: ModelContext) throws {
         guard (0...Portfolio.maximumAmount).contains(amount) else { throw AssetError.invalidAmount }
         let asset = try find(id, in: context)
+        asset.holdingsData = nil
         asset.amount = amount
         asset.updatedAt = Date()
         try save(in: context)
+    }
+
+    static func setHoldings(_ holdings: [Holding], id: PersistentIdentifier, in context: ModelContext) throws {
+        let asset = try find(id, in: context)
+        guard !asset.isAutomatic else { throw AssetError.invalidHoldings }
+        let previous = try asset.holdings()
+        guard previous != holdings else { return }
+        for holding in holdings {
+            switch holding {
+            case .gold(let chi):
+                guard !chi.isNaN, chi > 0 else { throw AssetError.invalidHoldings }
+            case .coin(let id, let quantity):
+                guard !quantity.isNaN, quantity > 0, Coins.all.contains(where: { $0.id == id })
+                else { throw AssetError.invalidHoldings }
+            }
+        }
+
+        // Freeze the latest valuation when switching back to manual entry.
+        let value = try PriceStore.shared.value(of: holdings.isEmpty ? previous : holdings, in: context)
+        if holdings.isEmpty {
+            asset.holdingsData = nil
+        } else {
+            asset.holdingsData = try JSONEncoder().encode(holdings)
+        }
+        asset.remember(value)
+        try save(in: context)
+        if !holdings.isEmpty && (value.amount == nil || holdings.coinIDs != previous.coinIDs) {
+            Task { await PriceStore.shared.refresh(force: true) }
+        }
     }
 
     static func add(name: String, in context: ModelContext) throws -> PersistentIdentifier {

@@ -59,8 +59,13 @@ enum NoticeStore {
         }
     }
 
+    static var schema: Schema {
+        Schema([StoredNotice.self, StoredAsset.self, PendingSheetDeletion.self,
+                StoredGoldDay.self, StoredCoinPrice.self])
+    }
+
     static func openStore(at url: URL) throws -> ModelContainer {
-        let schema = Schema([StoredNotice.self, StoredAsset.self, PendingSheetDeletion.self])
+        let schema = Self.schema
         let config = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
         let container = try ModelContainer(for: schema, configurations: [config])
         container.mainContext.autosaveEnabled = false

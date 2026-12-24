@@ -1,0 +1,242 @@
+import CashCore
+import Foundation
+import Observation
+import SwiftData
+
+struct HoldingValue {
+    let amount: Int64?
+    let priceDate: Date?
+    let goldKind: GoldKind?
+    let missingCoins: [String]
+}
+
+extension Array where Element == Holding {
+    var coinIDs: Set<String> {
+        Set(compactMap { holding in
+            guard case .coin(let id, _) = holding else { return nil }
+            return id
+        })
+    }
+}
+
+@Model
+final class StoredGoldDay {
+    var code: String
+    var day: Date
+    var buy: Int64
+    var sell: Int64
+
+    init(kind: GoldKind, quote: GoldDay) {
+        code = kind.rawValue
+        day = quote.day
+        buy = quote.buy
+        sell = quote.sell
+    }
+
+    var quote: GoldDay { GoldDay(day: day, buy: buy, sell: sell) }
+}
+
+@Model
+final class StoredCoinPrice {
+    var coinID: String
+    // Keep every decimal digit even when the backing SQLite store uses floating point.
+    var vnd: String
+    var date: Date
+
+    init(id: String, quote: CoinPrice) {
+        coinID = id
+        vnd = quote.vnd.description
+        date = quote.date
+    }
+
+    var quote: CoinPrice? {
+        guard let value = Decimal(string: vnd, locale: Locale(identifier: "en_US_POSIX")) else { return nil }
+        return CoinPrice(vnd: value, date: date)
+    }
+}
+
+@MainActor @Observable final class PriceStore {
+    static let shared = PriceStore()
+    private(set) var isRefreshing = false
+    private(set) var lastError: String?
+
+    private let successKey = "Prices.lastSuccess"
+    @ObservationIgnored private var pending = false
+
+    private init() {}
+
+    func goldHistory(_ kind: GoldKind, in context: ModelContext) throws -> [GoldDay] {
+        let code = kind.rawValue
+        let request = FetchDescriptor<StoredGoldDay>(predicate: #Predicate { $0.code == code },
+                                                     sortBy: [SortDescriptor(\.day)])
+        return try context.fetch(request).map(\.quote)
+    }
+
+    func value(of holdings: [Holding], in context: ModelContext) throws -> HoldingValue {
+        var gold = [GoldKind: GoldDay]()
+        let hasGold = holdings.contains { holding in
+            if case .gold = holding { return true }
+            return false
+        }
+        if hasGold {
+            for kind in GoldKind.allCases {
+                let code = kind.rawValue
+                var request = FetchDescriptor<StoredGoldDay>(predicate: #Predicate { $0.code == code },
+                                                             sortBy: [SortDescriptor(\.day, order: .reverse)])
+                request.fetchLimit = 1
+                gold[kind] = try context.fetch(request).first?.quote
+            }
+        }
+        var coins = [String: CoinPrice]()
+        if !holdings.coinIDs.isEmpty {
+            for row in try context.fetch(FetchDescriptor<StoredCoinPrice>()) {
+                coins[row.coinID] = row.quote
+            }
+        }
+        let result = Prices.value(of: holdings, gold: gold, coins: coins, now: Date())
+        return HoldingValue(amount: result.amount, priceDate: result.priceDate,
+                            goldKind: result.goldKind, missingCoins: result.missingCoins)
+    }
+
+    func refresh(force: Bool) async {
+        #if DEBUG
+        if DemoScreen.current != nil { return }
+        #endif
+        if isRefreshing {
+            if force { pending = true }
+            return
+        }
+        if !force, let date = UserDefaults.standard.object(forKey: successKey) as? Date,
+           (0...600).contains(Date().timeIntervalSince(date)) { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
+        repeat {
+            pending = false
+            do {
+                let context = try NoticeStore.container().mainContext
+                try await fetchPrices(in: context)
+                if lastError == nil { UserDefaults.standard.set(Date(), forKey: successKey) }
+            } catch {
+                lastError = "Không lưu được giá trên iPhone."
+            }
+        } while pending
+    }
+
+    private func fetchPrices(in context: ModelContext) async throws {
+        let assets = try context.fetch(FetchDescriptor<StoredAsset>())
+        let held = try assets.flatMap { try $0.holdings() }.coinIDs
+        let ids = held.intersection(Coins.all.map(\.id))
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 15
+        config.httpShouldSetCookies = false
+        config.urlCredentialStorage = nil
+        let client = URLSession(configuration: config)
+        defer { client.finishTasksAndInvalidate() }
+
+        async let sjc = PriceFeed.gold(.sjc, using: client)
+        async let ring = PriceFeed.gold(.ring, using: client)
+        async let coins = PriceFeed.coins(ids, using: client)
+        let (sjcReply, ringReply, coinReply) = await (sjc, ring, coins)
+        let gold: [GoldKind: PriceFeed] = [.sjc: sjcReply, .ring: ringReply]
+        let now = Date()
+        var failed = false
+        do {
+            for (kind, response) in gold {
+                guard case .json(let data) = response,
+                      let days = try? Prices.goldDays(data, kind: kind, through: now), !days.isEmpty else {
+                    failed = true
+                    continue
+                }
+                try upsert(days, kind: kind, in: context)
+            }
+            if !ids.isEmpty {
+                if case .json(let data) = coinReply,
+                   let quotes = try? Prices.coinPrices(data, ids: ids, through: now) {
+                    if quotes.count != ids.count { failed = true }
+                    try upsert(quotes, in: context)
+                } else {
+                    failed = true
+                }
+            }
+            // Holdings may have changed while the requests were in flight. Re-evaluate even
+            // unchanged quotes because the SJC fallback can switch at Vietnamese midnight.
+            for asset in try context.fetch(FetchDescriptor<StoredAsset>()) where asset.holdingsData != nil {
+                asset.remember(try value(of: asset.holdings(), in: context))
+            }
+            if context.hasChanges {
+                try context.save()
+                NotificationCenter.default.post(name: AssetStore.didChange, object: nil)
+            }
+        } catch {
+            context.rollback()
+            throw error
+        }
+        if [sjcReply, ringReply, coinReply].contains(.limited) {
+            lastError = "Nguồn giá đang giới hạn lượt gọi. Hãy thử lại sau vài phút."
+        } else {
+            lastError = failed ? "Không tải được đầy đủ giá. Hãy thử lại sau." : nil
+        }
+    }
+
+    private func upsert(_ days: [GoldDay], kind: GoldKind, in context: ModelContext) throws {
+        guard let first = days.first?.day else { return }
+        let code = kind.rawValue
+        let request = FetchDescriptor<StoredGoldDay>(predicate: #Predicate { $0.code == code && $0.day >= first })
+        let stored = try context.fetch(request)
+        for quote in days {
+            if let row = stored.first(where: { $0.day == quote.day }) {
+                if row.buy != quote.buy { row.buy = quote.buy }
+                if row.sell != quote.sell { row.sell = quote.sell }
+            } else {
+                context.insert(StoredGoldDay(kind: kind, quote: quote))
+            }
+        }
+    }
+
+    private func upsert(_ quotes: [String: CoinPrice], in context: ModelContext) throws {
+        let stored = try context.fetch(FetchDescriptor<StoredCoinPrice>())
+        for (id, quote) in quotes {
+            if let row = stored.first(where: { $0.coinID == id }) {
+                guard quote.date >= row.date, quote != row.quote else { continue }
+                row.vnd = quote.vnd.description
+                row.date = quote.date
+            } else {
+                context.insert(StoredCoinPrice(id: id, quote: quote))
+            }
+        }
+    }
+}
+
+private enum PriceFeed: Equatable {
+    case json(Data), limited, failed, skipped
+
+    static func gold(_ kind: GoldKind, using session: URLSession) async -> PriceFeed {
+        await get("https://www.vang.today/api/prices?type=\(kind.rawValue)&days=30", using: session)
+    }
+
+    static func coins(_ ids: Set<String>, using session: URLSession) async -> PriceFeed {
+        guard !ids.isEmpty else { return .skipped }
+        let codes = ids.sorted().joined(separator: ",")
+        return await get("https://api.coingecko.com/api/v3/simple/price?ids=\(codes)"
+                         + "&vs_currencies=vnd&include_last_updated_at=true&precision=full", using: session)
+    }
+
+    private static func get(_ address: String, using session: URLSession) async -> PriceFeed {
+        guard let url = URL(string: address),
+              let (data, response) = try? await session.data(for: URLRequest(url: url), delegate: PriceRedirect()),
+              let http = response as? HTTPURLResponse else { return .failed }
+        if http.statusCode == 429 { return .limited }
+        guard http.statusCode == 200, http.mimeType?.lowercased() == "application/json" else { return .failed }
+        return .json(data)
+    }
+}
+
+private final class PriceRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? {
+        guard let url = request.url, url.scheme == "https", url.host == task.originalRequest?.url?.host,
+              url.user == nil, url.password == nil, url.port == nil || url.port == 443 else { return nil }
+        return request
+    }
+}

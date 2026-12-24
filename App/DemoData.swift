@@ -6,6 +6,7 @@ import SwiftData
 enum DemoScreen: String {
     case list, detail, review, duplicate, empty, guide
     case wallet, entry, walletEmpty, manyAssets, migrate
+    case goldEntry, coinEntry, goldHistory, goldRing
     case report, reportQuarter, reportYear, sheetOff, sheetOn
 
     static var current: DemoScreen? {
@@ -17,14 +18,18 @@ enum DemoScreen: String {
 
     @MainActor
     func makeContainer() throws -> ModelContainer {
-        if self == .migrate { return Self.migratedContainer() }
-
-        let config = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
-        let container = try ModelContainer(for: StoredNotice.self, StoredAsset.self,
-                                           PendingSheetDeletion.self, configurations: config)
+        let schema = NoticeStore.schema
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        let container: ModelContainer
+        if self == .migrate {
+            container = Self.migratedContainer()
+        } else {
+            container = try ModelContainer(for: schema, configurations: [config])
+        }
         let context = container.mainContext
         context.autosaveEnabled = false
-        guard self != .empty else { return container }
+        try populatePrices(in: context)
+        guard self != .empty, self != .migrate else { return container }
         if self == .walletEmpty {
             _ = try AssetStore.load(in: context)
             return container
@@ -77,10 +82,33 @@ enum DemoScreen: String {
         try add(0, 9, 5, "Thanh toán thành công", "", "Vé xe buýt 20.000 đ", source: .momo)
         try add(0, 9, 35, "- VND 350,000", "7,100,000",
                 "Mua rau củ, trái cây, bánh mì và nước uống cho buổi dã ngoại cuối tuần cùng gia đình tại công viên")
-        if self == .wallet || self == .entry || self == .manyAssets {
+        if [DemoScreen.wallet, .entry, .manyAssets, .goldEntry, .coinEntry, .goldHistory, .goldRing].contains(self) {
             try populateAssets(in: context)
         }
         return container
+    }
+
+    @MainActor
+    private func populatePrices(in context: ModelContext) throws {
+        let now = Date()
+        let calendar = Prices.calendar
+        let today = calendar.startOfDay(for: now)
+        for kind in GoldKind.allCases {
+            let base: Int64 = kind == .sjc ? 130_000_000 : 126_500_000
+            for age in 0..<90 {
+                guard let day = calendar.date(byAdding: .day, value: -age, to: today) else { throw AssetError.save }
+                let wave = sin(Double(age) / 5) * 24 + sin(Double(age) / 2) * 8
+                let buy = base + (Int64(wave) - Int64(age)) * 100_000
+                let quote = GoldDay(day: day, buy: buy, sell: buy + 3_000_000)
+                context.insert(StoredGoldDay(kind: kind, quote: quote))
+            }
+        }
+        let invented: [String: Decimal] = ["bitcoin": 1_250_000_000, "ethereum": 50_000_000, "tether": 26_000]
+        for (index, coin) in Coins.all.enumerated() {
+            let price = invented[coin.id] ?? Decimal(100_000 + index * 5_000)
+            context.insert(StoredCoinPrice(id: coin.id, quote: CoinPrice(vnd: price, date: now)))
+        }
+        try context.save()
     }
 
     @MainActor
@@ -89,9 +117,18 @@ enum DemoScreen: String {
             "Tiết kiệm": 150_000_000, "Chứng khoán": 118_500_000, "Vàng": 96_000_000,
             "Tiền mặt, MoMo": 12_000_000, "Quỹ mở": 40_000_000, "Crypto": 20_000_000
         ]
+        let showHoldings = [DemoScreen.goldEntry, .coinEntry, .goldHistory, .goldRing].contains(self)
         for asset in try AssetStore.load(in: context) where !asset.isAutomatic {
             guard let amount = amounts[asset.name] else { throw AssetError.missing }
-            try AssetStore.setAmount(amount, id: asset.id, in: context)
+            if showHoldings, asset.name == "Vàng" {
+                try AssetStore.setHoldings([.gold(chi: Decimal(75) / 10)], id: asset.id, in: context)
+            } else if showHoldings, asset.name == "Crypto" {
+                let holdings: [Holding] = [.coin(id: "bitcoin", quantity: Decimal(2) / 100),
+                                           .coin(id: "ethereum", quantity: Decimal(1) / 10)]
+                try AssetStore.setHoldings(holdings, id: asset.id, in: context)
+            } else {
+                try AssetStore.setAmount(amount, id: asset.id, in: context)
+            }
         }
         guard self == .manyAssets else { return }
         let extras: [(String, Int64)] = [
@@ -107,15 +144,18 @@ enum DemoScreen: String {
     @MainActor
     private static func migratedContainer() -> ModelContainer {
         do {
-            _ = try migrate(withAssets: false)
-            return try migrate(withAssets: true)
+            _ = try migrate(from: .v11)
+            _ = try migrate(from: .v12)
+            return try migrate(from: .v13)
         } catch {
             fatalError("Migration check failed: \(error)")
         }
     }
 
+    private enum Release { case v11, v12, v13 }
+
     @MainActor
-    private static func migrate(withAssets: Bool) throws -> ModelContainer {
+    private static func migrate(from version: Release) throws -> ModelContainer {
         let files = FileManager.default
         let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -123,30 +163,45 @@ enum DemoScreen: String {
         let input = BankNotice(source: .techcombank, title: "+ VND 5,000", subtitle: "",
                                body: "Số dư: VND 15,000\nGiao dịch mẫu", receivedAt: Date())
 
-        // Both releases used the same notice entity. Only 1.2 included assets.
+        // 1.2 and 1.3 share the same frozen asset schema.
         try autoreleasepool {
-            let schema = withAssets ? Schema([Legacy.StoredNotice.self, Legacy.StoredAsset.self])
-                                    : Schema([Legacy.StoredNotice.self])
+            let schema: Schema
+            switch version {
+            case .v11: schema = Schema([Legacy.StoredNotice.self])
+            case .v12: schema = Schema([Legacy.StoredNotice.self, Legacy.StoredAsset.self])
+            case .v13: schema = Schema([Legacy13.StoredNotice.self, Legacy.StoredAsset.self,
+                                        Legacy13.PendingSheetDeletion.self])
+            }
             let config = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
             let legacy = try ModelContainer(for: schema, configurations: [config])
             let context = ModelContext(legacy)
-            context.insert(Legacy.StoredNotice(input))
-            if withAssets { context.insert(Legacy.StoredAsset()) }
+            if version == .v13 {
+                context.insert(Legacy13.StoredNotice(input))
+                context.insert(Legacy13.PendingSheetDeletion())
+            } else {
+                context.insert(Legacy.StoredNotice(input))
+            }
+            if version != .v11 { context.insert(Legacy.StoredAsset()) }
             try context.save()
         }
 
         let container = try NoticeStore.openStore(at: url)
         let context = container.mainContext
         let notices = try context.fetch(FetchDescriptor<StoredNotice>())
-        guard notices.count == 1, let row = notices.first, row.syncID == nil,
+        let deletions = try context.fetch(FetchDescriptor<PendingSheetDeletion>())
+        guard deletions.map(\.syncID) == (version == .v13 ? ["deleted"] : []) else {
+            fatalError("Migration lost pending Sheet deletions")
+        }
+        guard notices.count == 1, let row = notices.first, row.syncID == (version == .v13 ? "saved" : nil),
               row.body == input.body, row.title == input.title, row.processed,
               row.amount == 5_000, row.balance == 15_000, row.memo == "Giao dịch mẫu" else {
             fatalError("Migration lost the saved notice")
         }
         let assets = try AssetStore.load(in: context)
-        if withAssets {
+        if version != .v11 {
             guard assets.count == 1, assets.first?.name == "Tiết kiệm", assets.first?.amount == 42_000,
-                  assets.first?.updatedAt != nil else { fatalError("Migration lost the 1.2 asset") }
+                  assets.first?.updatedAt != nil, assets.first?.holdings.isEmpty == true,
+                  assets.first?.priceDate == nil else { fatalError("Migration lost the saved asset") }
         } else if assets.count != 7 || assets.first(where: { $0.isAutomatic })?.amount != 15_000 {
             fatalError("Migration failed to load assets or recover the 1.1 Techcombank balance")
         }
@@ -202,6 +257,49 @@ private enum Legacy {
             sortOrder = 2
             amount = 42_000
             updatedAt = Date()
+        }
+    }
+}
+
+private enum Legacy13 {
+    @Model
+    final class StoredNotice {
+        var syncID: String?
+        var source: String
+        var title: String
+        var subtitle: String
+        var body: String
+        var receivedAt: Date
+        var processed = false
+        var direction: String?
+        var amount: Int64?
+        var balance: Int64?
+        var accountLast4: String?
+        var memo: String?
+        var reviewReason: String?
+        var possibleDuplicate = false
+
+        init(_ notice: BankNotice) {
+            syncID = "saved"
+            source = notice.source.rawValue
+            title = notice.title
+            subtitle = notice.subtitle
+            body = notice.body
+            receivedAt = notice.receivedAt
+            processed = true
+            direction = "incoming"
+            amount = 5_000
+            balance = 15_000
+            memo = "Giao dịch mẫu"
+        }
+    }
+
+    @Model
+    final class PendingSheetDeletion {
+        var syncID: String
+
+        init() {
+            syncID = "deleted"
         }
     }
 }
