@@ -129,16 +129,16 @@ private struct DetailAmountHeader: View {
             VStack(spacing: 6) {
                 if let amount = snapshot.amount, let direction = snapshot.direction {
                     AmountText(value: LedgerFormat.signedAmount(amount, direction: direction))
-                        .font(WalletTypography.amount(.largeTitle))
-                        .foregroundStyle(direction == .incoming ? LedgerColors.moneyIn : .primary)
+                        .font(AppFont.hero)
+                        .foregroundStyle(direction == .incoming ? LedgerColors.moneyIn : LedgerColors.moneyOut)
                         .multilineTextAlignment(.center)
 
                     Text(direction == .incoming ? "Tiền vào" : "Tiền ra")
-                        .font(.subheadline)
+                        .font(AppFont.label)
                         .foregroundStyle(.secondary)
                 } else {
                     Text("Chưa đọc được số tiền")
-                        .font(.title2.weight(.semibold))
+                        .font(AppFont.heading)
                         .foregroundStyle(.primary)
                         .multilineTextAlignment(.center)
                 }
@@ -173,7 +173,7 @@ private struct DetailAttentionSection: View {
 
                 if let reprocessError {
                     Label(reprocessError, systemImage: "exclamationmark.triangle")
-                        .font(.footnote)
+                        .font(AppFont.label)
                         .foregroundStyle(LedgerColors.attention)
                 }
             }
@@ -206,17 +206,17 @@ private struct AttentionMessageRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: symbol)
-                .font(.body)
+                .font(AppFont.body)
                 .foregroundStyle(LedgerColors.attention)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
-                    .font(.body)
+                    .font(AppFont.body)
                     .foregroundStyle(.primary)
                 if let detail {
                     Text(detail)
-                        .font(.subheadline)
+                        .font(AppFont.label)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -262,10 +262,10 @@ private struct DetailInfoSection: View {
             if let memo = snapshot.trimmedMemo {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Nội dung")
-                        .font(.subheadline)
+                        .font(AppFont.label)
                         .foregroundStyle(.secondary)
                     Text(verbatim: memo)
-                        .font(.body)
+                        .font(AppFont.body)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -302,10 +302,10 @@ private struct RawNoticeField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label)
-                .font(.subheadline)
+                .font(AppFont.label)
                 .foregroundStyle(.secondary)
             Text(verbatim: value.isEmpty ? "(Trống)" : value)
-                .font(.body)
+                .font(AppFont.body)
                 .foregroundStyle(value.isEmpty ? .secondary : .primary)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)

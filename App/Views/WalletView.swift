@@ -224,7 +224,7 @@ struct WalletView: View {
                     .truncationMode(.tail)
                     .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
             }
-            .font(.footnote)
+            .font(AppFont.label)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 20)
@@ -393,7 +393,7 @@ private enum AssetRenameLookupError: LocalizedError {
 
 private struct WalletCardButton: View {
     static let cornerRadius: CGFloat = 16
-    static let headerMinHeight: CGFloat = 72
+    static let headerMinHeight: CGFloat = 64
     static let skirtHeight: CGFloat = 56
 
     let asset: AssetSnapshot
@@ -428,14 +428,14 @@ private struct WalletCardButton: View {
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: asset.name)
-                            .font(.headline)
+                            .font(AppFont.strong)
                             .foregroundStyle(LedgerColors.onNote)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
 
                         if let subtitle {
                             Text(verbatim: subtitle)
-                                .font(.footnote.weight(.medium))
+                                .font(AppFont.caption)
                                 .foregroundStyle(LedgerColors.onNote)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.85)
@@ -456,13 +456,13 @@ private struct WalletCardButton: View {
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 Text(verbatim: asset.name)
-                    .font(.headline)
+                    .font(AppFont.strong)
                     .foregroundStyle(LedgerColors.onNote)
                     .fixedSize(horizontal: false, vertical: true)
 
                 if let subtitle {
                     Text(verbatim: subtitle)
-                        .font(.footnote.weight(.medium))
+                        .font(AppFont.caption)
                         .foregroundStyle(LedgerColors.onNote)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -479,15 +479,15 @@ private struct WalletCardButton: View {
     private var trailingAmount: some View {
         if asset.updatedAt != nil {
             AmountText(value: LedgerFormat.plainAmount(asset.amount))
-                .font(WalletTypography.amount(.title3))
+                .font(AppFont.cardAmount)
                 .foregroundStyle(LedgerColors.onNote)
         } else if !asset.holdings.isEmpty {
             Text("Chưa có giá")
-                .font(.subheadline.weight(.medium))
+                .font(AppFont.labelMedium)
                 .foregroundStyle(LedgerColors.onNote)
         } else {
             Text("Chưa nhập")
-                .font(.subheadline.weight(.medium))
+                .font(AppFont.labelMedium)
                 .foregroundStyle(LedgerColors.onNote)
         }
     }
@@ -563,11 +563,11 @@ private struct WalletPocketView: View {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Tổng tài sản")
-                        .font(.subheadline.weight(.medium))
+                        .font(AppFont.labelMedium)
                         .foregroundStyle(LedgerColors.pocketSecondary)
 
                     AmountText(value: LedgerFormat.unsignedAmount(totalAmount))
-                        .font(WalletTypography.amount(.largeTitle))
+                        .font(AppFont.hero)
                         .foregroundStyle(LedgerColors.onPocket)
                         .contentTransition(reduceMotion ? .identity : .numericText())
                         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: totalAmount)
@@ -579,7 +579,7 @@ private struct WalletPocketView: View {
                         monthFigures
                     } else {
                         Text("Chạm vào một thẻ để nhập số tiền.")
-                            .font(.subheadline)
+                            .font(AppFont.label)
                             .foregroundStyle(LedgerColors.pocketSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -614,11 +614,11 @@ private struct WalletPocketView: View {
     private var outgoingColumn: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: "Chi tháng \(monthNumber)")
-                .font(.footnote)
+                .font(AppFont.label)
                 .foregroundStyle(LedgerColors.pocketSecondary)
             AmountText(value: LedgerFormat.unsignedAmount(outgoing))
-                .font(.headline)
-                .foregroundStyle(LedgerColors.onPocket)
+                .font(AppFont.strong)
+                .foregroundStyle(outgoing > 0 ? LedgerColors.pocketMoneyOut : LedgerColors.pocketSecondary)
         }
         .accessibilityElement(children: .combine)
     }
@@ -626,10 +626,10 @@ private struct WalletPocketView: View {
     private var incomingColumn: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: "Nhận tháng \(monthNumber)")
-                .font(.footnote)
+                .font(AppFont.label)
                 .foregroundStyle(LedgerColors.pocketSecondary)
             AmountText(value: LedgerFormat.unsignedAmount(incoming))
-                .font(.headline)
+                .font(AppFont.strong)
                 .foregroundStyle(LedgerColors.pocketMoneyIn)
         }
         .accessibilityElement(children: .combine)

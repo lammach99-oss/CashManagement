@@ -88,8 +88,8 @@ struct ReportChartCard: View {
                     AxisValueLabel {
                         if let amount = value.as(Double.self) {
                             Text(verbatim: LedgerFormat.shortAxisAmount(amount))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .font(AppFont.axis)
+                                .foregroundStyle(Color(uiColor: .secondaryLabel))
                                 .monospacedDigit()
                         }
                     }
@@ -100,8 +100,8 @@ struct ReportChartCard: View {
                     AxisValueLabel {
                         if let label = value.as(String.self) {
                             Text(verbatim: label)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .font(AppFont.axis)
+                                .foregroundStyle(Color(uiColor: .secondaryLabel))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.75)
                         }
@@ -152,7 +152,7 @@ struct ReportChartCard: View {
                     .fill(series.color)
                     .frame(width: 10, height: 10)
                 Text(series.rawValue)
-                    .font(.footnote)
+                    .font(AppFont.label)
                     .foregroundStyle(.secondary)
             }
         }
@@ -243,7 +243,7 @@ struct ReportTableCard: View {
                     .frame(width: 10, height: 1)
             }
         }
-        .font(.caption.weight(.medium))
+        .font(AppFont.caption)
         .foregroundStyle(.secondary)
         .padding(.horizontal, 16)
         .padding(.top, 14)
@@ -277,7 +277,7 @@ struct ReportTableCard: View {
     ) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(verbatim: name)
-                .font(.subheadline)
+                .font(AppFont.table)
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
@@ -285,24 +285,24 @@ struct ReportTableCard: View {
 
             if isEmpty {
                 Text(verbatim: "\u{2013}")
-                    .font(.subheadline)
+                    .font(AppFont.table)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             } else {
                 AmountText(value: LedgerFormat.unsignedAmount(bucket.incoming))
-                    .font(.subheadline.weight(.medium))
+                    .font(AppFont.tableStrong)
                     .foregroundStyle(bucket.incoming > 0 ? LedgerColors.moneyIn : .secondary)
                     .frame(maxWidth: .infinity, alignment: .trailing)
 
                 AmountText(value: LedgerFormat.unsignedAmount(bucket.outgoing))
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(bucket.outgoing > 0 ? .primary : .secondary)
+                    .font(AppFont.tableStrong)
+                    .foregroundStyle(bucket.outgoing > 0 ? LedgerColors.moneyOut : .secondary)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
 
             if showsNavigationChevron {
                 Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
+                    .font(AppFont.caption)
                     .foregroundStyle(.tertiary)
                     .frame(width: 10, alignment: .trailing)
                     .opacity(isTappable ? 1 : 0)
@@ -320,12 +320,12 @@ struct ReportTableCard: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(verbatim: name)
-                    .font(.headline)
+                    .font(AppFont.strong)
                     .foregroundStyle(.primary)
                 Spacer(minLength: 8)
                 if isTappable {
                     Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
+                        .font(AppFont.labelStrong)
                         .foregroundStyle(.tertiary)
                         .accessibilityHidden(true)
                 }
@@ -333,25 +333,25 @@ struct ReportTableCard: View {
 
             if isEmpty {
                 Text(verbatim: "\u{2013}")
-                    .font(.subheadline)
+                    .font(AppFont.table)
                     .foregroundStyle(.secondary)
             } else {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Tiền vào")
-                        .font(.footnote)
+                        .font(AppFont.label)
                         .foregroundStyle(.secondary)
                     AmountText(value: LedgerFormat.unsignedAmount(bucket.incoming))
-                        .font(.subheadline.weight(.medium))
+                        .font(AppFont.tableStrong)
                         .foregroundStyle(bucket.incoming > 0 ? LedgerColors.moneyIn : .secondary)
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Tiền ra")
-                        .font(.footnote)
+                        .font(AppFont.label)
                         .foregroundStyle(.secondary)
                     AmountText(value: LedgerFormat.unsignedAmount(bucket.outgoing))
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(bucket.outgoing > 0 ? .primary : .secondary)
+                        .font(AppFont.tableStrong)
+                        .foregroundStyle(bucket.outgoing > 0 ? LedgerColors.moneyOut : .secondary)
                 }
             }
         }

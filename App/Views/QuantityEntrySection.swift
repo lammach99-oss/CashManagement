@@ -111,7 +111,7 @@ struct QuantityEntrySection: View {
                 goldInputRow
 
                 Text("1 lượng = 10 chỉ")
-                    .font(.footnote)
+                    .font(AppFont.label)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -125,14 +125,14 @@ struct QuantityEntrySection: View {
                 if let pricePerChi = goldUnitValue?.amount {
                     let kind = activeGoldKind ?? goldUnitValue?.goldKind ?? asset.goldKind ?? .sjc
                     Text(verbatim: LedgerFormat.goldBuyPerChiLine(kind: kind, pricePerChi: pricePerChi))
-                        .font(.subheadline.weight(.medium))
+                        .font(AppFont.labelMedium)
                         .monospacedDigit()
                         .foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)
 
                     if let priceDate = goldUnitValue?.priceDate {
-                        Text(verbatim: "Cập nhật \(LedgerFormat.lastSyncDateTime(priceDate, now: referenceNow, calendar: calendar))")
-                            .font(.footnote)
+                        Text(verbatim: "Cập nhật \(LedgerFormat.priceUpdated(priceDate, now: referenceNow, calendar: calendar))")
+                            .font(AppFont.label)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -148,18 +148,18 @@ struct QuantityEntrySection: View {
             } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "chart.line.uptrend.xyaxis")
-                        .font(.body.weight(.medium))
+                        .font(AppFont.strong)
                         .foregroundStyle(LedgerColors.accent)
                         .accessibilityHidden(true)
 
                     Text("Lịch sử giá vàng")
-                        .font(.body.weight(.medium))
+                        .font(AppFont.strong)
                         .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
 
                     Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
+                        .font(AppFont.labelStrong)
                         .foregroundStyle(.tertiary)
                         .accessibilityHidden(true)
                 }
@@ -181,14 +181,14 @@ struct QuantityEntrySection: View {
         if dynamicTypeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Số chỉ")
-                    .font(.headline)
+                    .font(AppFont.strong)
                     .foregroundStyle(.primary)
                 goldTextField(alignment: .leading)
             }
         } else {
             HStack(spacing: 12) {
                 Text("Số chỉ")
-                    .font(.headline)
+                    .font(AppFont.strong)
                     .foregroundStyle(.primary)
                 Spacer(minLength: 8)
                 goldTextField(alignment: .trailing)
@@ -201,7 +201,7 @@ struct QuantityEntrySection: View {
         TextField("0", text: $goldText)
             .keyboardType(.decimalPad)
             .multilineTextAlignment(alignment)
-            .font(.title3.weight(.semibold))
+            .font(AppFont.heading)
             .monospacedDigit()
             .focused(focusedField, equals: .gold)
             .padding(.horizontal, 12)
@@ -241,7 +241,7 @@ struct QuantityEntrySection: View {
                         .foregroundStyle(LedgerColors.accent)
                         .accessibilityHidden(true)
                     Text("Thêm đồng")
-                        .font(.body.weight(.semibold))
+                        .font(AppFont.strong)
                         .foregroundStyle(.primary)
                     Spacer()
                 }
@@ -276,10 +276,10 @@ struct QuantityEntrySection: View {
                 HStack(alignment: .top, spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: symbol)
-                            .font(.headline)
+                            .font(AppFont.strong)
                             .foregroundStyle(.primary)
                         Text(verbatim: name)
-                            .font(.subheadline)
+                            .font(AppFont.label)
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -292,11 +292,11 @@ struct QuantityEntrySection: View {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: symbol)
-                            .font(.headline)
+                            .font(AppFont.strong)
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                         Text(verbatim: name)
-                            .font(.caption)
+                            .font(AppFont.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -313,7 +313,7 @@ struct QuantityEntrySection: View {
 
             if let status {
                 Text(verbatim: status.text)
-                    .font(.footnote)
+                    .font(AppFont.label)
                     .monospacedDigit()
                     .foregroundStyle(status.isError ? LedgerColors.attention : .secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -331,7 +331,7 @@ struct QuantityEntrySection: View {
         TextField("0", text: row.text)
             .keyboardType(.decimalPad)
             .multilineTextAlignment(alignment)
-            .font(.body.weight(.semibold))
+            .font(AppFont.strong)
             .monospacedDigit()
             .focused(focusedField, equals: .coin(row.wrappedValue.id))
             .padding(.horizontal, 10)
@@ -351,7 +351,7 @@ struct QuantityEntrySection: View {
             coinRows.removeAll { $0.id == id }
         } label: {
             Image(systemName: "minus.circle.fill")
-                .font(.title3)
+                .font(AppFont.heading)
                 .foregroundStyle(.secondary)
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
@@ -382,7 +382,7 @@ struct QuantityEntrySection: View {
     private var noPriceRow: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text("Chưa có giá. Hãy kiểm tra mạng rồi thử lại.")
-                .font(.footnote)
+                .font(AppFont.label)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -394,7 +394,7 @@ struct QuantityEntrySection: View {
                 Button("Thử lại") {
                     onRetryPrice()
                 }
-                .font(.footnote.weight(.semibold))
+                .font(AppFont.labelStrong)
                 .foregroundStyle(LedgerColors.accent)
                 .buttonStyle(.plain)
             }
@@ -404,20 +404,20 @@ struct QuantityEntrySection: View {
     private var footerSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Chỉ gửi mã tài sản khi lấy giá, không gửi số lượng.")
-                .font(.footnote)
+                .font(AppFont.label)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             switch category {
             case .gold:
                 Text("Giá tham khảo từ vang.today")
-                    .font(.footnote)
+                    .font(AppFont.label)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             case .crypto:
                 if let url = URL(string: "https://www.coingecko.com") {
                     Link("Giá từ CoinGecko", destination: url)
-                        .font(.footnote)
+                        .font(AppFont.label)
                         .foregroundStyle(LedgerColors.accent)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -458,17 +458,17 @@ struct CoinPickerSheet: View {
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(verbatim: coin.symbol)
-                                    .font(.headline)
+                                    .font(AppFont.strong)
                                     .foregroundStyle(.primary)
                                 Text(verbatim: coin.name)
-                                    .font(.subheadline)
+                                    .font(AppFont.label)
                                     .foregroundStyle(.secondary)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
 
                             if alreadyAdded {
                                 Image(systemName: "checkmark")
-                                    .font(.subheadline.weight(.semibold))
+                                    .font(AppFont.labelStrong)
                                     .foregroundStyle(LedgerColors.accent)
                                     .accessibilityHidden(true)
                             }

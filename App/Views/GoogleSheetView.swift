@@ -89,11 +89,11 @@ struct GoogleSheetView: View {
         Section {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Mỗi khi có giao dịch mới hoặc bạn sửa tài sản, ứng dụng ghi vào ba trang Giao dịch, Báo cáo và Tài sản trong file của bạn. Các trang khác trong file được giữ nguyên.")
-                    .font(.body)
+                    .font(AppFont.body)
                     .fixedSize(horizontal: false, vertical: true)
 
                 Text("Gửi đi: ngày giờ, ngân hàng, số tiền, nội dung giao dịch và số tiền từng tài sản, gồm số dư Techcombank. Không gửi số tài khoản của bạn và thông báo gốc.")
-                    .font(.subheadline)
+                    .font(AppFont.label)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -122,7 +122,7 @@ struct GoogleSheetView: View {
                         Text(connectError)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .font(.footnote)
+                    .font(AppFont.label)
                     .foregroundStyle(LedgerColors.attention)
                 }
             }
@@ -140,7 +140,7 @@ struct GoogleSheetView: View {
                             .tint(LedgerColors.onAccent)
                     }
                     Text(isConnecting ? "Đang kết nối…" : "Kết nối")
-                        .font(.headline)
+                        .font(AppFont.strong)
                 }
                 .foregroundStyle(LedgerColors.onAccent)
                 .frame(maxWidth: .infinity, minHeight: 52)
@@ -190,7 +190,7 @@ struct GoogleSheetView: View {
             }
         } label: {
             Text("Dán")
-                .font(.subheadline.weight(.semibold))
+                .font(AppFont.labelStrong)
                 .foregroundStyle(LedgerColors.accent)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
@@ -210,24 +210,24 @@ struct GoogleSheetView: View {
         Section {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "tablecells")
-                    .font(.title3)
+                    .font(AppFont.heading)
                     .foregroundStyle(LedgerColors.accent)
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: sheetSync.spreadsheetName ?? "Google Sheet")
-                        .font(.headline)
+                        .font(AppFont.strong)
                         .foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)
 
                     if let lastSuccess = sheetSync.lastSuccess {
                         Text(verbatim: "Đồng bộ lần cuối \(LedgerFormat.lastSyncDateTime(lastSuccess, now: referenceNow, calendar: calendar))")
-                            .font(.subheadline)
+                            .font(AppFont.label)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     } else {
                         Text("Chưa đồng bộ lần nào")
-                            .font(.subheadline)
+                            .font(AppFont.label)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -249,10 +249,10 @@ struct GoogleSheetView: View {
             } label: {
                 HStack {
                     Text("Đồng bộ ngay")
-                        .font(.body.weight(.semibold))
+                        .font(AppFont.strong)
                     Spacer()
                     Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.footnote.weight(.semibold))
+                        .font(AppFont.labelStrong)
                         .accessibilityHidden(true)
                 }
                 .contentShape(Rectangle())
@@ -281,7 +281,7 @@ struct GoogleSheetView: View {
             HStack(spacing: 10) {
                 ProgressView()
                 Text("Đang đồng bộ…")
-                    .font(.body)
+                    .font(AppFont.body)
                     .foregroundStyle(.secondary)
             }
             .padding(.vertical, 2)
@@ -293,7 +293,7 @@ struct GoogleSheetView: View {
                     .foregroundStyle(LedgerColors.moneyIn)
                     .accessibilityHidden(true)
                 Text("Đã đồng bộ")
-                    .font(.body)
+                    .font(AppFont.body)
                     .foregroundStyle(.primary)
             }
             .padding(.vertical, 2)
@@ -305,7 +305,7 @@ struct GoogleSheetView: View {
                     .foregroundStyle(LedgerColors.attention)
                     .accessibilityHidden(true)
                 Text(verbatim: message)
-                    .font(.body)
+                    .font(AppFont.body)
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
             }

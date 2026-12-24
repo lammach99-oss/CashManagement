@@ -19,7 +19,7 @@ struct SetupGuideSheet: View {
                     Text(SheetSync.shared.status != .disconnected
                          ? "iPhone không cho ứng dụng đọc thông báo của ứng dụng khác. Phím tắt sẽ chuyển thông báo ngân hàng vào sổ này trên máy của bạn; các giao dịch đã đọc sẽ được đồng bộ sang Google Sheet."
                          : "iPhone không cho ứng dụng đọc thông báo của ứng dụng khác. Phím tắt sẽ chuyển thông báo ngân hàng vào sổ này, ngay trên máy của bạn.")
-                        .font(.body)
+                        .font(AppFont.body)
                 }
                 .listRowBackground(LedgerColors.surface)
 
@@ -41,10 +41,10 @@ struct SetupGuideSheet: View {
                     } label: {
                         HStack {
                             Text("Mở Phím tắt")
-                                .font(.body.weight(.semibold))
+                                .font(AppFont.strong)
                             Spacer()
                             Image(systemName: "arrow.up.forward")
-                                .font(.footnote.weight(.semibold))
+                                .font(AppFont.labelStrong)
                                 .accessibilityHidden(true)
                         }
                         .contentShape(Rectangle())

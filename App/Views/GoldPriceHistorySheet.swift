@@ -77,7 +77,7 @@ struct GoldPriceHistorySheet: View {
                         )
 
                         Text("Giá tham khảo từ vang.today. Ứng dụng lưu thêm giá mỗi ngày bạn mở app.")
-                            .font(.footnote)
+                            .font(AppFont.label)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 4)
@@ -125,14 +125,14 @@ struct GoldPriceHistorySheet: View {
                 .accessibilityHidden(true)
 
             Text("Chưa có giá vàng.")
-                .font(.headline)
+                .font(AppFont.strong)
                 .foregroundStyle(.primary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
 
             if let error = priceStore.lastError {
                 Text(verbatim: error)
-                    .font(.footnote)
+                    .font(AppFont.label)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -149,7 +149,7 @@ struct GoldPriceHistorySheet: View {
                             .tint(LedgerColors.onAccent)
                     }
                     Text("Thử lại")
-                        .font(.subheadline.weight(.semibold))
+                        .font(AppFont.labelStrong)
                 }
                 .foregroundStyle(LedgerColors.onAccent)
                 .padding(.horizontal, 20)
@@ -181,7 +181,7 @@ struct GoldPriceHistorySheet: View {
                 .truncationMode(.tail)
                 .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
         }
-        .font(.footnote)
+        .font(AppFont.label)
         .foregroundStyle(.secondary)
         .padding(.horizontal, 4)
         .accessibilityElement(children: .combine)
@@ -257,11 +257,11 @@ private struct GoldSummaryPocketCard: View {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Mua vào · đồng/lượng")
-                        .font(.subheadline.weight(.medium))
+                        .font(AppFont.tableStrong)
                         .foregroundStyle(LedgerColors.pocketSecondary)
 
                     AmountText(value: LedgerFormat.unsignedAmount(row.day.buy))
-                        .font(WalletTypography.amount(.largeTitle))
+                        .font(AppFont.hero)
                         .foregroundStyle(LedgerColors.onPocket)
                         .contentTransition(reduceMotion ? .identity : .numericText())
                         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: row.day.buy)
@@ -272,7 +272,7 @@ private struct GoldSummaryPocketCard: View {
                     .padding(.top, 18)
 
                 Text(verbatim: "Ngày \(LedgerFormat.dayMonthYear(row.day.day, calendar: calendar))")
-                    .font(.footnote)
+                    .font(AppFont.label)
                     .foregroundStyle(LedgerColors.pocketSecondary)
                     .monospacedDigit()
                     .fixedSize(horizontal: false, vertical: true)
@@ -306,10 +306,10 @@ private struct GoldSummaryPocketCard: View {
     private var sellColumn: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Bán ra")
-                .font(.footnote)
+                .font(AppFont.label)
                 .foregroundStyle(LedgerColors.pocketSecondary)
             AmountText(value: LedgerFormat.unsignedAmount(row.day.sell))
-                .font(.headline)
+                .font(AppFont.strong)
                 .foregroundStyle(LedgerColors.onPocket)
         }
         .accessibilityElement(children: .combine)
@@ -334,10 +334,10 @@ private struct GoldSummaryPocketCard: View {
 
         return VStack(alignment: .leading, spacing: 4) {
             Text("So với ngày trước")
-                .font(.footnote)
+                .font(AppFont.label)
                 .foregroundStyle(LedgerColors.pocketSecondary)
             AmountText(value: deltaText)
-                .font(.headline)
+                .font(AppFont.strong)
                 .foregroundStyle(deltaColor)
         }
         .accessibilityElement(children: .combine)
@@ -489,8 +489,8 @@ private struct GoldHistoryChartCard: View {
                     AxisValueLabel {
                         if let amount = value.as(Double.self) {
                             Text(verbatim: LedgerFormat.shortAxisAmount(amount))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .font(AppFont.axis)
+                                .foregroundStyle(Color(uiColor: .secondaryLabel))
                                 .monospacedDigit()
                         }
                     }
@@ -501,8 +501,8 @@ private struct GoldHistoryChartCard: View {
                     AxisValueLabel {
                         if let date = value.as(Date.self) {
                             Text(verbatim: LedgerFormat.dayMonth(date, calendar: calendar))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .font(AppFont.axis)
+                                .foregroundStyle(Color(uiColor: .secondaryLabel))
                                 .monospacedDigit()
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.75)
@@ -549,7 +549,7 @@ private struct GoldHistoryChartCard: View {
                 VStack(alignment: .leading, spacing: 6) {
                     legendItems
                     Text("đồng/lượng")
-                        .font(.caption)
+                        .font(AppFont.caption)
                         .foregroundStyle(.secondary)
                 }
             } else {
@@ -557,7 +557,7 @@ private struct GoldHistoryChartCard: View {
                     legendItems
                     Spacer(minLength: 8)
                     Text("đồng/lượng")
-                        .font(.caption)
+                        .font(AppFont.caption)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -574,7 +574,7 @@ private struct GoldHistoryChartCard: View {
                     .fill(series.color)
                     .frame(width: 14, height: 3)
                 Text(series.rawValue)
-                    .font(.footnote)
+                    .font(AppFont.label)
                     .foregroundStyle(.secondary)
             }
         }
@@ -590,7 +590,7 @@ private struct GoldChartCallout: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(verbatim: LedgerFormat.dayMonthYear(day.day, calendar: calendar))
-                .font(.caption.weight(.semibold))
+                .font(AppFont.caption)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
 
@@ -631,10 +631,10 @@ private struct GoldChartCallout: View {
                 .fill(series.color)
                 .frame(width: 10, height: 3)
             Text(series.rawValue)
-                .font(.caption)
+                .font(AppFont.caption)
                 .foregroundStyle(.secondary)
             AmountText(value: LedgerFormat.unsignedAmount(amount))
-                .font(.caption.weight(.semibold))
+                .font(AppFont.caption)
                 .foregroundStyle(.primary)
         }
     }
@@ -657,7 +657,7 @@ private struct GoldHistoryTableCard: View {
             if useStackedLayout {
                 HStack {
                     Text("Đơn vị: đồng/lượng")
-                        .font(.caption.weight(.medium))
+                        .font(AppFont.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
                 }
@@ -705,8 +705,8 @@ private struct GoldHistoryTableCard: View {
     private var headerRow: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Đơn vị: đồng/lượng")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                .font(AppFont.axis)
+                .foregroundStyle(Color(uiColor: .secondaryLabel))
 
             HStack(spacing: 8) {
                 Text("Ngày")
@@ -718,7 +718,7 @@ private struct GoldHistoryTableCard: View {
                 Text("Thay đổi")
                     .frame(width: deltaColumnWidth, alignment: .trailing)
             }
-            .font(.caption.weight(.medium))
+            .font(AppFont.caption)
             .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 16)
@@ -730,7 +730,7 @@ private struct GoldHistoryTableCard: View {
     private func horizontalRow(_ row: GoldHistoryRow) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(verbatim: LedgerFormat.dayMonth(row.day.day, calendar: calendar))
-                .font(.footnote)
+                .font(AppFont.label)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
                 .lineLimit(1)
@@ -738,7 +738,7 @@ private struct GoldHistoryTableCard: View {
                 .frame(width: dateColumnWidth, alignment: .leading)
 
             Text(verbatim: LedgerFormat.plainAmount(row.day.buy))
-                .font(.footnote.weight(.medium))
+                .font(AppFont.caption)
                 .foregroundStyle(.primary)
                 .monospacedDigit()
                 .lineLimit(1)
@@ -746,7 +746,7 @@ private struct GoldHistoryTableCard: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
 
             Text(verbatim: LedgerFormat.plainAmount(row.day.sell))
-                .font(.footnote.weight(.medium))
+                .font(AppFont.caption)
                 .foregroundStyle(.primary)
                 .monospacedDigit()
                 .lineLimit(1)
@@ -754,7 +754,7 @@ private struct GoldHistoryTableCard: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
 
             Text(verbatim: LedgerFormat.signedPlainDelta(row.buyDelta))
-                .font(.footnote.weight(.medium))
+                .font(AppFont.caption)
                 .foregroundStyle(deltaColor(row.buyDelta))
                 .monospacedDigit()
                 .lineLimit(1)
@@ -766,34 +766,34 @@ private struct GoldHistoryTableCard: View {
     private func stackedRow(_ row: GoldHistoryRow) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(verbatim: LedgerFormat.dayMonthYear(row.day.day, calendar: calendar))
-                .font(.headline)
+                .font(AppFont.strong)
                 .foregroundStyle(.primary)
                 .monospacedDigit()
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("Mua vào")
-                    .font(.footnote)
+                    .font(AppFont.label)
                     .foregroundStyle(.secondary)
                 AmountText(value: LedgerFormat.unsignedAmount(row.day.buy))
-                    .font(.subheadline.weight(.medium))
+                    .font(AppFont.tableStrong)
                     .foregroundStyle(.primary)
             }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("Bán ra")
-                    .font(.footnote)
+                    .font(AppFont.label)
                     .foregroundStyle(.secondary)
                 AmountText(value: LedgerFormat.unsignedAmount(row.day.sell))
-                    .font(.subheadline.weight(.medium))
+                    .font(AppFont.tableStrong)
                     .foregroundStyle(.primary)
             }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("Thay đổi")
-                    .font(.footnote)
+                    .font(AppFont.label)
                     .foregroundStyle(.secondary)
                 AmountText(value: LedgerFormat.signedPlainDelta(row.buyDelta))
-                    .font(.subheadline.weight(.medium))
+                    .font(AppFont.tableStrong)
                     .foregroundStyle(deltaColor(row.buyDelta))
             }
         }

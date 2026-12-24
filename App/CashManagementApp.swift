@@ -3,9 +3,14 @@ import SwiftUI
 
 @main
 struct CashManagementApp: App {
+    init() {
+        AppFont.applyNavigationTitle()
+    }
+
     var body: some Scene {
         WindowGroup {
             StoreRoot()
+                .font(AppFont.body)
                 .tint(LedgerColors.accent)
                 .environment(\.locale, LedgerFormat.locale)
         }

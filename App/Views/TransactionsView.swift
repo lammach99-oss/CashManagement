@@ -360,9 +360,9 @@ private struct MonthSummarySection: View {
                     } label: {
                         HStack(spacing: 6) {
                             Text(LedgerFormat.monthTitle(selectedMonth, calendar: calendar))
-                                .font(.headline)
+                                .font(AppFont.strong)
                             Image(systemName: "chevron.up.chevron.down")
-                                .font(.footnote.weight(.semibold))
+                                .font(AppFont.labelStrong)
                             Spacer()
                         }
                         .foregroundStyle(LedgerColors.onPocket)
@@ -379,8 +379,8 @@ private struct MonthSummarySection: View {
                         amount: summary.outgoing > 0
                             ? LedgerFormat.signedAmount(summary.outgoing, direction: .outgoing)
                             : LedgerFormat.unsignedAmount(0),
-                        amountFont: WalletTypography.amount(.title),
-                        amountColor: LedgerColors.onPocket
+                        amountFont: AppFont.subtotal,
+                        amountColor: summary.outgoing > 0 ? LedgerColors.pocketMoneyOut : LedgerColors.pocketSecondary
                     )
 
                     MonthSummaryRow(
@@ -388,7 +388,7 @@ private struct MonthSummarySection: View {
                         amount: summary.incoming > 0
                             ? LedgerFormat.signedAmount(summary.incoming, direction: .incoming)
                             : LedgerFormat.unsignedAmount(0),
-                        amountFont: .headline,
+                        amountFont: AppFont.strong,
                         amountColor: summary.incoming > 0 ? LedgerColors.pocketMoneyIn : LedgerColors.pocketSecondary
                     )
                 }
@@ -442,7 +442,7 @@ private struct MonthSummaryRow: View {
 
     private var labelView: some View {
         Text(label)
-            .font(.subheadline)
+            .font(AppFont.label)
             .foregroundStyle(LedgerColors.pocketSecondary)
     }
 

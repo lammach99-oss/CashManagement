@@ -122,7 +122,7 @@ struct ReportView: View {
                         }
                     } else {
                         Text("Không có giao dịch trong kỳ này.")
-                            .font(.subheadline)
+                            .font(AppFont.label)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity)
@@ -139,7 +139,7 @@ struct ReportView: View {
                         duplicateCount: report.duplicateCount
                     ) {
                         Text(footer)
-                            .font(.footnote)
+                            .font(AppFont.label)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 4)
@@ -329,7 +329,7 @@ private struct ReportPeriodRow: View {
         HStack(spacing: 8) {
             Button(action: onPrevious) {
                 Image(systemName: "chevron.left")
-                    .font(.body.weight(.semibold))
+                    .font(AppFont.strong)
                     .foregroundStyle(canGoPrevious ? Color.primary : Color.secondary.opacity(0.35))
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
@@ -339,7 +339,7 @@ private struct ReportPeriodRow: View {
             .accessibilityLabel(previousLabel)
 
             Text(verbatim: title)
-                .font(.headline)
+                .font(AppFont.strong)
                 .foregroundStyle(.primary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -348,7 +348,7 @@ private struct ReportPeriodRow: View {
 
             Button(action: onNext) {
                 Image(systemName: "chevron.right")
-                    .font(.body.weight(.semibold))
+                    .font(AppFont.strong)
                     .foregroundStyle(canGoNext ? Color.primary : Color.secondary.opacity(0.35))
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
@@ -393,11 +393,11 @@ private struct ReportPocketCard: View {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Chênh lệch")
-                        .font(.subheadline.weight(.medium))
+                        .font(AppFont.labelMedium)
                         .foregroundStyle(LedgerColors.pocketSecondary)
 
                     AmountText(value: LedgerFormat.netAmount(report.net))
-                        .font(WalletTypography.amount(.largeTitle))
+                        .font(AppFont.hero)
                         .foregroundStyle(LedgerColors.onPocket)
                         .contentTransition(reduceMotion ? .identity : .numericText())
                         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: report.net)
@@ -417,7 +417,7 @@ private struct ReportPocketCard: View {
                         isRunningPeriod: isRunningPeriod,
                         calendar: calendar
                     ))
-                    .font(.footnote)
+                    .font(AppFont.label)
                     .foregroundStyle(LedgerColors.pocketSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 14)
@@ -451,10 +451,10 @@ private struct ReportPocketCard: View {
     private var incomingColumn: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Tiền vào")
-                .font(.footnote)
+                .font(AppFont.label)
                 .foregroundStyle(LedgerColors.pocketSecondary)
             AmountText(value: LedgerFormat.unsignedAmount(report.incoming))
-                .font(.headline)
+                .font(AppFont.strong)
                 .foregroundStyle(report.incoming > 0 ? LedgerColors.pocketMoneyIn : LedgerColors.pocketSecondary)
         }
         .accessibilityElement(children: .combine)
@@ -463,11 +463,11 @@ private struct ReportPocketCard: View {
     private var outgoingColumn: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Tiền ra")
-                .font(.footnote)
+                .font(AppFont.label)
                 .foregroundStyle(LedgerColors.pocketSecondary)
             AmountText(value: LedgerFormat.unsignedAmount(report.outgoing))
-                .font(.headline)
-                .foregroundStyle(LedgerColors.onPocket)
+                .font(AppFont.strong)
+                .foregroundStyle(report.outgoing > 0 ? LedgerColors.pocketMoneyOut : LedgerColors.pocketSecondary)
         }
         .accessibilityElement(children: .combine)
     }
@@ -475,7 +475,7 @@ private struct ReportPocketCard: View {
 
 private struct ReportTopExpensesCard: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @ScaledMetric(relativeTo: .body) private var badgeSize: CGFloat = 36
+    @ScaledMetric(relativeTo: .callout) private var badgeSize: CGFloat = 32
 
     let snapshots: [NoticeSnapshot]
     let calendar: Calendar
@@ -483,7 +483,7 @@ private struct ReportTopExpensesCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Khoản chi lớn nhất")
-                .font(.subheadline.weight(.semibold))
+                .font(AppFont.labelStrong)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
                 .accessibilityAddTraits(.isHeader)
@@ -495,7 +495,7 @@ private struct ReportTopExpensesCard: View {
                             TransactionRow(snapshot: snapshot, calendar: calendar, showsDate: true)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Image(systemName: "chevron.right")
-                                .font(.footnote.weight(.semibold))
+                                .font(AppFont.labelStrong)
                                 .foregroundStyle(.tertiary)
                                 .accessibilityHidden(true)
                         }

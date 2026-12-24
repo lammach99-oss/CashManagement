@@ -7,6 +7,7 @@ enum LedgerColors {
     // White on the dark-mode accent is unreadable; this is white in light mode, black in dark mode.
     static let onAccent = Color(uiColor: .systemBackground)
     static let moneyIn = Color("MoneyIn")
+    static let moneyOut = Color("MoneyOut")
     static let attention = Color("Attention")
     static let chartIn = Color("ChartIn")
     static let chartOut = Color("ChartOut")
@@ -19,6 +20,7 @@ enum LedgerColors {
     static let pocketStitch = Color("PocketStitch")
     static let pocketSecondary = Color("PocketSecondary")
     static let pocketMoneyIn = Color("PocketMoneyIn")
+    static let pocketMoneyOut = Color("PocketMoneyOut")
     static let segmentTrack = Color("SegmentTrack")
     /// Main button: dark in light mode, light in dark mode. Pair with `onAccent`.
     static let action = Color("Action")
@@ -28,7 +30,6 @@ enum LedgerColors {
     static let noteShadow = Color.black.opacity(0.22)
     static let pocketShadow = Color.black.opacity(0.35)
     static let destructive = Color(uiColor: .systemRed)
-    static let neutralBadgeFill = Color.primary.opacity(0.08)
 
     static let noteCount = 8
 
@@ -41,6 +42,32 @@ enum LedgerColors {
 enum WalletTypography {
     static func amount(_ style: Font.TextStyle) -> Font {
         Font.system(style, design: .serif).weight(.semibold)
+    }
+}
+
+/// The only text sizes in the app (points at the default setting; all follow Dynamic Type).
+enum AppFont {
+    static let hero = WalletTypography.amount(.title)          // 28, one per screen
+    static let subtotal = WalletTypography.amount(.title2)     // 22
+    static let heading = Font.title3.weight(.semibold)         // 20
+    static let key = Font.title3.weight(.medium)               // 20, number pad
+    static let cardAmount = WalletTypography.amount(.headline) // 17
+    static let strong = Font.callout.weight(.semibold)         // 16
+    static let body = Font.callout                             // 16
+    static let table = Font.subheadline                        // 15
+    static let tableStrong = Font.subheadline.weight(.medium)  // 15
+    static let label = Font.footnote                           // 13
+    static let labelMedium = Font.footnote.weight(.medium)     // 13
+    static let labelStrong = Font.footnote.weight(.semibold)   // 13
+    static let caption = Font.caption.weight(.medium)          // 12
+    static let axis = Font.caption2                            // 11
+
+    /// Large navigation titles: 26 instead of 34, so the amount stays the largest text.
+    @MainActor static func applyNavigationTitle() {
+        let title = UIFont.systemFont(ofSize: 26, weight: .bold)
+        UINavigationBar.appearance().largeTitleTextAttributes = [
+            .font: UIFontMetrics(forTextStyle: .title1).scaledFont(for: title)
+        ]
     }
 }
 
@@ -271,7 +298,21 @@ enum LedgerFormat {
         return String(format: "%02d/%02d/%04d", day, month, year)
     }
 
+    /// Gold prices carry a day but no time; their date is midnight in Vietnam.
+    private static func isDayOnly(_ date: Date) -> Bool {
+        vietnamCalendar.startOfDay(for: date) == date
+    }
+
+    static func priceUpdated(_ date: Date, now: Date, calendar: Calendar) -> String {
+        guard isDayOnly(date) else { return lastSyncDateTime(date, now: now, calendar: calendar) }
+        return vietnamCalendar.isDate(date, inSameDayAs: now)
+            ? "hôm nay" : "ngày \(dayMonth(date, calendar: vietnamCalendar))"
+    }
+
     static func priceDateTag(_ date: Date, now: Date, calendar: Calendar) -> String {
+        if isDayOnly(date) {
+            return "Giá \(priceUpdated(date, now: now, calendar: calendar))"
+        }
         if calendar.isDate(date, inSameDayAs: now) {
             return "Giá \(time(date, calendar: calendar))"
         }
@@ -279,6 +320,9 @@ enum LedgerFormat {
     }
 
     static func priceDateSpoken(_ date: Date, now: Date, calendar: Calendar) -> String {
+        if isDayOnly(date) {
+            return "giá \(priceUpdated(date, now: now, calendar: calendar))"
+        }
         if calendar.isDate(date, inSameDayAs: now) {
             return "giá lúc \(time(date, calendar: calendar))"
         }

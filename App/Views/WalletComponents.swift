@@ -122,7 +122,7 @@ struct WalletSegmentedControl<Option: Hashable>: View {
                 onSelect(option)
             } label: {
                 Text(title(option))
-                    .font(.subheadline.weight(.semibold))
+                    .font(AppFont.labelStrong)
                     .foregroundStyle(isSelected ? LedgerColors.onAccent : .primary)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                     .minimumScaleFactor(0.8)
@@ -151,7 +151,7 @@ struct GuideStepRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Text(verbatim: "\(number)")
-                .font(.footnote.weight(.semibold))
+                .font(AppFont.labelStrong)
                 .monospacedDigit()
                 .foregroundStyle(LedgerColors.accent)
                 .frame(width: badgeSize, height: badgeSize)
@@ -159,7 +159,7 @@ struct GuideStepRow: View {
                 .accessibilityHidden(true)
 
             Text(text)
-                .font(.body)
+                .font(AppFont.body)
                 .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

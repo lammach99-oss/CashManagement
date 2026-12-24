@@ -175,7 +175,7 @@ struct AmountEntrySheet: View {
 
                             if asset.isAutomatic {
                                 Text("Số này sẽ được thay khi có thông báo Techcombank mới.")
-                                    .font(.footnote)
+                                    .font(AppFont.label)
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .padding(.horizontal, 4)
@@ -334,7 +334,7 @@ struct AmountEntrySheet: View {
             }
         } label: {
             Text("Lưu")
-                .font(.headline)
+                .font(AppFont.strong)
                 .foregroundStyle(LedgerColors.onAccent)
                 .frame(maxWidth: .infinity, minHeight: 58, maxHeight: 58)
                 .background(
@@ -512,7 +512,7 @@ private struct AmountNoteCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(verbatim: asset.name)
-                .font(.headline)
+                .font(AppFont.strong)
                 .foregroundStyle(LedgerColors.onNote)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -539,21 +539,21 @@ private struct AmountNoteCard: View {
         if inputMode == .amount {
             if let typedAmount {
                 AmountText(value: LedgerFormat.entryAmount(typedAmount, mode: mode))
-                    .font(WalletTypography.amount(.largeTitle))
+                    .font(AppFont.hero)
                     .foregroundStyle(LedgerColors.onNote)
             } else {
                 AmountText(value: LedgerFormat.unsignedAmount(currentAmount))
-                    .font(WalletTypography.amount(.largeTitle))
+                    .font(AppFont.hero)
                     .foregroundStyle(LedgerColors.onNote.opacity(0.62))
             }
         } else {
             if quantityState.validationError != nil || quantityState.holdings.isEmpty {
                 AmountText(value: LedgerFormat.unsignedAmount(currentAmount))
-                    .font(WalletTypography.amount(.largeTitle))
+                    .font(AppFont.hero)
                     .foregroundStyle(LedgerColors.onNote.opacity(0.62))
             } else if let liveAmount = quantityState.valued?.amount {
                 AmountText(value: LedgerFormat.unsignedAmount(liveAmount))
-                    .font(WalletTypography.amount(.largeTitle))
+                    .font(AppFont.hero)
                     .foregroundStyle(LedgerColors.onNote)
             } else {
                 Text("Chưa có giá")
@@ -571,7 +571,7 @@ private struct AmountNoteCard: View {
                 errorFooter(amountValidationError)
             } else if let computedResult, mode != .set {
                 Text(verbatim: "Sau khi lưu: \(LedgerFormat.unsignedAmount(computedResult))")
-                    .font(.subheadline.weight(.medium))
+                    .font(AppFont.labelMedium)
                     .monospacedDigit()
                     .foregroundStyle(LedgerColors.onNote)
                     .fixedSize(horizontal: false, vertical: true)
@@ -583,17 +583,17 @@ private struct AmountNoteCard: View {
                 errorFooter(validationError)
             } else if !quantityState.holdings.isEmpty && quantityState.valued?.amount == nil {
                 Text("Chưa có giá. Hãy kiểm tra mạng rồi thử lại.")
-                    .font(.subheadline.weight(.medium))
+                    .font(AppFont.labelMedium)
                     .foregroundStyle(LedgerColors.onNote)
                     .fixedSize(horizontal: false, vertical: true)
             } else if quantityState.hasIncompleteCoinRow {
                 Text("Nhập số lượng cho tất cả các đồng.")
-                    .font(.subheadline.weight(.medium))
+                    .font(AppFont.labelMedium)
                     .foregroundStyle(LedgerColors.onNote)
                     .fixedSize(horizontal: false, vertical: true)
             } else if quantityState.holdings.isEmpty && !asset.holdings.isEmpty {
                 Text("Lưu để quay về nhập số tiền thủ công.")
-                    .font(.subheadline.weight(.medium))
+                    .font(AppFont.labelMedium)
                     .foregroundStyle(LedgerColors.onNote)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
@@ -609,7 +609,7 @@ private struct AmountNoteCard: View {
             Text(message)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .font(.subheadline.weight(.medium))
+        .font(AppFont.labelMedium)
         .foregroundStyle(LedgerColors.onNote)
     }
 
@@ -617,7 +617,7 @@ private struct AmountNoteCard: View {
         Text(verbatim: asset.updatedAt != nil
              ? "Trước đó \(LedgerFormat.unsignedAmount(asset.amount))"
              : "Chưa nhập")
-            .font(.subheadline.weight(.medium))
+            .font(AppFont.labelMedium)
             .monospacedDigit()
             .foregroundStyle(LedgerColors.onNote)
             .fixedSize(horizontal: false, vertical: true)
@@ -657,7 +657,7 @@ private struct AmountKeypad: View {
 
                 Button(action: onDelete) {
                     Image(systemName: "delete.left")
-                        .font(.title2.weight(.medium))
+                        .font(AppFont.key)
                         .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, minHeight: 58, maxHeight: 58)
                         .background(
@@ -681,7 +681,7 @@ private struct KeypadKeyButton: View {
     var body: some View {
         Button(action: action) {
             Text(verbatim: label)
-                .font(.title2.weight(.medium))
+                .font(AppFont.key)
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.65)

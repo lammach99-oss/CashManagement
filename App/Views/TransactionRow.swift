@@ -3,7 +3,7 @@ import SwiftUI
 
 struct TransactionRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @ScaledMetric(relativeTo: .body) private var badgeSize: CGFloat = 36
+    @ScaledMetric(relativeTo: .callout) private var badgeSize: CGFloat = 32
     @ScaledMetric(relativeTo: .body) private var minimumMemoWidth: CGFloat = 80
 
     let snapshot: NoticeSnapshot
@@ -50,7 +50,7 @@ struct TransactionRow: View {
 
     private var leadingBadge: some View {
         Image(systemName: badgeSymbol)
-            .font(.subheadline.weight(.semibold))
+            .font(AppFont.labelStrong)
             .foregroundStyle(badgeForeground)
             .frame(width: badgeSize, height: badgeSize)
             .background(badgeFill, in: Circle())
@@ -60,12 +60,12 @@ struct TransactionRow: View {
     private var textColumn: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(verbatim: snapshot.rowTitle)
-                .font(.body)
+                .font(AppFont.body)
                 .foregroundStyle(.primary)
                 .lineLimit(2)
 
             Text(verbatim: subtitleText)
-                .font(.subheadline)
+                .font(AppFont.label)
                 .foregroundStyle(.secondary)
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
 
@@ -91,14 +91,14 @@ struct TransactionRow: View {
             Image(systemName: symbol)
             Text(title)
         }
-        .font(.footnote)
+        .font(AppFont.label)
         .foregroundStyle(LedgerColors.attention)
     }
 
     private func amountView(_ text: String) -> some View {
-        let color: Color = snapshot.direction == .incoming ? LedgerColors.moneyIn : .primary
+        let color: Color = snapshot.direction == .incoming ? LedgerColors.moneyIn : LedgerColors.moneyOut
         return AmountText(value: text)
-            .font(.body.weight(.semibold))
+            .font(AppFont.strong)
             .foregroundStyle(snapshot.possibleDuplicate ? .secondary : color)
             .layoutPriority(1)
     }
@@ -127,7 +127,7 @@ struct TransactionRow: View {
         }
         switch snapshot.direction {
         case .incoming: return LedgerColors.moneyIn
-        case .outgoing: return .primary
+        case .outgoing: return LedgerColors.moneyOut
         case nil: return LedgerColors.attention
         }
     }
@@ -138,7 +138,7 @@ struct TransactionRow: View {
         }
         switch snapshot.direction {
         case .incoming: return LedgerColors.moneyIn.opacity(0.14)
-        case .outgoing: return LedgerColors.neutralBadgeFill
+        case .outgoing: return LedgerColors.moneyOut.opacity(0.12)
         case nil: return LedgerColors.attention.opacity(0.14)
         }
     }
