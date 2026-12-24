@@ -8,11 +8,12 @@ import UIKit
 private let sheetTimeout: TimeInterval = 60
 
 enum SheetSyncError: LocalizedError {
-    case invalidCode, busy, keychain, localData, network, access, response, outdated, refused(String?)
+    case invalidCode, busy, waiting, keychain, localData, network, access, response, outdated, refused(String?)
 
     var errorDescription: String? {
         switch self {
         case .invalidCode: return "Mã kết nối không hợp lệ. Hãy sao chép lại cả ô."
+        case .waiting: return "Hãy khôi phục bản sao lưu hoặc chọn bắt đầu mới trước khi đồng bộ."
         case .busy: return "Đang đồng bộ. Hãy thử lại sau."
         case .keychain: return "Không truy cập được chuỗi khóa. Hãy mở khóa iPhone rồi thử lại."
         case .localData: return "Không cập nhật được dữ liệu trên iPhone."
@@ -42,6 +43,8 @@ enum SheetSyncError: LocalizedError {
     private(set) var status: Status = .disconnected
     private(set) var spreadsheetName: String?
     private(set) var lastSuccess: Date?
+    private(set) var waitingID: UUID?
+    var waitingForRestore: Bool { waitingID != nil }
 
     @ObservationIgnored private var connection: SheetConnection?
     @ObservationIgnored private var debounce: Task<Void, Never>?
@@ -82,6 +85,8 @@ enum SheetSyncError: LocalizedError {
         do {
             guard let saved = try SavedSheet.read() else { return }
             guard let target = SheetConnection(code: saved.code) else { throw SheetSyncError.invalidCode }
+            waitingID = saved.waitingID
+            try checkCompletedRestore()
             connection = target
             spreadsheetName = saved.name
             lastSuccess = saved.date
@@ -91,8 +96,15 @@ enum SheetSyncError: LocalizedError {
         }
     }
 
+    private func checkCompletedRestore() throws {
+        guard let waitingID else { return }
+        if try !SheetRestore.waiting(waitingID, completed: RestoreFiles.completedConnection()) {
+            self.waitingID = nil
+        }
+    }
+
     private func schedule() {
-        guard connection != nil || session != nil else { return }
+        guard !waitingForRestore, connection != nil || session != nil else { return }
         debounce?.cancel()
         debounce = Task {
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
@@ -103,12 +115,26 @@ enum SheetSyncError: LocalizedError {
 
     func connect(code: String) async throws {
         guard !demo, let target = SheetConnection(code: code) else { throw SheetSyncError.invalidCode }
-        guard session == nil else { throw SheetSyncError.busy }
-        try await send(to: target)
+        guard session == nil, !BackupStore.shared.isWorking else { throw SheetSyncError.busy }
+        guard !waitingForRestore else { throw SheetSyncError.waiting }
+        try await send(to: target, connecting: true)
+    }
+
+    func startFresh() async throws {
+        guard waitingForRestore, let connection, let name = spreadsheetName,
+              !BackupStore.shared.isWorking, try !BackupStore.shared.captureBlocked else { throw SheetSyncError.busy }
+        try SavedSheet(code: connection.url.absoluteString + "#" + connection.token, name: name, date: nil).save()
+        waitingID = nil
+        try await send(to: connection)
     }
 
     func disconnect() throws {
-        if !demo { try SavedSheet.remove() }
+        guard !BackupStore.shared.isWorking, try !BackupStore.shared.captureBlocked else { throw SheetSyncError.busy }
+        if !demo {
+            try SavedSheet.remove()
+            BackupStore.shared.resetHistory()
+        }
+        waitingID = nil
         debounce?.cancel()
         pending = false
         session?.invalidateAndCancel()
@@ -125,7 +151,12 @@ enum SheetSyncError: LocalizedError {
             return
         }
         if connection == nil { restore() }
-        guard let connection else { return }
+        do { try checkCompletedRestore() }
+        catch {
+            status = .failed(BackupError.storage.localizedDescription)
+            return
+        }
+        guard let connection, !waitingForRestore else { return }
         try? await send(to: connection)
     }
 
@@ -147,8 +178,23 @@ enum SheetSyncError: LocalizedError {
         return URLSession(configuration: config)
     }
 
-    private func send(to target: SheetConnection) async throws {
-        guard !BackupStore.shared.restorePending else { throw SheetSyncError.busy }
+    static func hasLocalData(in context: ModelContext) throws -> Bool {
+        if try context.fetchCount(FetchDescriptor<StoredNotice>()) > 0 ||
+            context.fetchCount(FetchDescriptor<StoredGoldTrade>()) > 0 ||
+            context.fetchCount(FetchDescriptor<StoredCredit>()) > 0 { return true }
+        let assets = try context.fetch(FetchDescriptor<StoredAsset>(sortBy: [SortDescriptor(\.sortOrder)]))
+        guard !assets.isEmpty else { return false }
+        // Wallet loading creates empty cards even on the very first launch.
+        let seeds = AssetStore.initialCards()
+        return assets.count != seeds.count || zip(assets, seeds).contains { asset, seed in
+            asset.amount != 0 || asset.updatedAt != nil || asset.holdingsData != nil || asset.usesGoldTrades ||
+            asset.name != seed.name || asset.isAutomatic != seed.isAutomatic ||
+            asset.sortOrder != seed.sortOrder || asset.colorIndex != seed.colorIndex
+        }
+    }
+
+    private func send(to target: SheetConnection, connecting: Bool = false) async throws {
+        guard !waitingForRestore, try !BackupStore.shared.captureBlocked else { throw SheetSyncError.busy }
         debounce?.cancel()
         let client = makeClient()
         session = client
@@ -164,14 +210,38 @@ enum SheetSyncError: LocalizedError {
 
         do {
             let context = try NoticeStore.container().mainContext
+            let code = target.url.absoluteString + "#" + target.token
+            let hasLocalData = try connecting && Self.hasLocalData(in: context)
+            if SheetRestore.shouldProbe(connecting: connecting, hasLocalData: hasLocalData) {
+                let probe = BackupRequest(action: "list", token: target.token)
+                let result = try await post(probe, to: target.url, using: client)
+                guard status == .syncing, try !BackupStore.shared.captureBlocked else { throw SheetSyncError.busy }
+                guard result.ok else { throw SheetSyncError.refused(result.code) }
+                guard (result.version ?? 0) >= 3, let copies = result.copies else { throw SheetSyncError.outdated }
+                if copies.hasEntries || result.hasBackups == true {
+                    let id = UUID()
+                    let name = result.spreadsheetName ?? "Google Sheet"
+                    try SavedSheet(code: code, name: name, date: nil, waitingID: id).save()
+                    BackupStore.shared.resetHistory()
+                    waitingID = id
+                    connection = target
+                    spreadsheetName = name
+                    lastSuccess = nil
+                    status = .idle
+                    return
+                }
+            }
             let payload = try snapshot(in: context, token: target.token)
             let reply = try await post(payload, to: target.url, using: client)
             guard reply.ok else { throw SheetSyncError.refused(reply.code) }
             guard (reply.version ?? 0) >= 3 else { throw SheetSyncError.outdated }
             guard let name = reply.spreadsheetName else { throw SheetSyncError.response }
-            guard status == .syncing, !BackupStore.shared.restorePending else { throw SheetSyncError.network }
+            guard status == .syncing, try !BackupStore.shared.captureBlocked else { throw SheetSyncError.network }
             let date = Date()
-            try SavedSheet(code: target.url.absoluteString + "#" + target.token, name: name, date: date).save()
+            try SavedSheet(code: code, name: name, date: date).save()
+            if connection?.url != target.url || connection?.token != target.token {
+                BackupStore.shared.resetHistory()
+            }
             connection = target
             spreadsheetName = name
             lastSuccess = date
@@ -229,13 +299,15 @@ enum SheetSyncError: LocalizedError {
         let version: Int?
         let code: String?
         let spreadsheetName: String?
-        let copies: [BackupCopy]?
+        let copies: BackupCopies?
+        let hasBackups: Bool?
         let chunk: String?
     }
 
     var backupConnection: SheetConnection? { demo ? nil : connection }
 
     func backup(_ request: BackupRequest, on target: SheetConnection) async throws -> Reply {
+        if request.action == "save", waitingForRestore { throw SheetSyncError.waiting }
         func connected() -> Bool {
             !demo && connection?.url == target.url && connection?.token == target.token
                 && !BackupStore.shared.restorePending
@@ -259,22 +331,26 @@ enum SheetSyncError: LocalizedError {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(payload)
-        let result: (Data, URLResponse)
+        let limit = 128 * 1024
         do {
-            result = try await client.data(for: request, delegate: SheetRedirect())
-        } catch {
-            throw SheetSyncError.network
-        }
-        guard let response = result.1 as? HTTPURLResponse else { throw SheetSyncError.response }
-        if let location = response.value(forHTTPHeaderField: "Location"),
-           URL(string: location, relativeTo: response.url)?.host == "accounts.google.com" {
-            throw SheetSyncError.access
-        }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .millisecondsSince1970
-        guard (200..<300).contains(response.statusCode), result.0.count <= 128 * 1024,
-              let reply = try? decoder.decode(Reply.self, from: result.0) else { throw SheetSyncError.response }
-        return reply
+            let (bytes, reply) = try await client.bytes(for: request, delegate: SheetRedirect())
+            defer { bytes.task.cancel() }
+            guard let response = reply as? HTTPURLResponse else { throw SheetSyncError.response }
+            if let location = response.value(forHTTPHeaderField: "Location"),
+               URL(string: location, relativeTo: response.url)?.host == "accounts.google.com" {
+                throw SheetSyncError.access
+            }
+            guard (200..<300).contains(response.statusCode), response.expectedContentLength <= Int64(limit)
+            else { throw SheetSyncError.response }
+            var data = Data()
+            for try await byte in bytes {
+                guard data.count < limit else { throw SheetSyncError.response }
+                data.append(byte)
+            }
+            guard let decoded = try? JSONDecoder().decode(Reply.self, from: data) else { throw SheetSyncError.response }
+            return decoded
+        } catch let error as SheetSyncError { throw error }
+        catch { throw SheetSyncError.network }
     }
 }
 
@@ -290,7 +366,8 @@ private final class SheetRedirect: NSObject, URLSessionTaskDelegate {
 private struct SavedSheet: Codable {
     let code: String
     let name: String
-    let date: Date
+    let date: Date?
+    var waitingID: UUID? = nil
 
     // A keychain item can survive uninstall. Only this installation can opt in.
     private static let connectedKey = "CashManagement.GoogleSheet.connected"

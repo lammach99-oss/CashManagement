@@ -3,7 +3,7 @@ import Foundation
 import SwiftData
 
 enum NoticeError: LocalizedError {
-    case openStore, rawSave, resultSave, deletion, restorePending
+    case openStore, rawSave, resultSave, deletion, restorePending, restoring
 
     var errorDescription: String? {
         switch self {
@@ -11,6 +11,7 @@ enum NoticeError: LocalizedError {
         case .rawSave: return "Không lưu được thông báo gốc. Hãy kiểm tra dung lượng rồi chạy lại tác vụ."
         case .resultSave: return "Đã lưu thông báo gốc. Hãy mở chi tiết trong ứng dụng và chọn Phân tích lại."
         case .deletion: return "Không xóa được thông báo. Hãy thử lại."
+        case .restoring: return "Đang khôi phục dữ liệu. Hãy đợi khôi phục xong rồi thử lại."
         case .restorePending: return "Hãy đóng hẳn và mở lại ứng dụng để khôi phục dữ liệu rồi chạy lại tác vụ."
         }
     }
@@ -23,7 +24,7 @@ enum NoticeStore {
 
     static func container() throws -> ModelContainer {
         if let cached {
-            guard !BackupStore.shared.restorePending else { throw NoticeError.openStore }
+            if let error = BackupStore.shared.writeError { throw error }
             return cached
         }
         #if DEBUG
@@ -58,6 +59,8 @@ enum NoticeStore {
         do {
             let container = try RestoreFiles.open(openLive)
             cached = container
+            // An unreadable inbox must not keep the app closed. It stays for the next launch.
+            try? RestoreFiles.replay(in: container.mainContext)
             return container
         } catch {
             throw NoticeError.openStore
@@ -95,21 +98,38 @@ enum NoticeStore {
         return container
     }
 
-    static func save(_ context: ModelContext) throws {
-        guard !BackupStore.shared.restorePending else {
+    static func save(_ context: ModelContext, staging: Bool = false) throws {
+        if !staging, let error = BackupStore.shared.writeError {
             context.rollback()
-            throw NoticeError.openStore
+            throw error
         }
         let changed = context.hasChanges
         try context.save()
-        if changed { BackupStore.changed() }
+        if changed && !staging { BackupStore.changed() }
     }
 
     // All writes run synchronously on the main actor, including concurrent intent invocations.
-    static func capture(_ input: BankNotice) throws {
+    @discardableResult
+    static func capture(_ input: BankNotice) throws -> Bool {
+        if try BackupStore.shared.captureBlocked {
+            do { try RestoreFiles.enqueue(input) } catch { throw NoticeError.rawSave }
+            return false
+        }
         let context = try container().mainContext
+        try record(input, in: context)
+        return true
+    }
+
+    static func record(_ input: BankNotice, id: String? = nil, in context: ModelContext) throws {
+        if let id {
+            let query = FetchDescriptor<StoredNotice>(predicate: #Predicate { $0.syncID == id })
+            if let saved = try context.fetch(query).first {
+                try process(saved, in: context)
+                return
+            }
+        }
         let record = StoredNotice(input)
-        record.syncID = UUID().uuidString
+        record.syncID = id ?? UUID().uuidString
         context.insert(record)
         do {
             try save(context)

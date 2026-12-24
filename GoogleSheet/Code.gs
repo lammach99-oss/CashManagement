@@ -549,21 +549,29 @@ function backupAction_(data, props) {
   const invalid = { ok: false, code: 'data' };
   const { action, id, bytes, appVersion, index, chunk } = data;
   const encoded = n => 4 * Math.ceil(n / 3);
-  const validBytes = n => Number.isInteger(n) && n > 0 && n <= 16 * 1024 * 1024;
+  const day = 24 * 60 * 60 * 1000;
+  const now = Date.now();
+  const validBytes = n => Number.isInteger(n) && n >= 62 && n <= 16 * 1024 * 1024;
+  const validID = key => typeof key === 'string' &&
+    /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(key);
+  const validVersion = v => typeof v === 'string' && v.length <= 20 && /^\d+(\.\d+)*$/.test(v);
+  const validPart = (value, size, part) => {
+    const left = encoded(size) - part * PART_SIZE;
+    const padding = left > PART_SIZE ? 0 : (3 - size % 3) % 3;
+    return typeof value === 'string' && value.length === Math.min(PART_SIZE, left) &&
+      /^[A-Za-z0-9+/]+={0,2}$/.test(value) &&
+      value.length - value.replace(/=+$/, '').length === padding;
+  };
   if (!['save', 'list', 'read'].includes(action)) return invalid;
-  if (action !== 'list' && (typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id) ||
-      !Number.isSafeInteger(index) || index < 0)) return invalid;
-  if (action === 'save' && (!validBytes(bytes) || typeof appVersion !== 'string' ||
-      !/^[0-9][0-9.]{0,19}$/.test(appVersion) || typeof chunk !== 'string' ||
-      chunk.length !== Math.min(PART_SIZE, encoded(bytes) - index * PART_SIZE) ||
-      !/^[A-Za-z0-9+/]+={0,2}$/.test(chunk) ||
-      chunk.length - chunk.replace(/=+$/, '').length !==
-        ((index + 1) * PART_SIZE < encoded(bytes) ? 0 : (3 - bytes % 3) % 3))) return invalid;
+  if (action !== 'list' && (!validID(id) || !Number.isSafeInteger(index) || index < 0)) return invalid;
+  if (action === 'save' && (!validBytes(bytes) || !validVersion(appVersion) ||
+      !validPart(chunk, bytes, index))) return invalid;
 
   const book = SpreadsheetApp.openById(props.getProperty('book'));
+  const list = (copies, hasBackups) => ({ ok: true, spreadsheetName: book.getName(), copies, hasBackups });
   let sheet = findSheet_(book, props, BACKUPS);
   if (!sheet) {
-    if (action === 'list') return { ok: true, copies: [] };
+    if (action === 'list') return list([], false);
     if (action !== 'save' || index !== 0) return invalid;
     sheet = ownedSheet_(book, props, BACKUPS);
   }
@@ -579,7 +587,8 @@ function backupAction_(data, props) {
   rows.forEach(([key, date, size, version, part], i) => {
     if (!groups.has(key)) groups.set(key, {
       info: { id: key, date, bytes: size, appVersion: version }, parts: [],
-      valid: validBytes(size) && Number.isSafeInteger(date) && typeof version === 'string'
+      valid: validID(key) && validBytes(size) && Number.isSafeInteger(date) && date > 0 &&
+        date <= now + day && validVersion(version)
     });
     const group = groups.get(key);
     if (!group.valid || group.info.bytes !== size || group.info.date !== date || group.info.appVersion !== version ||
@@ -588,18 +597,41 @@ function backupAction_(data, props) {
     else group.parts[part] = i + 2;
   });
   const complete = g => g && g.valid && g.parts.filter(Boolean).length === Math.ceil(encoded(g.info.bytes) / PART_SIZE);
-  const copies = [...groups.values()].filter(complete).map(g => g.info).sort((a, b) => b.date - a.date);
-  if (action === 'list') return { ok: true, copies: copies.slice(0, 7) };
+  // Check content only when ranking copies, not on each part of a large upload.
+  // Read bounded ranges so seven large archives need not fit in memory at once.
+  function usable() {
+    for (let start = 0; start < rows.length; start += 64) {
+      const chunks = sheet.getRange(start + 2, 6, Math.min(64, rows.length - start), 1).getValues();
+      chunks.forEach(([value], offset) => {
+        const [key, , size, , part] = rows[start + offset];
+        const entry = groups.get(key);
+        if (entry.valid && !validPart(value, size, part)) entry.valid = false;
+      });
+    }
+    return [...groups.values()].filter(complete).map(g => g.info).sort((a, b) => b.date - a.date);
+  }
+  if (action === 'list') return list(usable().slice(0, 7), rows.length > 0);
   const group = groups.get(id);
   if (action === 'read') {
     if (!complete(group) || !group.parts[index]) return invalid;
-    return { ok: true, chunk: sheet.getRange(group.parts[index], 6).getValues()[0][0] };
+    const value = sheet.getRange(group.parts[index], 6).getValues()[0][0];
+    return validPart(value, group.info.bytes, index) ? { ok: true, chunk: value } : invalid;
   }
 
   // Append in order. Metadata and content are committed in the same range write.
   if (group ? !group.valid || group.info.bytes !== bytes || group.info.appVersion !== appVersion ||
       group.parts.filter(Boolean).length !== index || group.parts.length !== index : index !== 0) return invalid;
-  const date = group ? group.info.date : Math.max(Date.now(), (copies[0]?.date || 0) + 1);
+  let date = group ? group.info.date : now;
+  if (!group) {
+    const stale = new Set();
+    for (const entry of groups.values()) {
+      if (!entry.valid) continue;
+      date = Math.max(date, entry.info.date + 1);
+      // Allow another device a full day to finish. Never reclaim a complete index here.
+      if (!complete(entry) && entry.info.date < now - day) stale.add(entry.info.id);
+    }
+    pruneBackups_(sheet, rows, stale);
+  }
   const row = rows.length + 2;
   try {
     ensureRows_(sheet, row);
@@ -611,18 +643,27 @@ function backupAction_(data, props) {
     return { ok: false, code: 'full' };
   }
   if ((index + 1) * PART_SIZE >= encoded(bytes)) {
-    pruneBackups_(sheet, rows, copies, id);
+    rows.push([id, date, bytes, appVersion, index]);
+    const entry = group || { valid: true, info: { id, date, bytes, appVersion }, parts: [] };
+    entry.parts.push(row);
+    groups.set(id, entry);
+    const copies = usable();
+    if (!complete(entry)) return invalid;
+    pruneBackups_(sheet, rows, new Set(copies.slice(7).map(copy => copy.id)));
     SpreadsheetApp.flush();
   }
   return { ok: true };
 }
 
-function pruneBackups_(sheet, rows, copies, id) {
-  const keep = new Set([id, ...copies.slice(0, 6).map(copy => copy.id)]);
+function pruneBackups_(sheet, rows, remove) {
+  if (!remove.size) return;
   for (let end = rows.length; end > 0;) {
     let start = end;
-    while (start && !keep.has(rows[start - 1][0])) start--;
-    if (start < end) sheet.deleteRows(start + 2, end - start);
+    while (start && remove.has(rows[start - 1][0])) start--;
+    if (start < end) {
+      sheet.deleteRows(start + 2, end - start);
+      rows.splice(start, end - start);
+    }
     end = start - 1;
   }
 }

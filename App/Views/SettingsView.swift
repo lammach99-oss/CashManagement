@@ -150,6 +150,7 @@ struct SettingsView: View {
             return "Quản lý tài chính"
         }
         #endif
+        if sheetSync.waitingForRestore { return "Đang chờ khôi phục" }
         switch sheetSync.status {
         case .disconnected:
             return "Chưa kết nối"
@@ -187,6 +188,7 @@ struct SettingsView: View {
         if backup.restorePending {
             return "Mở lại ứng dụng để hoàn tất"
         }
+        if sheetSync.waitingForRestore { return "Đang chờ khôi phục" }
         if backup.lastError != nil {
             return "Lỗi sao lưu"
         }
@@ -196,7 +198,7 @@ struct SettingsView: View {
         if let lastBackup = backup.lastBackup {
             return "Đã sao lưu \(LedgerFormat.backupStatusDate(lastBackup, now: referenceNow, calendar: calendar))"
         }
-        return "Đã bật"
+        return "Đang chờ bản sao lưu đầu tiên"
     }
 
     private var backupStateColor: Color {

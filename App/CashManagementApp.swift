@@ -1,5 +1,7 @@
+import CashCore
 import SwiftData
 import SwiftUI
+import UIKit
 import UserNotifications
 
 @main
@@ -24,16 +26,23 @@ private struct StoreRoot: View {
     @State private var lock = AppLock.shared
     @State private var container: ModelContainer?
     @State private var errorMessage: String?
+    @State private var sceneID: ObjectIdentifier?
+    @State private var restoreFailed = false
+
+    private var needsCover: Bool {
+        (lock.isLocked || lock.isCovered) && (sceneID == nil || sceneID != lock.coveredScene)
+    }
 
     var body: some View {
         Group {
-            if !lock.wasUnlocked {
+            if !lock.wasUnlocked || (sceneID != nil && needsCover) {
                 CoverView()
             } else if BackupStore.shared.restorePending {
                 RestorePendingView()
             } else if let container {
                 RootTabView()
                     .modelContainer(container)
+                    .disabled(BackupStore.shared.restoreState.blocksWrites)
                     .task(id: scenePhase) {
                         if scenePhase == .active {
                             DailyTotal.record(in: container.mainContext)
@@ -66,8 +75,33 @@ private struct StoreRoot: View {
                     .background(LedgerColors.canvas.ignoresSafeArea())
             }
         }
+        .background(SceneReader { id in
+            sceneID = id
+            lock.updateCover()
+        })
+        .overlay {
+            if sceneID == nil && needsCover {
+                CoverView()
+            } else if BackupStore.shared.restoreState == .preparing {
+                ProgressView("Đang khôi phục dữ liệu…")
+            }
+        }
+        .accessibilityHidden(needsCover)
+        .alert("Khôi phục chưa hoàn tất", isPresented: $restoreFailed) {
+            Button("Đóng") { UserDefaults.standard.removeObject(forKey: RestoreFiles.failedKey) }
+        } message: {
+            Text("Ứng dụng đã mở dữ liệu cũ. Hãy thử khôi phục lại.")
+        }
+        .onChange(of: lock.isLocked) { _, locked in
+            if !locked { showRestoreFailureIfNeeded() }
+        }
         .onChange(of: scenePhase, initial: true) { _, phase in lock.sceneChanged(to: phase) }
         .task { open() }
+    }
+
+    private func showRestoreFailureIfNeeded() {
+        guard container != nil, !lock.isLocked, !BackupEnvironment.demo else { return }
+        restoreFailed = UserDefaults.standard.bool(forKey: RestoreFiles.failedKey)
     }
 
     @MainActor
@@ -75,9 +109,34 @@ private struct StoreRoot: View {
         do {
             container = try NoticeStore.container()
             _ = SheetSync.shared
+            showRestoreFailureIfNeeded()
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+}
+
+// Track this root's actual scene without removing the view hierarchy or its drafts.
+private struct SceneReader: UIViewRepresentable {
+    let changed: (ObjectIdentifier?) -> Void
+
+    func makeUIView(context: Context) -> Reader {
+        let view = Reader()
+        view.changed = changed
+        return view
+    }
+
+    func updateUIView(_ uiView: Reader, context: Context) {}
+
+    final class Reader: UIView {
+        var changed: ((ObjectIdentifier?) -> Void)?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            DispatchQueue.main.async { [weak self] in
+                self?.changed?(self?.window?.windowScene.map { ObjectIdentifier($0) })
+            }
         }
     }
 }

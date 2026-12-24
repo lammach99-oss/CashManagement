@@ -111,6 +111,7 @@ enum BackupArchive {
         defer { try? FileManager.default.removeItem(at: folder) }
         let url = folder.appendingPathComponent("snapshot")
         try snapshot(from: store, to: url)
+        try check(url)
         let raw = try read(url, limit: BackupHeader.maxOriginal)
         guard let header = BackupHeader(build: build, salt: key.salt, originalBytes: raw.count) else {
             throw BackupError.storage
