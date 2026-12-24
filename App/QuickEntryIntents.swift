@@ -50,6 +50,7 @@ struct QuickCategoryQuery: EntityQuery {
 
     @MainActor
     private func options(_ direction: QuickDirection?) throws -> [QuickCategory] {
+        if BackupStore.shared.captureBlocked { return [] }
         let context = try NoticeStore.container().mainContext
         var rows = [QuickCategory(id: "none", name: "Chưa phân loại", kind: "")]
         for kind in [QuickDirection.outgoing, .incoming] where direction == nil || kind == direction {
@@ -85,6 +86,7 @@ struct QuickCardQuery: EntityQuery {
 
     @MainActor
     func suggestedEntities() async throws -> [QuickCard] {
+        if BackupStore.shared.captureBlocked { return [] }
         let context = try NoticeStore.container().mainContext
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
@@ -113,6 +115,9 @@ struct RecordQuickEntryIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        if BackupStore.shared.captureBlocked {
+            return .result(dialog: "Hãy đóng hẳn và mở lại ứng dụng để khôi phục dữ liệu rồi ghi lại.")
+        }
         if direction == nil { direction = try await $direction.requestValue("Chi hay thu?") }
         if amount == nil { amount = try await $amount.requestValue("Bao nhiêu đồng?") }
         if let amount, !(1...Portfolio.maximumAmount).contains(Int64(amount)) { throw EntryError.amount }
@@ -122,6 +127,9 @@ struct RecordQuickEntryIntent: AppIntent {
             content = answer.caseInsensitiveCompare("Bỏ qua") == .orderedSame ? "" : answer
         }
         if card == nil { card = try await $card.requestValue("Dùng ví nào?") }
+        if BackupStore.shared.captureBlocked {
+            return .result(dialog: "Hãy đóng hẳn và mở lại ứng dụng để khôi phục dữ liệu rồi ghi lại.")
+        }
         guard let direction, let amount, let category, let card else { throw EntryError.unavailable }
 
         let context = try NoticeStore.container().mainContext
@@ -141,6 +149,9 @@ struct RecordQuickEntryIntent: AppIntent {
             case .notEnough(let name, let balance):
                 let available = LedgerFormat.unsignedAmount(balance)
                 try await requestConfirmation(dialog: "\(name) chỉ còn \(available). Vẫn lưu và đưa số dư về 0 đồng?")
+            }
+            if BackupStore.shared.captureBlocked {
+                return .result(dialog: "Hãy đóng hẳn và mở lại ứng dụng để khôi phục dữ liệu rồi ghi lại.")
             }
             accepted.append(next)
         }

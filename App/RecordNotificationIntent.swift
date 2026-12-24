@@ -30,6 +30,8 @@ struct RecordNotificationIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        // An error, not a dialog: a result with a dialog would show a banner for every bank notice.
+        if BackupStore.shared.captureBlocked { throw NoticeError.restorePending }
         try NoticeStore.capture(BankNotice(source: source.source, title: notificationTitle ?? "",
                                            subtitle: subtitle ?? "", body: body ?? "", receivedAt: Date()))
         await CreditReminders.shared.refresh()

@@ -359,7 +359,7 @@ enum EntryStore {
 
     static func commit(in context: ModelContext) throws {
         do {
-            try context.save()
+            try NoticeStore.save(context)
             CreditStore.changed(in: context, source: NoticeStore.didChange)
         } catch {
             context.rollback()

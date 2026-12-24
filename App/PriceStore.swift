@@ -142,6 +142,7 @@ final class StoredCoinPrice {
         async let ring = PriceFeed.gold(.ring, using: client)
         async let coins = PriceFeed.coins(ids, using: client)
         let (sjcReply, ringReply, coinReply) = await (sjc, ring, coins)
+        guard !BackupStore.shared.restorePending else { return }
         let gold: [GoldKind: PriceFeed] = [.sjc: sjcReply, .ring: ringReply]
         let now = Date()
         var failed = false
@@ -163,7 +164,7 @@ final class StoredCoinPrice {
                     failed = true
                 }
             }
-            if context.hasChanges { try context.save() }
+            if context.hasChanges { try NoticeStore.save(context) }
             // The SJC fallback can change at Vietnamese midnight even with unchanged quotes.
             CreditStore.changed(in: context, source: AssetStore.didChange)
         } catch {

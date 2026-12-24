@@ -180,9 +180,7 @@ enum DemoScreen: String {
 
     @MainActor
     private static func migrate(from version: Release) throws -> ModelContainer {
-        let files = FileManager.default
-        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        let folder = try BackupArchive.temporaryDirectory()
         let url = folder.appendingPathComponent("notices.store")
         let input = BankNotice(source: .techcombank, title: "+ VND 5,000", subtitle: "",
                                body: "Số dư: VND 15,000\nGiao dịch mẫu", receivedAt: Date())
@@ -256,7 +254,7 @@ enum DemoScreen: String {
         if version != .v13, assets.first(where: { $0.isAutomatic })?.amount != 15_000 {
             fatalError("Migration lost the Techcombank balance")
         }
-        try EntryDemo.checkMigration(in: context)
+        try EntryDemo.checkMigration(in: context, backupFixture: version == .v13 ? url : nil)
         return container
     }
 }

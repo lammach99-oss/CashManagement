@@ -140,12 +140,17 @@ enum SheetSyncError: LocalizedError {
         _ = try? await grace.value
     }
 
-    private func send(to target: SheetConnection) async throws {
-        debounce?.cancel()
+    private func makeClient() -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = sheetTimeout
         config.timeoutIntervalForResource = sheetTimeout
-        let client = URLSession(configuration: config)
+        return URLSession(configuration: config)
+    }
+
+    private func send(to target: SheetConnection) async throws {
+        guard !BackupStore.shared.restorePending else { throw SheetSyncError.busy }
+        debounce?.cancel()
+        let client = makeClient()
         session = client
         status = .syncing
         defer {
@@ -160,14 +165,20 @@ enum SheetSyncError: LocalizedError {
         do {
             let context = try NoticeStore.container().mainContext
             let payload = try snapshot(in: context, token: target.token)
-            let name = try await post(payload, to: target.url, using: client)
-            guard status == .syncing else { throw SheetSyncError.network }
+            let reply = try await post(payload, to: target.url, using: client)
+            guard reply.ok else { throw SheetSyncError.refused(reply.code) }
+            guard (reply.version ?? 0) >= 3 else { throw SheetSyncError.outdated }
+            guard let name = reply.spreadsheetName else { throw SheetSyncError.response }
+            guard status == .syncing, !BackupStore.shared.restorePending else { throw SheetSyncError.network }
             let date = Date()
             try SavedSheet(code: target.url.absoluteString + "#" + target.token, name: name, date: date).save()
             connection = target
             spreadsheetName = name
             lastSuccess = date
             status = .idle
+            if UIApplication.shared.applicationState == .active {
+                Task { await BackupStore.shared.backUpIfNeeded() }
+            }
         } catch {
             let failure = error as? SheetSyncError ?? .localData
             if status == .syncing {
@@ -197,20 +208,53 @@ enum SheetSyncError: LocalizedError {
     }
 
     private func save(_ context: ModelContext) throws {
-        do { try context.save() } catch {
+        do { try NoticeStore.save(context) } catch {
             context.rollback()
             throw SheetSyncError.localData
         }
     }
 
-    private struct Reply: Decodable {
+    struct BackupRequest: Encodable {
+        let action: String
+        var id: String?
+        var index: Int?
+        var bytes: Int?
+        var appVersion: String?
+        var chunk: String?
+        var token: String?
+    }
+
+    struct Reply: Decodable {
         let ok: Bool
         let version: Int?
         let code: String?
         let spreadsheetName: String?
+        let copies: [BackupCopy]?
+        let chunk: String?
     }
 
-    private func post(_ payload: SheetPayload, to url: URL, using client: URLSession) async throws -> String {
+    var backupConnection: SheetConnection? { demo ? nil : connection }
+
+    func backup(_ request: BackupRequest, on target: SheetConnection) async throws -> Reply {
+        func connected() -> Bool {
+            !demo && connection?.url == target.url && connection?.token == target.token
+                && !BackupStore.shared.restorePending
+        }
+        guard connected() else { throw BackupError.notConnected }
+        let client = makeClient()
+        defer { client.finishTasksAndInvalidate() }
+        var payload = request
+        payload.token = target.token
+        let reply = try await post(payload, to: target.url, using: client)
+        guard connected() else { throw BackupError.notConnected }
+        // Pre-action scripts reject the missing sync arrays with an unversioned data error.
+        if (reply.ok || reply.code == "data"), (reply.version ?? 0) < 3 { throw SheetSyncError.outdated }
+        if reply.code == "full" { throw BackupError.sheetFull }
+        guard reply.ok else { throw SheetSyncError.refused(reply.code) }
+        return reply
+    }
+
+    private func post(_ payload: some Encodable, to url: URL, using client: URLSession) async throws -> Reply {
         var request = URLRequest(url: url, timeoutInterval: sheetTimeout)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -226,12 +270,11 @@ enum SheetSyncError: LocalizedError {
            URL(string: location, relativeTo: response.url)?.host == "accounts.google.com" {
             throw SheetSyncError.access
         }
-        guard (200..<300).contains(response.statusCode),
-              let reply = try? JSONDecoder().decode(Reply.self, from: result.0) else { throw SheetSyncError.response }
-        guard reply.ok else { throw SheetSyncError.refused(reply.code) }
-        guard (reply.version ?? 0) >= 2 else { throw SheetSyncError.outdated }
-        guard let name = reply.spreadsheetName else { throw SheetSyncError.response }
-        return name
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .millisecondsSince1970
+        guard (200..<300).contains(response.statusCode), result.0.count <= 128 * 1024,
+              let reply = try? decoder.decode(Reply.self, from: result.0) else { throw SheetSyncError.response }
+        return reply
     }
 }
 

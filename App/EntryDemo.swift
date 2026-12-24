@@ -32,7 +32,7 @@ enum EntryDemo {
         }
     }
 
-    static func checkMigration(in context: ModelContext) throws {
+    static func checkMigration(in context: ModelContext, backupFixture: URL? = nil) throws {
         guard let card = try EntryStore.cards(in: context).first(where: { !$0.isAutomatic })
         else { fatalError("Missing manual card") }
         let category = try EntryStore.addCategory(name: "Thử", direction: .incoming, in: context)
@@ -65,6 +65,7 @@ enum EntryDemo {
         try checkCompletion(card: card, in: context)
         try checkGoldLink(in: context)
         try checkCredits(wallet: card.id, in: context)
+        if let backupFixture { try checkBackup(backupFixture, in: context) }
     }
 
     static func populateCredits(in context: ModelContext) throws {
@@ -191,6 +192,55 @@ enum EntryDemo {
               daily.day == LedgerFormat.vietnamCalendar.startOfDay(for: Date()),
               daily.debts == totals.debts, daily.lent == totals.lent, daily.assets == totals.assets
         else { fatalError("Credit or daily totals") }
+    }
+
+    private static func checkBackup(_ fixture: URL, in context: ModelContext) throws {
+        let folder = try BackupArchive.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let restored = folder.appendingPathComponent("restored.store")
+        // Keep the synchronous migration check deterministic. Only the DEBUG
+        // fixture waits for the background worker, which never uses SwiftData.
+        let group = DispatchGroup()
+        DispatchQueue.global(qos: .userInitiated).async(group: group) {
+            do {
+                let password = UUID().uuidString
+                let key = try BackupKey.derive(password)
+                let data = try BackupArchive.seal(store: fixture, key: key)
+                let raw = try BackupArchive.open(data, password: password)
+                try raw.write(to: restored, options: .completeFileProtection)
+                try BackupArchive.check(restored)
+                do {
+                    _ = try BackupArchive.open(data, password: UUID().uuidString)
+                    fatalError("Accepted wrong password")
+                } catch BackupError.password {}
+                var changed = data
+                changed[changed.count - 1] ^= 1
+                do {
+                    _ = try BackupArchive.open(changed, password: password)
+                    fatalError("Accepted damaged backup")
+                } catch BackupError.password {}
+            } catch { fatalError("Backup round trip failed") }
+        }
+        group.wait()
+        try autoreleasepool {
+            let copy = try NoticeStore.openStore(at: restored)
+            let other = copy.mainContext
+            let notices = FetchDescriptor<StoredNotice>(sortBy: [SortDescriptor(\.receivedAt)])
+            let assets = FetchDescriptor<StoredAsset>(sortBy: [SortDescriptor(\.sortOrder)])
+            let deleted = FetchDescriptor<PendingSheetDeletion>()
+            let original = try context.fetch(notices)
+            let recovered = try other.fetch(notices)
+            // SwiftData object identifiers can be local to their container.
+            guard !original.isEmpty, original.count == recovered.count,
+                  zip(original, recovered).allSatisfy({ a, b in
+                      a.syncID == b.syncID && a.receivedAt == b.receivedAt && a.title == b.title &&
+                      a.body == b.body && a.memo == b.memo && a.amount == b.amount && a.balance == b.balance
+                  }),
+                  try context.fetch(assets).map(\.name) == other.fetch(assets).map(\.name),
+                  try context.fetch(assets).map(\.amount) == other.fetch(assets).map(\.amount),
+                  try context.fetch(deleted).map(\.syncID).sorted() == other.fetch(deleted).map(\.syncID).sorted()
+            else { fatalError("Backup changed records") }
+        }
     }
 
     private static func checkGoldLink(in context: ModelContext) throws {

@@ -24,6 +24,7 @@ class Sheet {
   getMaxRows() { return this.capacity; }
   getMaxColumns() { return 26; }
   insertRowsAfter(after, count) { this.capacity += count; }
+  hideSheet() { this.isHidden = true; }
   hideColumns(column) { this.hidden = column; }
   setFrozenRows() {}
   setColumnWidth() {}
@@ -151,7 +152,7 @@ function setup(now) {
     return JSON.parse(result.text);
   }
   function sync(changes) {
-    assert.deepEqual(post(changes), { ok: true, version: 2, spreadsheetName: 'Sổ của tôi' });
+    assert.deepEqual(post(changes), { ok: true, version: 3, spreadsheetName: 'Sổ của tôi' });
   }
   return { app, book, sheet, post, sync, code, sheets };
 }
@@ -953,4 +954,77 @@ test('bad credit data or a changed layout blocks all writes', () => {
   assert.equal(post({ credits: [], notices: [notice('x')] }).code, 'creditLayout');
   assert.equal(sheet('Giao dịch').getLastRow(), 1);
   assert.equal(tab.rows[1][0], 'Minh');
+});
+
+function part(id, bytes = 3, index = 0, chunk = 'YWJj') {
+  return { action: 'save', id, bytes, appVersion: '1.4', index, chunk };
+}
+
+test('backup parts stay hidden until complete and sync leaves the owned tab alone', () => {
+  const { book, post, sheet, sync } = setup();
+  const personal = book.insertSheet('Sao lưu');
+  const first = part(randomUUID(), 33753, 0, '+'.repeat(45000));
+  assert.equal(post({ ...first, token: 'wrong' }).code, 'token');
+  assert.equal(post({ action: 'unknown' }).code, 'data');
+  assert.equal(post({ ...first, chunk: first.chunk + 'a' }).code, 'data');
+  assert.equal(post(first).ok, true);
+  const tab = sheet('Sao lưu (app)');
+  assert.ok(tab.isHidden);
+  const list = () => post({ action: 'list' }).copies;
+  const read = index => post({ action: 'read', id: first.id, index });
+  assert.deepEqual(list(), []);
+  assert.equal(read(0).ok, false);
+  assert.equal(post(part(first.id, first.bytes, 1)).ok, true);
+  assert.deepEqual(list().map(c => [c.id, c.bytes, c.appVersion]), [[first.id, 33753, '1.4']]);
+  assert.equal(read(0).chunk, first.chunk);
+  assert.equal(read(1).chunk, 'YWJj');
+  assert.equal(read(2).code, 'data');
+  assert.equal(post({ action: 'read', token: 'wrong', id: first.id, index: 1 }).code, 'token');
+  const before = JSON.stringify(tab.rows);
+  tab.name = 'Renamed';
+  sync({ notices: [notice('x')] });
+  assert.equal(JSON.stringify(tab.rows), before);
+  assert.equal(read(1).chunk, 'YWJj');
+  assert.deepEqual(personal.rows, []);
+});
+
+test('backup retention prunes incomplete copies only on completion and keeps seven newest', () => {
+  const { post, sheet } = setup();
+  const ids = Array.from({ length: 9 }, () => randomUUID());
+  for (const id of ids.slice(0, 8)) assert.ok(post(part(id)).ok);
+  const abandoned = part(randomUUID(), 33753, 0, 'a'.repeat(45000));
+  assert.ok(post(abandoned).ok);
+  const list = () => post({ action: 'list' }).copies.map(c => c.id);
+  assert.deepEqual(list(), ids.slice(1, 8).reverse());
+  assert.equal(post(part(ids[8], 3, 1)).code, 'data');
+  assert.ok(post(part(ids[8])).ok);
+  assert.deepEqual(list(), ids.slice(2).reverse());
+  assert.equal(sheet('Sao lưu').rows.length, 8);
+  assert.equal(post({ action: 'read', id: ids[1], index: 0 }).ok, false);
+  assert.equal(post({ action: 'list', token: 'wrong' }).code, 'token');
+});
+
+test('backup uses the sync lock, validates metadata and never trims on a failed write', () => {
+  const { app, post, sheet } = setup();
+  const first = part(randomUUID());
+  const lock = app.LockService.getScriptLock();
+  assert.ok(lock.tryLock());
+  try {
+    const contents = JSON.stringify(first);
+    const response = app.doPost({ postData: { contents } });
+    assert.equal(JSON.parse(response.text).code, 'busy');
+  } finally { lock.releaseLock(); }
+  for (const changed of [{ bytes: 2 ** 31 }, { bytes: -1 }, { id: '=bad' }, { appVersion: '=X' },
+                         { index: -1 }, { chunk: '=123' }, { chunk: 'ab==' }]) {
+    assert.equal(post({ ...first, ...changed }).code, 'data');
+  }
+  assert.equal(sheet('Sao lưu'), undefined);
+  assert.ok(post(first).ok);
+  const tab = sheet('Sao lưu');
+  const before = JSON.stringify(tab.rows);
+  tab.capacity = 2;
+  tab.insertRowsAfter = () => { throw new Error('capacity'); };
+  assert.equal(post(part(randomUUID())).code, 'full');
+  assert.equal(JSON.stringify(tab.rows), before);
+  assert.deepEqual(post({ action: 'list' }).copies.map(copy => copy.id), [first.id]);
 });

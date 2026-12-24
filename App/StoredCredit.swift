@@ -88,7 +88,7 @@ final class DailyTotal {
             } else {
                 context.insert(DailyTotal(day: day, totals: totals))
             }
-            try context.save()
+            try NoticeStore.save(context)
         } catch {
             context.rollback()
         }

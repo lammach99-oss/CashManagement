@@ -21,6 +21,7 @@ targets:
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: "NO"
         SWIFT_VERSION: "5.0"
         GENERATE_INFOPLIST_FILE: "YES"
+        INFOPLIST_KEY_NSFaceIDUsageDescription: "Mở khóa sổ giao dịch bằng Face ID."
         INFOPLIST_KEY_CFBundleDisplayName: Sổ giao dịch
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.finance
         INFOPLIST_KEY_UILaunchScreen_Generation: "YES"
