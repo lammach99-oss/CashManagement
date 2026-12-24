@@ -2,11 +2,15 @@
 
 Ứng dụng iPhone lưu thông báo giao dịch vào máy. Techcombank lấy số tiền và chiều giao dịch từ tiêu đề. Dạng ghi nợ `- VND 5,000` là giả định. MoMo luôn vào **Cần xem lại** cho đến khi có mẫu. Hai thông báo giống nhau trong vòng 10 phút chỉ được đánh dấu **Có thể trùng** khi đọc được số dư. Cả hai bản ghi đều được giữ.
 
+## Tài sản
+
+Chọn từng loại tài sản để nhập số tiền hiện có, cộng thêm hoặc trừ đi một khoản. Ứng dụng không tra giá thị trường. Số dư Techcombank tự cập nhật theo thông báo mới nhất của từng tài khoản. Nếu bạn nhập số dư bằng tay, ứng dụng dùng số đó cho đến khi nhận được thông báo mới có số dư. Dữ liệu chỉ lưu trên iPhone và không nằm trong bản sao lưu hệ thống.
+
 ## Tạo IPA, chụp màn hình và cài trên Windows
 
 1. Trong kho GitHub, mở **Actions → Cash Management → Run workflow**. Chọn nhánh và chọn `target` rồi chạy. Mặc định `both` tạo cả IPA và ảnh chụp màn hình. Chọn `screenshots` để chỉ chụp ảnh hoặc `ipa` để chỉ tạo IPA. Mỗi lần push hoặc mở pull request chỉ chạy kiểm thử CashCore trên Linux.
 2. Sau khi CashCore vượt qua kiểm thử, các job đã chọn chạy trên macOS với Xcode 27.2. Tải kết quả trong mục **Artifacts** của lần chạy (lưu 14 ngày).
-   - **CashManagement-screenshots** gồm 11 ảnh PNG tiếng Việt với dữ liệu giả trên trình mô phỏng iPhone, ở chế độ sáng, tối và cỡ chữ lớn trợ năng. Nếu job bị lỗi, bạn vẫn có thể tải những ảnh đã chụp được.
+   - **CashManagement-screenshots** gồm 20 ảnh PNG tiếng Việt với dữ liệu giả trên trình mô phỏng iPhone, ở chế độ sáng, tối và cỡ chữ lớn trợ năng. Nếu job bị lỗi, bạn vẫn có thể tải những ảnh đã chụp được.
    - **CashManagement-unsigned** chứa bản Release chưa ký. Giải nén ZIP để lấy `CashManagement-unsigned.ipa`.
 3. Kết nối iPhone với Windows, tin cậy máy tính, rồi mở Sideloadly. Chọn iPhone, kéo IPA vào, nhập Apple ID của bạn và chọn **Start**. IPA cần được ký trước khi chạy.
 4. Nếu iOS yêu cầu, tin cậy hồ sơ nhà phát triển trong **Cài đặt → Cài đặt chung → VPN & Quản lý thiết bị** và bật **Chế độ nhà phát triển**. Mở **Sổ giao dịch** một lần.

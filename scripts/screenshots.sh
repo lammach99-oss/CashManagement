@@ -63,9 +63,9 @@ capture() {
 xcrun simctl ui "$udid" appearance light
 xcrun simctl ui "$udid" content_size large
 launch list 10
-for screen in list detail review duplicate empty guide; do capture "$screen" light; done
+for screen in wallet entry walletEmpty manyAssets list detail review duplicate empty guide migrate; do capture "$screen" light; done
 xcrun simctl ui "$udid" appearance dark
-for screen in list detail empty; do capture "$screen" dark; done
+for screen in wallet entry walletEmpty list detail; do capture "$screen" dark; done
 xcrun simctl ui "$udid" appearance light
 xcrun simctl ui "$udid" content_size accessibility-large
-for screen in list detail; do capture "$screen" light-accessibility-large; done
+for screen in wallet entry list detail; do capture "$screen" light-accessibility-large; done
