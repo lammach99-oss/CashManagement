@@ -86,3 +86,85 @@ struct TactilePressStyle: ButtonStyle {
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
+
+struct WalletSegmentedControl<Option: Hashable>: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    let options: [Option]
+    let selection: Option
+    let title: (Option) -> String
+    let onSelect: (Option) -> Void
+
+    var body: some View {
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(spacing: 4) {
+                    buttons
+                }
+            } else {
+                HStack(spacing: 4) {
+                    buttons
+                }
+            }
+        }
+        .padding(4)
+        .background(
+            LedgerColors.segmentTrack,
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+        )
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        ForEach(options, id: \.self) { option in
+            let isSelected = selection == option
+            Button {
+                onSelect(option)
+            } label: {
+                Text(title(option))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(isSelected ? LedgerColors.onAccent : .primary)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                    .minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 6)
+                    .background {
+                        if isSelected {
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .fill(LedgerColors.accent)
+                        }
+                    }
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+        }
+    }
+}
+
+struct GuideStepRow: View {
+    @ScaledMetric(relativeTo: .footnote) private var badgeSize: CGFloat = 24
+    let number: Int
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text(verbatim: "\(number)")
+                .font(.footnote.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(LedgerColors.accent)
+                .frame(width: badgeSize, height: badgeSize)
+                .background(LedgerColors.accent.opacity(0.12), in: Circle())
+                .accessibilityHidden(true)
+
+            Text(text)
+                .font(.body)
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Bước \(number): \(text)")
+    }
+}

@@ -76,7 +76,9 @@ struct TransactionsView: View {
                 }
                 Button("Hủy", role: .cancel) {}
             } message: { _ in
-                Text("Thông báo gốc và kết quả phân tích sẽ bị xóa khỏi iPhone.")
+                Text(SheetSync.shared.status != .disconnected
+                     ? "Thông báo gốc và kết quả phân tích sẽ bị xóa khỏi iPhone và cập nhật trong Google Sheet."
+                     : "Thông báo gốc và kết quả phân tích sẽ bị xóa khỏi iPhone.")
             }
             .alert("Lỗi dữ liệu", isPresented: hasError) {
                 Button("Đóng", role: .cancel) {}
@@ -281,10 +283,7 @@ struct TransactionsView: View {
     private func reload() {
         referenceNow = Date()
         do {
-            let fetched = try context.fetch(FetchDescriptor<StoredNotice>(
-                sortBy: [SortDescriptor(\.receivedAt, order: .reverse)]
-            ))
-            snapshots = fetched.map(NoticeSnapshot.init)
+            snapshots = try NoticeSnapshotQueries.fetchAll(in: context)
             resetSelectionIfEmpty()
         } catch {
             errorMessage = "Không đọc được danh sách thông báo."
@@ -292,16 +291,8 @@ struct TransactionsView: View {
     }
 
     @MainActor
-    private func fetchRecord(id: PersistentIdentifier) throws -> StoredNotice? {
-        let all = try context.fetch(FetchDescriptor<StoredNotice>())
-        return all.first { $0.persistentModelID == id }
-    }
-
-    @MainActor
     private func deleteNotice(id: PersistentIdentifier) throws {
-        if let record = try fetchRecord(id: id) {
-            try NoticeStore.delete(record, in: context)
-        }
+        try NoticeSnapshotQueries.delete(id: id, in: context)
         snapshots.removeAll { $0.id == id }
         resetSelectionIfEmpty()
     }
@@ -315,10 +306,7 @@ struct TransactionsView: View {
 
     @MainActor
     private func reprocessNotice(id: PersistentIdentifier) throws {
-        guard let record = try fetchRecord(id: id) else {
-            throw NoticeError.resultSave
-        }
-        try NoticeStore.process(record, in: context)
+        try NoticeSnapshotQueries.reprocess(id: id, in: context)
         reload()
     }
 
@@ -463,161 +451,5 @@ private struct MonthSummaryRow: View {
             .font(amountFont)
             .foregroundStyle(amountColor)
             .layoutPriority(1)
-    }
-}
-
-private struct TransactionRow: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @ScaledMetric(relativeTo: .body) private var badgeSize: CGFloat = 36
-    @ScaledMetric(relativeTo: .body) private var minimumMemoWidth: CGFloat = 80
-
-    let snapshot: NoticeSnapshot
-    let calendar: Calendar
-
-    var body: some View {
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                stacked
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) {
-                        leadingBadge
-                        // Measure the space needed for a column, independent of memo length.
-                        textColumn
-                            .frame(minWidth: minimumMemoWidth, idealWidth: minimumMemoWidth, alignment: .leading)
-                        Spacer(minLength: 8)
-                        if let amountText {
-                            amountView(amountText)
-                        }
-                    }
-                    stacked
-                }
-            }
-        }
-        .alignmentGuide(.listRowSeparatorLeading) { [badgeSize] in $0[.leading] + badgeSize + 12 }
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(voiceOverLabel)
-    }
-
-    private var stacked: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 12) {
-                leadingBadge
-                textColumn
-            }
-            if let amountText {
-                amountView(amountText)
-            }
-        }
-    }
-
-    private var leadingBadge: some View {
-        Image(systemName: badgeSymbol)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(badgeForeground)
-            .frame(width: badgeSize, height: badgeSize)
-            .background(badgeFill, in: Circle())
-            .accessibilityHidden(true)
-    }
-
-    private var textColumn: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(verbatim: snapshot.rowTitle)
-                .font(.body)
-                .foregroundStyle(.primary)
-                .lineLimit(2)
-
-            Text(verbatim: "\(snapshot.sourceName) · \(LedgerFormat.time(snapshot.receivedAt, calendar: calendar))")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-
-            if snapshot.needsReview {
-                status("Cần xem lại", symbol: "exclamationmark.circle")
-            }
-
-            if snapshot.possibleDuplicate {
-                status("Có thể trùng", symbol: "doc.on.doc")
-            }
-        }
-    }
-
-    private func status(_ title: String, symbol: String) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: symbol)
-            Text(title)
-        }
-        .font(.footnote)
-        .foregroundStyle(LedgerColors.attention)
-    }
-
-    private func amountView(_ text: String) -> some View {
-        let color: Color = snapshot.direction == .incoming ? LedgerColors.moneyIn : .primary
-        return AmountText(value: text)
-            .font(.body.weight(.semibold))
-            .foregroundStyle(snapshot.possibleDuplicate ? .secondary : color)
-            .layoutPriority(1)
-    }
-
-    private var amountText: String? {
-        guard let amount = snapshot.amount, let direction = snapshot.direction else {
-            return nil
-        }
-        return LedgerFormat.signedAmount(amount, direction: direction)
-    }
-
-    private var badgeSymbol: String {
-        if snapshot.needsReview {
-            return "exclamationmark"
-        }
-        switch snapshot.direction {
-        case .incoming: return "arrow.down.left"
-        case .outgoing: return "arrow.up.right"
-        case nil: return "exclamationmark"
-        }
-    }
-
-    private var badgeForeground: Color {
-        if snapshot.needsReview {
-            return LedgerColors.attention
-        }
-        switch snapshot.direction {
-        case .incoming: return LedgerColors.moneyIn
-        case .outgoing: return .primary
-        case nil: return LedgerColors.attention
-        }
-    }
-
-    private var badgeFill: Color {
-        if snapshot.needsReview {
-            return LedgerColors.attention.opacity(0.14)
-        }
-        switch snapshot.direction {
-        case .incoming: return LedgerColors.moneyIn.opacity(0.14)
-        case .outgoing: return LedgerColors.neutralBadgeFill
-        case nil: return LedgerColors.attention.opacity(0.14)
-        }
-    }
-
-    private var voiceOverLabel: String {
-        var parts: [String] = []
-        if let amountText, let direction = snapshot.direction {
-            parts.append(direction == .incoming ? "Tiền vào" : "Tiền ra")
-            parts.append(amountText)
-            if let memo = snapshot.singleLineMemo {
-                parts.append(memo)
-            }
-        } else {
-            parts.append(snapshot.rowTitle)
-        }
-        parts.append("\(snapshot.sourceName) lúc \(LedgerFormat.time(snapshot.receivedAt, calendar: calendar))")
-        if snapshot.needsReview {
-            parts.append("cần xem lại")
-        }
-        if snapshot.possibleDuplicate {
-            parts.append("có thể trùng")
-        }
-        return parts.joined(separator: ", ") + "."
     }
 }

@@ -93,7 +93,11 @@ struct AmountEntrySheet: View {
                             validationError: validationError
                         )
 
-                        EntryModeSegmentedControl(selection: mode) { newMode in
+                        WalletSegmentedControl(
+                            options: EntryMode.allCases,
+                            selection: mode,
+                            title: Self.modeTitle
+                        ) { newMode in
                             guard newMode != mode else { return }
                             mode = newMode
                             entry = AmountEntry()
@@ -173,7 +177,9 @@ struct AmountEntrySheet: View {
                 }
                 Button("Hủy", role: .cancel) {}
             } message: {
-                Text("Số tiền của danh mục này sẽ bị xóa khỏi iPhone.")
+                Text(SheetSync.shared.status != .disconnected
+                     ? "Danh mục này sẽ bị xóa khỏi iPhone và cập nhật trong Google Sheet."
+                     : "Số tiền của danh mục này sẽ bị xóa khỏi iPhone.")
             }
         }
         .alert("Lỗi dữ liệu", isPresented: hasError) {
@@ -240,6 +246,14 @@ struct AmountEntrySheet: View {
     private func presentError(_ message: String) {
         Task { @MainActor in
             errorMessage = message
+        }
+    }
+
+    private static func modeTitle(for mode: EntryMode) -> String {
+        switch mode {
+        case .set: return "Đặt số mới"
+        case .add: return "Thêm"
+        case .subtract: return "Bớt"
         }
     }
 }
@@ -315,68 +329,6 @@ private struct AmountNoteCard: View {
                 .monospacedDigit()
                 .foregroundStyle(LedgerColors.onNote)
                 .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-}
-
-private struct EntryModeSegmentedControl: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    let selection: EntryMode
-    let onSelect: (EntryMode) -> Void
-
-    var body: some View {
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(spacing: 4) {
-                    buttons
-                }
-            } else {
-                HStack(spacing: 4) {
-                    buttons
-                }
-            }
-        }
-        .padding(4)
-        .background(
-            LedgerColors.segmentTrack,
-            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-        )
-    }
-
-    @ViewBuilder
-    private var buttons: some View {
-        ForEach(EntryMode.allCases, id: \.self) { mode in
-            let isSelected = selection == mode
-            Button {
-                onSelect(mode)
-            } label: {
-                Text(Self.title(for: mode))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(isSelected ? LedgerColors.onAccent : .primary)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                    .minimumScaleFactor(0.8)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .padding(.horizontal, 6)
-                    .background {
-                        if isSelected {
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .fill(LedgerColors.accent)
-                        }
-                    }
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(isSelected ? .isSelected : [])
-        }
-    }
-
-    private static func title(for mode: EntryMode) -> String {
-        switch mode {
-        case .set: return "Đặt số mới"
-        case .add: return "Thêm"
-        case .subtract: return "Bớt"
         }
     }
 }

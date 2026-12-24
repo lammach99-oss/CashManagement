@@ -8,6 +8,8 @@ enum LedgerColors {
     static let onAccent = Color(uiColor: .systemBackground)
     static let moneyIn = Color("MoneyIn")
     static let attention = Color("Attention")
+    static let chartIn = Color("ChartIn")
+    static let chartOut = Color("ChartOut")
 
     static let canvas = Color("Canvas")
     static let surface = Color("Surface")
@@ -83,11 +85,175 @@ enum LedgerFormat {
         return value.formatted(.number.locale(locale)) + currencySuffix
     }
 
+    static func netAmount(_ value: Int64) -> String {
+        if value > 0 {
+            return "+" + value.formatted(.number.locale(locale)) + currencySuffix
+        }
+        if value < 0 {
+            return minusSign + value.magnitude.formatted(.number.locale(locale)) + currencySuffix
+        }
+        return "0" + currencySuffix
+    }
+
+    static func shortAxisAmount(_ value: Double) -> String {
+        let amount = abs(value)
+        if amount < 1 { return "0" }
+        let units: [(threshold: Double, suffix: String)] = [
+            (1_000_000_000, "Tỷ"),
+            (1_000_000, "Tr"),
+            (1_000, "N")
+        ]
+        for (index, unit) in units.enumerated() {
+            if amount >= unit.threshold {
+                let scaled = (amount / unit.threshold * 10).rounded() / 10
+                if scaled >= 1_000, index > 0 {
+                    let larger = units[index - 1]
+                    let promoted = (amount / larger.threshold * 10).rounded() / 10
+                    return "\(axisNumber(promoted)) \(larger.suffix)"
+                }
+                return "\(axisNumber(scaled)) \(unit.suffix)"
+            }
+        }
+        return Int64(amount.rounded()).formatted(.number.locale(locale))
+    }
+
+    private static func axisNumber(_ value: Double) -> String {
+        value.formatted(.number.locale(locale).precision(.fractionLength(0...1)))
+    }
+
     static func monthTitle(_ date: Date, calendar: Calendar) -> String {
         let components = calendar.dateComponents([.month, .year], from: date)
         let month = components.month ?? 1
         let year = components.year ?? 0
         return "Tháng \(month), \(year)"
+    }
+
+    static func periodTitle(_ start: Date, period: ReportPeriod, calendar: Calendar) -> String {
+        let components = calendar.dateComponents([.month, .year], from: start)
+        let month = components.month ?? 1
+        let year = components.year ?? 0
+        switch period {
+        case .month:
+            return "Tháng \(month), \(year)"
+        case .quarter:
+            let quarter = (month - 1) / 3 + 1
+            return "Quý \(quarter), \(year)"
+        case .year:
+            return "Năm \(year)"
+        }
+    }
+
+    static func spendingComparison(
+        outgoing: Int64,
+        previousOutgoing: Int64,
+        previousStart: Date,
+        currentStart: Date,
+        period: ReportPeriod,
+        isRunningPeriod: Bool,
+        calendar: Calendar
+    ) -> String {
+        let previousName = previousPeriodName(
+            previousStart,
+            relativeTo: currentStart,
+            period: period,
+            calendar: calendar
+        )
+        let suffix = isRunningPeriod ? ", tính đến hôm nay." : "."
+        if outgoing > previousOutgoing {
+            let diff = outgoing - previousOutgoing
+            return "Chi nhiều hơn \(previousName) là \(unsignedAmount(diff))\(suffix)"
+        }
+        if outgoing < previousOutgoing {
+            let diff = previousOutgoing - outgoing
+            return "Chi ít hơn \(previousName) là \(unsignedAmount(diff))\(suffix)"
+        }
+        return "Chi bằng \(previousName)\(suffix)"
+    }
+
+    private static func previousPeriodName(
+        _ previousStart: Date,
+        relativeTo currentStart: Date,
+        period: ReportPeriod,
+        calendar: Calendar
+    ) -> String {
+        let prev = calendar.dateComponents([.month, .year], from: previousStart)
+        let currentYear = calendar.component(.year, from: currentStart)
+        let month = prev.month ?? 1
+        let year = prev.year ?? currentYear
+        switch period {
+        case .month:
+            return year == currentYear ? "tháng \(month)" : "tháng \(month), \(year)"
+        case .quarter:
+            let quarter = (month - 1) / 3 + 1
+            return year == currentYear ? "quý \(quarter)" : "quý \(quarter), \(year)"
+        case .year:
+            return "năm \(year)"
+        }
+    }
+
+    static func bucketAxisLabel(_ bucket: ReportBucket, period: ReportPeriod, calendar: Calendar) -> String {
+        switch period {
+        case .month:
+            let range = bucketDayRange(bucket, calendar: calendar)
+            return range.start == range.end ? "\(range.start)" : "\(range.start)\u{2013}\(range.end)"
+        case .quarter, .year:
+            let month = calendar.component(.month, from: bucket.start)
+            return "T\(month)"
+        }
+    }
+
+    static func bucketRowName(_ bucket: ReportBucket, period: ReportPeriod, calendar: Calendar) -> String {
+        switch period {
+        case .month:
+            let range = bucketDayRange(bucket, calendar: calendar)
+            return range.start == range.end
+                ? "Ngày \(range.start)"
+                : "Ngày \(range.start)\u{2013}\(range.end)"
+        case .quarter, .year:
+            let month = calendar.component(.month, from: bucket.start)
+            return "Tháng \(month)"
+        }
+    }
+
+    static func bucketAccessibilityLabel(_ bucket: ReportBucket, period: ReportPeriod, calendar: Calendar) -> String {
+        let title: String
+        switch period {
+        case .month:
+            let range = bucketDayRange(bucket, calendar: calendar)
+            title = range.start == range.end
+                ? "Ngày \(range.start)"
+                : "Ngày \(range.start) đến \(range.end)"
+        case .quarter, .year:
+            let month = calendar.component(.month, from: bucket.start)
+            title = "Tháng \(month)"
+        }
+        return "\(title), tiền vào \(unsignedAmount(bucket.incoming)), tiền ra \(unsignedAmount(bucket.outgoing))"
+    }
+
+    private static func bucketDayRange(_ bucket: ReportBucket, calendar: Calendar) -> (start: Int, end: Int) {
+        let startDay = calendar.component(.day, from: bucket.start)
+        let lastIncluded = calendar.date(byAdding: .day, value: -1, to: bucket.end) ?? bucket.start
+        let endDay = max(startDay, calendar.component(.day, from: lastIncluded))
+        return (startDay, endDay)
+    }
+
+    static func shortDate(_ date: Date, calendar: Calendar) -> String {
+        let components = calendar.dateComponents([.day, .month], from: date)
+        let day = components.day ?? 1
+        let month = components.month ?? 1
+        return "\(day) tháng \(month)"
+    }
+
+    static func lastSyncDateTime(_ date: Date, now: Date, calendar: Calendar) -> String {
+        if calendar.isDate(date, inSameDayAs: now) {
+            return "hôm nay lúc \(time(date, calendar: calendar))"
+        }
+        let todayStart = calendar.startOfDay(for: now)
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: todayStart),
+           calendar.isDate(date, inSameDayAs: yesterday) {
+            return "hôm qua lúc \(time(date, calendar: calendar))"
+        }
+        return detailDateTime(date, calendar: calendar)
     }
 
     static func dayHeader(_ day: Date, now: Date, calendar: Calendar) -> String {

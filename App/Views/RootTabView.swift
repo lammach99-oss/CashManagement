@@ -3,6 +3,7 @@ import SwiftUI
 enum AppTab: Hashable {
     case wallet
     case transactions
+    case report
 }
 
 struct RootTabView: View {
@@ -17,6 +18,10 @@ struct RootTabView: View {
             Tab("Giao dịch", systemImage: "arrow.up.arrow.down", value: AppTab.transactions) {
                 TransactionsView()
             }
+
+            Tab("Báo cáo", systemImage: "chart.bar.fill", value: AppTab.report) {
+                ReportView()
+            }
         }
     }
 
@@ -26,6 +31,8 @@ struct RootTabView: View {
         switch screen {
         case .wallet, .entry, .walletEmpty, .manyAssets:
             return .wallet
+        case .report, .reportQuarter, .reportYear, .sheetOff, .sheetOn:
+            return .report
         default:
             return .transactions
         }
