@@ -48,6 +48,10 @@ struct NoticeSnapshot: Identifiable, Hashable {
         amount != nil && direction != nil
     }
 
+    var isCounted: Bool {
+        !needsReview && !possibleDuplicate && isParsed
+    }
+
     var trimmedMemo: String? {
         guard let memo else { return nil }
         let trimmed = memo.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -136,5 +140,33 @@ enum LedgerFilter: String, CaseIterable, Identifiable {
         case .needsAttention:
             return snapshot.needsAttention
         }
+    }
+}
+
+@MainActor
+enum NoticeSnapshotQueries {
+    static func fetchAll(in context: ModelContext) throws -> [NoticeSnapshot] {
+        let fetched = try context.fetch(FetchDescriptor<StoredNotice>(
+            sortBy: [SortDescriptor(\.receivedAt, order: .reverse)]
+        ))
+        return fetched.map(NoticeSnapshot.init)
+    }
+
+    static func fetchRecord(id: PersistentIdentifier, in context: ModelContext) throws -> StoredNotice? {
+        let all = try context.fetch(FetchDescriptor<StoredNotice>())
+        return all.first { $0.persistentModelID == id }
+    }
+
+    static func delete(id: PersistentIdentifier, in context: ModelContext) throws {
+        if let record = try fetchRecord(id: id, in: context) {
+            try NoticeStore.delete(record, in: context)
+        }
+    }
+
+    static func reprocess(id: PersistentIdentifier, in context: ModelContext) throws {
+        guard let record = try fetchRecord(id: id, in: context) else {
+            throw NoticeError.resultSave
+        }
+        try NoticeStore.process(record, in: context)
     }
 }

@@ -1,0 +1,520 @@
+import CashCore
+import Combine
+import SwiftData
+import SwiftUI
+import UIKit
+
+struct ReportView: View {
+    @Environment(\.modelContext) private var context
+    @Environment(\.scenePhase) private var scenePhase
+
+    @State private var snapshots: [NoticeSnapshot] = []
+    @State private var navigationPath: [NoticeSnapshot] = []
+    @State private var referenceNow = Date()
+    @State private var period: ReportPeriod = Self.initialPeriod()
+    @State private var periodStart: Date?
+    @State private var showingSheetSync = false
+    @State private var errorMessage: String?
+    #if DEBUG
+    @State private var didApplyDemoScreen = false
+    #endif
+
+    private var sheetSync: SheetSync { SheetSync.shared }
+
+    private var hasError: Binding<Bool> {
+        Binding(
+            get: { errorMessage != nil },
+            set: { if !$0 { errorMessage = nil } }
+        )
+    }
+
+    var body: some View {
+        let calendar = LedgerFormat.calendar
+        let currentStart = Report.start(of: period, containing: referenceNow, calendar: calendar)
+        let oldestDate = snapshots.map(\.receivedAt).min()
+        let earliestStart = oldestDate.map {
+            min(Report.start(of: period, containing: $0, calendar: calendar), currentStart)
+        } ?? currentStart
+        let effectiveStart = resolvedStart(
+            earliestStart: earliestStart,
+            currentStart: currentStart,
+            calendar: calendar
+        )
+        let isRunningPeriod = effectiveStart == currentStart
+        let ledgerItems = snapshots.map(\.ledgerItem)
+        let report = Report.make(ledgerItems, period: period, start: effectiveStart, calendar: calendar)
+        let hasCountedItems = snapshots.contains {
+            $0.isCounted && $0.receivedAt >= report.start && $0.receivedAt < report.end
+        }
+        let snapshotsByID = Dictionary(uniqueKeysWithValues: snapshots.map { ($0.id, $0) })
+        let topExpenses = Report.largestOutgoing(
+            ledgerItems,
+            from: report.start,
+            to: report.end,
+            limit: 5
+        ).compactMap { snapshotsByID[$0] }
+        let previousStart = Report.shift(effectiveStart, by: -1, period: period, calendar: calendar)
+        let currentMonthStart = Report.start(of: .month, containing: referenceNow, calendar: calendar)
+        let earliestMonthStart = oldestDate.map {
+            min(Report.start(of: .month, containing: $0, calendar: calendar), currentMonthStart)
+        } ?? currentMonthStart
+
+        NavigationStack(path: $navigationPath) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    WalletSegmentedControl(
+                        options: ReportPeriod.allCases,
+                        selection: period,
+                        title: Self.periodTitle
+                    ) { newPeriod in
+                        selectPeriod(newPeriod, from: effectiveStart, calendar: calendar)
+                    }
+
+                    ReportPeriodRow(
+                        title: LedgerFormat.periodTitle(effectiveStart, period: period, calendar: calendar),
+                        period: period,
+                        canGoPrevious: effectiveStart > earliestStart,
+                        canGoNext: effectiveStart < currentStart,
+                        onPrevious: {
+                            let previous = Report.shift(effectiveStart, by: -1, period: period, calendar: calendar)
+                            periodStart = max(previous, earliestStart)
+                        },
+                        onNext: {
+                            let next = Report.shift(effectiveStart, by: 1, period: period, calendar: calendar)
+                            periodStart = next >= currentStart ? nil : next
+                        }
+                    )
+
+                    ReportPocketCard(
+                        report: report,
+                        period: period,
+                        effectiveStart: effectiveStart,
+                        previousStart: previousStart,
+                        isRunningPeriod: isRunningPeriod,
+                        calendar: calendar
+                    )
+
+                    if hasCountedItems {
+                        ReportChartCard(
+                            buckets: report.buckets,
+                            period: period,
+                            calendar: calendar,
+                            chartKey: "\(period.rawValue)-\(effectiveStart.timeIntervalSinceReferenceDate)"
+                        )
+
+                        ReportTableCard(
+                            buckets: report.buckets,
+                            period: period,
+                            calendar: calendar,
+                            canSelectBucket: { bucket in
+                                bucket.start >= earliestMonthStart && bucket.start <= currentMonthStart
+                            },
+                            onSelectBucket: { bucket in
+                                openMonth(bucket, currentMonthStart: currentMonthStart, calendar: calendar)
+                            }
+                        )
+
+                        if !topExpenses.isEmpty {
+                            ReportTopExpensesCard(
+                                snapshots: topExpenses,
+                                calendar: calendar
+                            )
+                        }
+                    } else {
+                        Text("Không có giao dịch trong kỳ này.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 32)
+                            .background(
+                                LedgerColors.surface,
+                                in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            )
+                    }
+
+                    if let footer = LedgerFormat.exclusionFooter(
+                        reviewCount: report.reviewCount,
+                        duplicateCount: report.duplicateCount
+                    ) {
+                        Text(footer)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 4)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
+            }
+            .background(LedgerColors.canvas.ignoresSafeArea())
+            .navigationTitle("Báo cáo")
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    sheetToolbarButton
+                }
+            }
+            .navigationDestination(for: NoticeSnapshot.self) { initial in
+                TransactionDetailView(
+                    initialSnapshot: initial,
+                    latestSnapshot: snapshots.first { $0.id == initial.id },
+                    calendar: calendar,
+                    onReprocess: reprocessNotice,
+                    onDelete: deleteNotice
+                )
+            }
+            .sheet(isPresented: $showingSheetSync) {
+                GoogleSheetView()
+            }
+            .alert("Lỗi dữ liệu", isPresented: hasError) {
+                Button("Đóng", role: .cancel) {}
+            } message: {
+                Text(errorMessage ?? "")
+            }
+        }
+        .onAppear {
+            reload()
+            #if DEBUG
+            applyDemoScreenIfNeeded()
+            #endif
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                reload()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NoticeStore.didChange)) { _ in
+            reload()
+        }
+        .onReceive(Publishers.Merge3(
+            NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange),
+            NotificationCenter.default.publisher(for: .NSCalendarDayChanged),
+            NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
+        ).receive(on: DispatchQueue.main)) { _ in
+            referenceNow = Date()
+        }
+    }
+
+    private var sheetToolbarButton: some View {
+        let isFailed: Bool
+        if case .failed = sheetSync.status {
+            isFailed = true
+        } else {
+            isFailed = false
+        }
+        return Button {
+            showingSheetSync = true
+        } label: {
+            Image(systemName: "tablecells")
+                .overlay(alignment: .topTrailing) {
+                    if isFailed {
+                        Circle()
+                            .fill(LedgerColors.attention)
+                            .frame(width: 8, height: 8)
+                            .offset(x: 2, y: -2)
+                            .accessibilityHidden(true)
+                    }
+                }
+        }
+        .accessibilityLabel("Google Sheet")
+        .accessibilityValue(isFailed ? "Lỗi đồng bộ" : "")
+    }
+
+    private func resolvedStart(
+        earliestStart: Date,
+        currentStart: Date,
+        calendar: Calendar
+    ) -> Date {
+        guard let periodStart else { return currentStart }
+        let normalized = Report.start(of: period, containing: periodStart, calendar: calendar)
+        if normalized >= currentStart { return currentStart }
+        if normalized < earliestStart { return earliestStart }
+        return normalized
+    }
+
+    private func selectPeriod(_ newPeriod: ReportPeriod, from effectiveStart: Date, calendar: Calendar) {
+        guard newPeriod != period else { return }
+        let shownEnd = Report.shift(effectiveStart, by: 1, period: period, calendar: calendar)
+        let newCurrentStart = Report.start(of: newPeriod, containing: referenceNow, calendar: calendar)
+        let candidate = Report.start(of: newPeriod, containing: effectiveStart, calendar: calendar)
+        let candidateEnd = Report.shift(candidate, by: 1, period: newPeriod, calendar: calendar)
+        let includesCurrent =
+            (effectiveStart <= newCurrentStart && newCurrentStart < shownEnd) ||
+            (candidate <= newCurrentStart && newCurrentStart < candidateEnd)
+        period = newPeriod
+        periodStart = includesCurrent ? nil : candidate
+    }
+
+    private func openMonth(_ bucket: ReportBucket, currentMonthStart: Date, calendar: Calendar) {
+        let target = Report.start(of: .month, containing: bucket.start, calendar: calendar)
+        period = .month
+        periodStart = target >= currentMonthStart ? nil : target
+    }
+
+    @MainActor
+    private func reload() {
+        referenceNow = Date()
+        do {
+            snapshots = try NoticeSnapshotQueries.fetchAll(in: context)
+        } catch {
+            errorMessage = "Không đọc được danh sách thông báo."
+        }
+    }
+
+    @MainActor
+    private func deleteNotice(id: PersistentIdentifier) throws {
+        try NoticeSnapshotQueries.delete(id: id, in: context)
+        snapshots.removeAll { $0.id == id }
+    }
+
+    @MainActor
+    private func reprocessNotice(id: PersistentIdentifier) throws {
+        try NoticeSnapshotQueries.reprocess(id: id, in: context)
+        reload()
+    }
+
+    private static func periodTitle(for period: ReportPeriod) -> String {
+        switch period {
+        case .month: return "Tháng"
+        case .quarter: return "Quý"
+        case .year: return "Năm"
+        }
+    }
+
+    private static func initialPeriod() -> ReportPeriod {
+        #if DEBUG
+        switch DemoScreen.current {
+        case .reportQuarter: return .quarter
+        case .reportYear: return .year
+        default: return .month
+        }
+        #else
+        return .month
+        #endif
+    }
+
+    #if DEBUG
+    @MainActor
+    private func applyDemoScreenIfNeeded() {
+        guard !didApplyDemoScreen, let screen = DemoScreen.current else { return }
+        didApplyDemoScreen = true
+        switch screen {
+        case .report:
+            period = .month
+        case .reportQuarter:
+            period = .quarter
+        case .reportYear:
+            period = .year
+        case .sheetOff, .sheetOn:
+            showingSheetSync = true
+        default:
+            break
+        }
+    }
+    #endif
+}
+
+private struct ReportPeriodRow: View {
+    let title: String
+    let period: ReportPeriod
+    let canGoPrevious: Bool
+    let canGoNext: Bool
+    let onPrevious: () -> Void
+    let onNext: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: onPrevious) {
+                Image(systemName: "chevron.left")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(canGoPrevious ? Color.primary : Color.secondary.opacity(0.35))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canGoPrevious)
+            .accessibilityLabel(previousLabel)
+
+            Text(verbatim: title)
+                .font(.headline)
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity)
+                .accessibilityAddTraits(.isHeader)
+
+            Button(action: onNext) {
+                Image(systemName: "chevron.right")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(canGoNext ? Color.primary : Color.secondary.opacity(0.35))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canGoNext)
+            .accessibilityLabel(nextLabel)
+        }
+        .padding(.vertical, -4)
+    }
+
+    private var previousLabel: String {
+        switch period {
+        case .month: return "Tháng trước"
+        case .quarter: return "Quý trước"
+        case .year: return "Năm trước"
+        }
+    }
+
+    private var nextLabel: String {
+        switch period {
+        case .month: return "Tháng sau"
+        case .quarter: return "Quý sau"
+        case .year: return "Năm sau"
+        }
+    }
+}
+
+private struct ReportPocketCard: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let report: CashFlowReport
+    let period: ReportPeriod
+    let effectiveStart: Date
+    let previousStart: Date
+    let isRunningPeriod: Bool
+    let calendar: Calendar
+
+    var body: some View {
+        PocketContainer(showsShadow: false, horizontalPadding: 20, verticalPadding: 22) {
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Chênh lệch")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(LedgerColors.pocketSecondary)
+
+                    AmountText(value: LedgerFormat.netAmount(report.net))
+                        .font(WalletTypography.amount(.largeTitle))
+                        .foregroundStyle(LedgerColors.onPocket)
+                        .contentTransition(reduceMotion ? .identity : .numericText())
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: report.net)
+                }
+                .accessibilityElement(children: .combine)
+
+                flowFigures
+                    .padding(.top, 18)
+
+                if let previousOutgoing = report.previousOutgoing {
+                    Text(verbatim: LedgerFormat.spendingComparison(
+                        outgoing: report.outgoing,
+                        previousOutgoing: previousOutgoing,
+                        previousStart: previousStart,
+                        currentStart: effectiveStart,
+                        period: period,
+                        isRunningPeriod: isRunningPeriod,
+                        calendar: calendar
+                    ))
+                    .font(.footnote)
+                    .foregroundStyle(LedgerColors.pocketSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 14)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var flowFigures: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 12) {
+                incomingColumn
+                outgoingColumn
+            }
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 16) {
+                    incomingColumn
+                    Spacer(minLength: 12)
+                    outgoingColumn
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    incomingColumn
+                    outgoingColumn
+                }
+            }
+        }
+    }
+
+    private var incomingColumn: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Tiền vào")
+                .font(.footnote)
+                .foregroundStyle(LedgerColors.pocketSecondary)
+            AmountText(value: LedgerFormat.unsignedAmount(report.incoming))
+                .font(.headline)
+                .foregroundStyle(report.incoming > 0 ? LedgerColors.pocketMoneyIn : LedgerColors.pocketSecondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var outgoingColumn: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Tiền ra")
+                .font(.footnote)
+                .foregroundStyle(LedgerColors.pocketSecondary)
+            AmountText(value: LedgerFormat.unsignedAmount(report.outgoing))
+                .font(.headline)
+                .foregroundStyle(LedgerColors.onPocket)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct ReportTopExpensesCard: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .body) private var badgeSize: CGFloat = 36
+
+    let snapshots: [NoticeSnapshot]
+    let calendar: Calendar
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Khoản chi lớn nhất")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+                .accessibilityAddTraits(.isHeader)
+
+            VStack(spacing: 0) {
+                ForEach(Array(snapshots.enumerated()), id: \.element.id) { index, snapshot in
+                    NavigationLink(value: snapshot) {
+                        HStack(spacing: 8) {
+                            TransactionRow(snapshot: snapshot, calendar: calendar, showsDate: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if index < snapshots.count - 1 {
+                        Divider()
+                            .padding(.leading, dynamicTypeSize.isAccessibilitySize ? 16 : 16 + badgeSize + 12)
+                    }
+                }
+            }
+            .background(
+                LedgerColors.surface,
+                in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+            )
+        }
+    }
+}

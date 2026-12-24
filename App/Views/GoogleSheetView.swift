@@ -1,0 +1,348 @@
+import Combine
+import SwiftUI
+import UIKit
+
+struct GoogleSheetView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    @State private var connectionCode = ""
+    @State private var isConnecting = false
+    @State private var connectError: String?
+    @State private var confirmingDisconnect = false
+    @State private var disconnectError: String?
+    @State private var referenceNow = Date()
+
+    private var sheetSync: SheetSync { SheetSync.shared }
+
+    private static let steps: [String] = [
+        "Trên máy tính, mở file Google Sheet và dán script theo hướng dẫn trong README.",
+        "Trong file, chọn menu Sổ giao dịch, rồi Kết nối iPhone.",
+        "Mở file trên iPhone, sao chép mã ở trang Kết nối iPhone rồi dán vào đây."
+    ]
+
+    private var isConnected: Bool {
+        sheetSync.status != .disconnected && !isConnecting
+    }
+
+    private var canConnect: Bool {
+        !connectionCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isConnecting
+    }
+
+    private var hasDisconnectError: Binding<Bool> {
+        Binding(
+            get: { disconnectError != nil },
+            set: { if !$0 { disconnectError = nil } }
+        )
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if isConnected {
+                    connectedContent
+                } else {
+                    disconnectedContent
+                }
+            }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(LedgerColors.canvas)
+            .navigationTitle("Google Sheet")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Xong") {
+                        dismiss()
+                    }
+                }
+            }
+            .confirmationDialog(
+                "Ngắt kết nối Google Sheet?",
+                isPresented: $confirmingDisconnect,
+                titleVisibility: .visible
+            ) {
+                Button("Ngắt kết nối", role: .destructive) {
+                    handleDisconnect()
+                }
+                Button("Hủy", role: .cancel) {}
+            } message: {
+                Text("Dữ liệu đã ghi trong Google Sheet vẫn được giữ.")
+            }
+            .alert("Lỗi dữ liệu", isPresented: hasDisconnectError) {
+                Button("Đóng", role: .cancel) {}
+            } message: {
+                Text(disconnectError ?? "")
+            }
+            .onReceive(Publishers.Merge3(
+                NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange),
+                NotificationCenter.default.publisher(for: .NSCalendarDayChanged),
+                NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
+            ).receive(on: DispatchQueue.main)) { _ in
+                referenceNow = Date()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var disconnectedContent: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Mỗi khi có giao dịch mới hoặc bạn sửa tài sản, ứng dụng ghi vào ba trang Giao dịch, Báo cáo và Tài sản trong file của bạn. Các trang khác trong file được giữ nguyên.")
+                    .font(.body)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text("Gửi đi: ngày giờ, ngân hàng, số tiền, nội dung giao dịch và số tiền từng tài sản, gồm số dư Techcombank. Không gửi số tài khoản của bạn và thông báo gốc.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 2)
+        }
+        .listRowBackground(LedgerColors.surface)
+
+        Section {
+            ForEach(Array(Self.steps.enumerated()), id: \.offset) { index, step in
+                GuideStepRow(number: index + 1, text: step)
+            }
+        } header: {
+            Text("Cách kết nối")
+                .textCase(nil)
+        }
+        .listRowBackground(LedgerColors.surface)
+
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                codeInputRow
+
+                if let connectError {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .accessibilityHidden(true)
+                        Text(connectError)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(LedgerColors.attention)
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .listRowBackground(LedgerColors.surface)
+
+        Section {
+            Button {
+                handleConnect()
+            } label: {
+                HStack(spacing: 8) {
+                    if isConnecting {
+                        ProgressView()
+                            .tint(LedgerColors.onAccent)
+                    }
+                    Text(isConnecting ? "Đang kết nối…" : "Kết nối")
+                        .font(.headline)
+                }
+                .foregroundStyle(LedgerColors.onAccent)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background(
+                    canConnect ? LedgerColors.action : LedgerColors.action.opacity(0.45),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                )
+            }
+            .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
+            .disabled(!canConnect)
+        }
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.clear)
+    }
+
+    @ViewBuilder
+    private var codeInputRow: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 10) {
+                codeField
+                pasteButton
+            }
+        } else {
+            HStack(spacing: 10) {
+                codeField
+                pasteButton
+            }
+        }
+    }
+
+    private var codeField: some View {
+        SecureField("Mã kết nối", text: $connectionCode)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .submitLabel(.done)
+            .disabled(isConnecting)
+            .onSubmit {
+                handleConnect()
+            }
+    }
+
+    private var pasteButton: some View {
+        Button {
+            if let pasted = UIPasteboard.general.string {
+                connectionCode = pasted
+                connectError = nil
+            }
+        } label: {
+            Text("Dán")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(LedgerColors.accent)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(
+                    LedgerColors.accent.opacity(0.12),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
+        }
+        .buttonStyle(.borderless)
+        .disabled(isConnecting)
+    }
+
+    @ViewBuilder
+    private var connectedContent: some View {
+        let calendar = LedgerFormat.calendar
+
+        Section {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "tablecells")
+                    .font(.title3)
+                    .foregroundStyle(LedgerColors.accent)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: sheetSync.spreadsheetName ?? "Google Sheet")
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if let lastSuccess = sheetSync.lastSuccess {
+                        Text(verbatim: "Đồng bộ lần cuối \(LedgerFormat.lastSyncDateTime(lastSuccess, now: referenceNow, calendar: calendar))")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text("Chưa đồng bộ lần nào")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.vertical, 2)
+            .accessibilityElement(children: .combine)
+
+            statusRow
+        }
+        .listRowBackground(LedgerColors.surface)
+
+        Section {
+            Button {
+                Task { @MainActor in
+                    await sheetSync.sync()
+                    referenceNow = Date()
+                }
+            } label: {
+                HStack {
+                    Text("Đồng bộ ngay")
+                        .font(.body.weight(.semibold))
+                    Spacer()
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.footnote.weight(.semibold))
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .disabled(sheetSync.status == .syncing)
+        }
+        .listRowBackground(LedgerColors.surface)
+
+        Section {
+            Button(role: .destructive) {
+                confirmingDisconnect = true
+            } label: {
+                Text("Ngắt kết nối")
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+            }
+            .disabled(sheetSync.status == .syncing)
+        }
+        .listRowBackground(LedgerColors.surface)
+    }
+
+    @ViewBuilder
+    private var statusRow: some View {
+        switch sheetSync.status {
+        case .syncing:
+            HStack(spacing: 10) {
+                ProgressView()
+                Text("Đang đồng bộ…")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 2)
+            .accessibilityElement(children: .combine)
+
+        case .idle:
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(LedgerColors.moneyIn)
+                    .accessibilityHidden(true)
+                Text("Đã đồng bộ")
+                    .font(.body)
+                    .foregroundStyle(.primary)
+            }
+            .padding(.vertical, 2)
+            .accessibilityElement(children: .combine)
+
+        case .failed(let message):
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(LedgerColors.attention)
+                    .accessibilityHidden(true)
+                Text(verbatim: message)
+                    .font(.body)
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 2)
+            .accessibilityElement(children: .combine)
+
+        case .disconnected:
+            EmptyView()
+        }
+    }
+
+    @MainActor
+    private func handleConnect() {
+        let code = connectionCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !code.isEmpty, !isConnecting else { return }
+        connectError = nil
+        isConnecting = true
+        Task { @MainActor in
+            defer { isConnecting = false }
+            do {
+                try await sheetSync.connect(code: code)
+                connectionCode = ""
+                connectError = nil
+                referenceNow = Date()
+            } catch {
+                connectError = error.localizedDescription
+            }
+        }
+    }
+
+    @MainActor
+    private func handleDisconnect() {
+        do {
+            try sheetSync.disconnect()
+            connectError = nil
+        } catch {
+            disconnectError = error.localizedDescription
+        }
+    }
+}

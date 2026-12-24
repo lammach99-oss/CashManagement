@@ -16,7 +16,9 @@ struct SetupGuideSheet: View {
         NavigationStack {
             List {
                 Section {
-                    Text("iPhone không cho ứng dụng đọc thông báo của ứng dụng khác. Phím tắt sẽ chuyển thông báo ngân hàng vào sổ này, ngay trên máy của bạn.")
+                    Text(SheetSync.shared.status != .disconnected
+                         ? "iPhone không cho ứng dụng đọc thông báo của ứng dụng khác. Phím tắt sẽ chuyển thông báo ngân hàng vào sổ này trên máy của bạn; các giao dịch đã đọc sẽ được đồng bộ sang Google Sheet."
+                         : "iPhone không cho ứng dụng đọc thông báo của ứng dụng khác. Phím tắt sẽ chuyển thông báo ngân hàng vào sổ này, ngay trên máy của bạn.")
                         .font(.body)
                 }
                 .listRowBackground(LedgerColors.surface)
@@ -65,31 +67,5 @@ struct SetupGuideSheet: View {
                 }
             }
         }
-    }
-}
-
-private struct GuideStepRow: View {
-    @ScaledMetric(relativeTo: .footnote) private var badgeSize: CGFloat = 24
-    let number: Int
-    let text: String
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Text(verbatim: "\(number)")
-                .font(.footnote.weight(.semibold))
-                .monospacedDigit()
-                .foregroundStyle(LedgerColors.accent)
-                .frame(width: badgeSize, height: badgeSize)
-                .background(LedgerColors.accent.opacity(0.12), in: Circle())
-                .accessibilityHidden(true)
-
-            Text(text)
-                .font(.body)
-                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Bước \(number): \(text)")
     }
 }

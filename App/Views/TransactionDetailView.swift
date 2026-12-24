@@ -82,7 +82,9 @@ struct TransactionDetailView: View {
             }
             Button("Hủy", role: .cancel) {}
         } message: {
-            Text("Thông báo gốc và kết quả phân tích sẽ bị xóa khỏi iPhone.")
+            Text(SheetSync.shared.status != .disconnected
+                 ? "Thông báo gốc và kết quả phân tích sẽ bị xóa khỏi iPhone và cập nhật trong Google Sheet."
+                 : "Thông báo gốc và kết quả phân tích sẽ bị xóa khỏi iPhone.")
         }
         .alert("Lỗi dữ liệu", isPresented: hasDeleteError) {
             Button("Đóng", role: .cancel) {}
