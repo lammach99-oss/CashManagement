@@ -167,6 +167,7 @@ struct QuickEntrySheet: View {
                         if !isContentFocused {
                             CalculatorKeypad(
                                 keyHeight: dynamicTypeSize.isAccessibilitySize ? 52 : 44,
+                                operationsEnabled: expression.canAppendOperation,
                                 onKey: { key in expression.append(key) },
                                 onOperation: { op in expression.append(op) },
                                 onDelete: { expression.deleteLast() },
@@ -266,8 +267,9 @@ struct QuickEntrySheet: View {
 
     private var contentInputRow: some View {
         HStack(spacing: 8) {
-            TextField("Nội dung", text: contentBinding)
+            TextField("Nội dung", text: contentBinding, axis: .vertical)
                 .font(AppFont.body)
+                .lineLimit(1...3)
                 .focused($isContentFocused)
                 .submitLabel(.done)
                 .onSubmit {
@@ -281,10 +283,12 @@ struct QuickEntrySheet: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(AppFont.body)
                         .foregroundStyle(.secondary)
-                        .frame(minWidth: 32, minHeight: 32)
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .padding(.vertical, -6)
+                .padding(.trailing, -6)
                 .accessibilityLabel("Xóa nội dung")
             }
         }
@@ -584,10 +588,23 @@ struct QuickEntrySheet: View {
             let savedID = try EntryStore.save(draft, editing: editingID, accepting: accepting, in: context)
             if editingID == nil, let amount = draft.amount {
                 let categoryName = categories.first(where: { $0.id == draft.categoryID })?.name
-                QuickEntryRouter.shared.notifyNewEntrySaved(
-                    noticeID: savedID,
+                let cardID: PersistentIdentifier?
+                switch draft.card {
+                case .none: cardID = nil
+                case .asset(let id): cardID = id
+                }
+                let savedRecord = try? NoticeSnapshotQueries.fetchRecord(id: savedID, in: context)
+                let snapshot = savedRecord.flatMap(SavedEntrySnapshot.init(record:)) ?? SavedEntrySnapshot(
                     amount: amount,
                     direction: draft.direction,
+                    categoryID: draft.categoryID,
+                    content: draft.content,
+                    date: draft.date,
+                    cardID: cardID
+                )
+                QuickEntryRouter.shared.notifyNewEntrySaved(
+                    noticeID: savedID,
+                    snapshot: snapshot,
                     categoryName: categoryName
                 )
             } else {
@@ -665,6 +682,29 @@ private struct QuickEntryAmountHeader: View {
         return Color.secondary.opacity(0.6)
     }
 
+    private var accessibilityValueText: String {
+        guard expression.isCalculation else {
+            return problemMessage ?? displayValue
+        }
+        let operatorWords: [String: String] = [
+            AmountExpression.Operation.add.symbol: "cộng",
+            AmountExpression.Operation.subtract.symbol: "trừ",
+            AmountExpression.Operation.multiply.symbol: "nhân",
+            AmountExpression.Operation.divide.symbol: "chia"
+        ]
+        let tokens = expression.text(LedgerFormat.plainAmount)
+            .split(separator: " ")
+            .map(String.init)
+        let hasPendingOperation = tokens.last.map { operatorWords[$0] != nil } ?? false
+        let spokenExpression = tokens.map { operatorWords[$0] ?? $0 }.joined(separator: " ")
+
+        var parts = [spokenExpression, problemMessage ?? displayValue]
+        if hasPendingOperation {
+            parts.append("đang chờ số tiếp theo")
+        }
+        return parts.joined(separator: ", ")
+    }
+
     var body: some View {
         Button(action: onTap) {
             VStack(spacing: 2) {
@@ -679,7 +719,7 @@ private struct QuickEntryAmountHeader: View {
                     Text(verbatim: expression.text(LedgerFormat.plainAmount))
                         .font(AppFont.caption)
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LedgerColors.expressionText)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                         .truncationMode(.head)
                         .minimumScaleFactor(0.85)
@@ -698,7 +738,7 @@ private struct QuickEntryAmountHeader: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Số tiền \(direction == .incoming ? "thu" : "chi")")
-        .accessibilityValue(problemMessage ?? displayValue)
+        .accessibilityValue(accessibilityValueText)
         .accessibilityHint("Chạm để hiện bàn phím số")
     }
 }

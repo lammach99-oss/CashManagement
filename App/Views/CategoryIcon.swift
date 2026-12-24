@@ -159,6 +159,11 @@ struct CategoryIcon: View {
         return LedgerColors.note(colorIndex(for: categoryID))
     }
 
+    static func barColor(for categoryID: String?) -> Color {
+        guard let categoryID else { return LedgerColors.categoryNeutralBar }
+        return LedgerColors.categoryBar(colorIndex(for: categoryID))
+    }
+
     static func resolvedSymbol(for categoryID: String?, explicit: String? = nil) -> String {
         guard let categoryID else { return "tag.slash.fill" }
         if let builtIn = builtInSymbols[categoryID] {

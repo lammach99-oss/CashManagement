@@ -76,7 +76,7 @@ struct ReportCategoryCard: View {
     private func rowContent(_ row: ReportCategoryRow) -> some View {
         let ratio = proportion(for: row.amount)
         let shareText = row.percent > 0 ? "\(row.percent)%" : (row.amount > 0 ? "<1%" : "0%")
-        let barColor = CategoryIcon.color(for: row.categoryID)
+        let barColor = CategoryIcon.barColor(for: row.categoryID)
 
         return VStack(alignment: .leading, spacing: 8) {
             if dynamicTypeSize.isAccessibilitySize {

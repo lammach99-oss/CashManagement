@@ -71,7 +71,7 @@ struct TransactionRow: View {
             Text(verbatim: snapshot.rowTitle)
                 .font(AppFont.body)
                 .foregroundStyle(.primary)
-                .lineLimit(2)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
 
             Text(verbatim: subtitleText)
                 .font(AppFont.label)

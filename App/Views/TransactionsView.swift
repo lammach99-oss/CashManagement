@@ -8,10 +8,8 @@ struct TransactionsView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var snapshots: [NoticeSnapshot] = []
-    @State private var quickEntryRouter = QuickEntryRouter.shared
     @State private var navigationPath: [NoticeSnapshot] = []
     @State private var referenceNow = Date()
     @State private var selectedMonth: Date?
@@ -41,14 +39,23 @@ struct TransactionsView: View {
                 effectiveMonth: effectiveMonth
             )
             .overlay(alignment: .bottomTrailing) {
-                if !snapshots.isEmpty && quickEntryRouter.savedToast == nil {
+                if !snapshots.isEmpty && !dynamicTypeSize.isAccessibilitySize {
                     quickEntryFloatingButton
                         .padding(.trailing, 16)
                         .padding(.bottom, 16)
-                        .transition(.opacity)
                 }
             }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: quickEntryRouter.savedToast == nil)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !snapshots.isEmpty && dynamicTypeSize.isAccessibilitySize {
+                    VStack(spacing: 0) {
+                        Divider()
+                        quickEntryInsetButton
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                    }
+                    .background(LedgerColors.canvas)
+                }
+            }
             .navigationTitle("Giao dịch")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
@@ -272,7 +279,7 @@ struct TransactionsView: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(8)
-        .contentMargins(.bottom, dynamicTypeSize.isAccessibilitySize ? 120 : 96, for: .scrollContent)
+        .contentMargins(.bottom, dynamicTypeSize.isAccessibilitySize ? 0 : 96, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
         .overlay {
@@ -301,6 +308,28 @@ struct TransactionsView: View {
             .contentShape(Capsule())
         }
         .buttonStyle(TactilePressStyle(pressedScale: 0.94, pressedOpacity: 0.9))
+        .accessibilityLabel("Nhập giao dịch")
+    }
+
+    private var quickEntryInsetButton: some View {
+        Button {
+            QuickEntryRouter.shared.openNew()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "plus")
+                    .font(AppFont.strong)
+                    .accessibilityHidden(true)
+                Text("Nhập")
+                    .font(AppFont.strong)
+            }
+            .foregroundStyle(LedgerColors.onAccent)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(LedgerColors.action, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(TactilePressStyle(pressedScale: 0.96, pressedOpacity: 0.9))
         .accessibilityLabel("Nhập giao dịch")
     }
 
@@ -333,6 +362,7 @@ struct TransactionsView: View {
         referenceNow = Date()
         do {
             snapshots = try NoticeSnapshotQueries.fetchAll(in: context)
+            pruneNavigationPath()
             resetSelectionIfEmpty()
         } catch {
             errorMessage = "Không đọc được danh sách thông báo."
@@ -343,7 +373,13 @@ struct TransactionsView: View {
     private func deleteNotice(id: PersistentIdentifier) throws {
         try NoticeSnapshotQueries.delete(id: id, in: context)
         snapshots.removeAll { $0.id == id }
+        pruneNavigationPath()
         resetSelectionIfEmpty()
+    }
+
+    private func pruneNavigationPath() {
+        let existingIDs = Set(snapshots.map(\.id))
+        navigationPath.removeAll { !existingIDs.contains($0.id) }
     }
 
     private func resetSelectionIfEmpty() {
@@ -392,10 +428,17 @@ struct TransactionsView: View {
             QuickEntryRouter.shared.openDemoCalc()
         case .entrySaved:
             if let target = snapshots.first(where: { $0.isManual }) {
-                QuickEntryRouter.shared.showDemoSavedToast(
-                    noticeID: target.id,
+                let snapshot = SavedEntrySnapshot(
                     amount: target.amount ?? 85_000,
                     direction: target.direction ?? .outgoing,
+                    categoryID: target.categoryID,
+                    content: target.memo ?? "",
+                    date: target.receivedAt,
+                    cardID: target.cardID
+                )
+                QuickEntryRouter.shared.showDemoSavedToast(
+                    noticeID: target.id,
+                    snapshot: snapshot,
                     categoryName: target.categoryName
                 )
             }

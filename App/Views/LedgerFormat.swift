@@ -1,6 +1,7 @@
 import CashCore
 import Foundation
 import SwiftUI
+import UIKit
 
 enum LedgerColors {
     static let accent = Color("AccentColor")
@@ -32,12 +33,55 @@ enum LedgerColors {
     static let destructive = Color(uiColor: .systemRed)
     /// Neutral grey for uncategorised badges (#6E6E73, 5.07:1 contrast against white in both modes).
     static let categoryNeutral = Color(red: 0x6E / 255.0, green: 0x6E / 255.0, blue: 0x73 / 255.0)
+    /// Higher-contrast text for the calculator expression line (#475467 on light Canvas 6.37:1; #B4C0D2 on dark Canvas 10.21:1).
+    static let expressionText = adaptive(
+        light: rgb(0x47, 0x54, 0x67),
+        dark: rgb(0xB4, 0xC0, 0xD2)
+    )
+    /// Category bar neutral grey (light: #6E6E73 4.25:1 vs light track; dark: #98989F 4.40:1 vs dark track #2A3441).
+    static let categoryNeutralBar = adaptive(
+        light: rgb(0x6E, 0x6E, 0x73),
+        dark: rgb(0x98, 0x98, 0x9F)
+    )
 
     static let noteCount = 8
+
+    /// Lighter dark-mode category bar colours (all >= 4.1:1 against dark track #2A3441); tile colours stay unchanged.
+    private static let darkCategoryBars: [UIColor] = [
+        rgb(0x3F, 0xA9, 0xC4), // Note0 Teal (4.61:1)
+        rgb(0xE0, 0x7A, 0x63), // Note1 Terracotta (4.28:1)
+        rgb(0xD4, 0x9B, 0x2A), // Note2 Ochre (5.11:1)
+        rgb(0x54, 0xB5, 0x77), // Note3 Forest Green (4.95:1)
+        rgb(0xE0, 0x77, 0x9C), // Note4 Berry (4.37:1)
+        rgb(0x6E, 0x94, 0xE8), // Note5 Cobalt Blue (4.24:1)
+        rgb(0xA4, 0x84, 0xDB), // Note6 Plum (4.14:1)
+        rgb(0x9F, 0xB0, 0x52)  // Note7 Olive (5.29:1)
+    ]
 
     static func note(_ index: Int) -> Color {
         let normalized = ((index % noteCount) + noteCount) % noteCount
         return Color("Note\(normalized)")
+    }
+
+    static func categoryBar(_ index: Int) -> Color {
+        let normalized = ((index % noteCount) + noteCount) % noteCount
+        let dark = darkCategoryBars[normalized]
+        return Color(uiColor: UIColor { traits in
+            if traits.userInterfaceStyle == .dark {
+                return dark
+            }
+            return UIColor(named: "Note\(normalized)") ?? dark
+        })
+    }
+
+    private static func rgb(_ r: Int, _ g: Int, _ b: Int) -> UIColor {
+        UIColor(red: CGFloat(r) / 255.0, green: CGFloat(g) / 255.0, blue: CGFloat(b) / 255.0, alpha: 1)
+    }
+
+    private static func adaptive(light: UIColor, dark: UIColor) -> Color {
+        Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark ? dark : light
+        })
     }
 }
 

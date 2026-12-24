@@ -9,12 +9,12 @@ enum AssetError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .linkedGold: return "Thẻ này đang dùng sổ vàng. Hãy chỉnh giao dịch trong sổ vàng."
-        case .emptyName: return "Hãy nhập tên tài sản."
-        case .duplicateName: return "Tên tài sản này đã có. Hãy chọn tên khác."
+        case .emptyName: return "Hãy nhập tên thẻ."
+        case .duplicateName: return "Tên thẻ này đã có. Hãy chọn tên khác."
         case .invalidAmount: return "Số tiền không hợp lệ."
         case .invalidHoldings: return "Số lượng hoặc loại tài sản không hợp lệ."
-        case .automatic: return "Danh mục này nhận số dư từ thông báo Techcombank nên không xóa được."
-        case .missing: return "Không tìm thấy tài sản này."
+        case .automatic: return "Thẻ này nhận số dư từ thông báo Techcombank nên không xóa được."
+        case .missing: return "Không tìm thấy thẻ này."
         case .save: return "Không lưu được thay đổi. Hãy thử lại."
         }
     }
