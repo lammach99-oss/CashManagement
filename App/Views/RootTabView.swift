@@ -93,10 +93,13 @@ struct RootTabView: View {
         }
     }
 
-    /// Outline symbols; the tab bar fills them by default.
+    /// The tab bar fills SwiftUI symbols whatever variant is asked for. A UIImage keeps its outline.
     private func tabLabel(_ title: String, symbol: String) -> some View {
-        Label(title, systemImage: symbol)
-            .environment(\.symbolVariants, .none)
+        Label {
+            Text(title)
+        } icon: {
+            Image(uiImage: UIImage(systemName: symbol) ?? UIImage())
+        }
     }
 
     private static func initialTab() -> AppTab {

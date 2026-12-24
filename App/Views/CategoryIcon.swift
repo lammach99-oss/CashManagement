@@ -143,6 +143,6 @@ struct CategoryIcon: View {
         if let explicit, !explicit.isEmpty {
             return explicit
         }
-        return categoryID == nil ? "tag.slash" : "tag"
+        return categoryID == nil ? "circle.dashed" : "tag"
     }
 }

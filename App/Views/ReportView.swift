@@ -335,7 +335,7 @@ struct ReportView: View {
             return ReportCategoryRow(
                 categoryID: nil,
                 name: "Chưa phân loại",
-                symbol: "tag.slash",
+                symbol: "circle.dashed",
                 amount: total.amount,
                 percent: total.percent
             )
