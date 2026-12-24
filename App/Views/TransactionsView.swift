@@ -8,13 +8,18 @@ struct TransactionsView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .largeTitle) private var bigDaySize: CGFloat = 96
 
     @State private var snapshots: [NoticeSnapshot] = []
     @State private var navigationPath: [NoticeSnapshot] = []
     @State private var referenceNow = Date()
     @State private var selectedMonth: Date?
+    @State private var selectedDay: Date?
+    @State private var showsFullMonth = false
     @State private var selectedFilter: LedgerFilter = .all
     @State private var searchText = ""
+    @State private var isSearchPresented = false
     @State private var showingGuide = false
     @State private var pendingDeletion: NoticeSnapshot?
     @State private var errorMessage: String?
@@ -31,40 +36,86 @@ struct TransactionsView: View {
             availableMonths: availableMonths,
             fallback: currentMonth
         )
+        let monthSelection = Binding<Date>(
+            get: { effectiveMonth },
+            set: { month in
+                selectMonth(month, currentMonth: currentMonth)
+            }
+        )
 
         NavigationStack(path: $navigationPath) {
             rootContent(
                 calendar: calendar,
                 availableMonths: availableMonths,
-                effectiveMonth: effectiveMonth
+                effectiveMonth: effectiveMonth,
+                currentMonth: currentMonth
             )
-            .overlay(alignment: .bottomTrailing) {
-                if !snapshots.isEmpty && !dynamicTypeSize.isAccessibilitySize {
-                    quickEntryFloatingButton
-                        .padding(.trailing, 16)
-                        .padding(.bottom, 16)
-                }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !snapshots.isEmpty && dynamicTypeSize.isAccessibilitySize {
-                    VStack(spacing: 0) {
-                        Divider()
-                        quickEntryInsetButton
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                    }
-                    .background(LedgerColors.canvas)
-                }
-            }
-            .navigationTitle("Giao dịch")
-            .navigationBarTitleDisplayMode(.large)
+            .navigationTitle(snapshots.isEmpty ? "Giao dịch" : "")
+            .navigationBarTitleDisplayMode(snapshots.isEmpty ? .large : .inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Kết nối") {
-                        showingGuide = true
+                if !snapshots.isEmpty {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Menu {
+                            Picker("Chọn tháng", selection: monthSelection) {
+                                ForEach(availableMonths, id: \.self) { month in
+                                    Text(LedgerFormat.monthTitle(month, calendar: calendar))
+                                        .tag(month)
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(LedgerFormat.monthTitle(effectiveMonth, calendar: calendar))
+                                    .font(.system(.title2, design: .default).weight(.bold))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                                Image(systemName: "chevron.down")
+                                    .font(AppFont.labelStrong)
+                            }
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .accessibilityLabel("Chọn tháng")
+                        .accessibilityValue(LedgerFormat.monthTitle(effectiveMonth, calendar: calendar))
                     }
-                    .font(AppFont.labelStrong)
-                    .accessibilityLabel("Cách kết nối ngân hàng")
+                }
+
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if !snapshots.isEmpty {
+                        Button {
+                            isSearchPresented.toggle()
+                            if !isSearchPresented {
+                                searchText = ""
+                            }
+                        } label: {
+                            Image(systemName: "magnifyingglass")
+                                .symbolVariant(.none)
+                        }
+                        .accessibilityLabel("Tìm kiếm")
+                    }
+
+                    Menu {
+                        if !snapshots.isEmpty {
+                            Picker("Bộ lọc", selection: $selectedFilter) {
+                                Text("Tất cả").tag(LedgerFilter.all)
+                                Text("Tiền ra").tag(LedgerFilter.outgoing)
+                                Text("Tiền vào").tag(LedgerFilter.incoming)
+                                Text("Cần xem lại").tag(LedgerFilter.needsAttention)
+                            }
+                            Divider()
+                        }
+
+                        Button {
+                            showingGuide = true
+                        } label: {
+                            Label("Cách kết nối ngân hàng", systemImage: "link")
+                        }
+                    } label: {
+                        Image(systemName: selectedFilter == .all
+                              ? "line.3.horizontal.decrease"
+                              : "line.3.horizontal.decrease.circle.fill")
+                    }
+                    .accessibilityLabel("Bộ lọc và tùy chọn")
+                    .accessibilityValue(selectedFilter == .all ? "" : filterMenuTitle(selectedFilter))
                 }
             }
             .navigationDestination(for: NoticeSnapshot.self) { initial in
@@ -137,7 +188,8 @@ struct TransactionsView: View {
     private func rootContent(
         calendar: Calendar,
         availableMonths: [Date],
-        effectiveMonth: Date
+        effectiveMonth: Date,
+        currentMonth: Date
     ) -> some View {
         if snapshots.isEmpty {
             if errorMessage == nil {
@@ -172,76 +224,169 @@ struct TransactionsView: View {
             transactionsList(
                 calendar: calendar,
                 availableMonths: availableMonths,
-                effectiveMonth: effectiveMonth
+                effectiveMonth: effectiveMonth,
+                currentMonth: currentMonth
             )
-            .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always),
-                        prompt: LedgerFormat.hidesAmounts ? "Tìm nội dung" : "Tìm nội dung hoặc số tiền")
+            .searchable(
+                text: $searchText,
+                isPresented: $isSearchPresented,
+                placement: .navigationBarDrawer(displayMode: .automatic),
+                prompt: LedgerFormat.hidesAmounts ? "Tìm nội dung" : "Tìm nội dung hoặc số tiền"
+            )
         }
     }
 
     private func transactionsList(
         calendar: Calendar,
         availableMonths: [Date],
-        effectiveMonth: Date
+        effectiveMonth: Date,
+        currentMonth: Date
     ) -> some View {
         let normalized = LedgerFormat.normalizeForSearch(searchText)
         let isSearching = !normalized.isEmpty
+        let isFiltered = selectedFilter != .all
+        let showsCalendar = !isSearching && !isFiltered
 
-        let summary: MonthSummary?
+        let monthSnapshots = snapshots.filter {
+            Ledger.month(of: $0.receivedAt, calendar: calendar) == effectiveMonth
+        }
+        let monthItems = monthSnapshots.map(\.ledgerItem)
+        let summary = Ledger.summary(monthItems, month: effectiveMonth, calendar: calendar)
+        let grid = MonthGrid.make(monthItems, month: effectiveMonth, now: referenceNow, calendar: calendar)
+        let effectiveDay = resolvedDay(selected: selectedDay, in: grid)
+        let selectedCell = grid.cell(for: effectiveDay)
+
+        let monthIndex = availableMonths.firstIndex(of: effectiveMonth)
+        let canSwipePrevious = monthIndex.map { $0 + 1 < availableMonths.count } ?? false
+        let canSwipeNext = monthIndex.map { $0 > 0 } ?? false
+
         let visibleSnapshots: [NoticeSnapshot]
-
         if isSearching {
-            summary = nil
             let queryDigits = LedgerFormat.hidesAmounts ? nil : LedgerFormat.searchDigits(from: normalized)
             visibleSnapshots = snapshots.filter {
                 $0.matches(normalizedQuery: normalized, queryDigits: queryDigits)
             }
-        } else {
-            let monthSnapshots = snapshots.filter {
-                Ledger.month(of: $0.receivedAt, calendar: calendar) == effectiveMonth
-            }
-            summary = Ledger.summary(
-                monthSnapshots.map(\.ledgerItem),
-                month: effectiveMonth,
-                calendar: calendar
-            )
+        } else if isFiltered {
             visibleSnapshots = monthSnapshots.filter { selectedFilter.includes($0) }
+        } else if showsFullMonth {
+            visibleSnapshots = monthSnapshots
+        } else {
+            visibleSnapshots = monthSnapshots.filter {
+                calendar.startOfDay(for: $0.receivedAt) == effectiveDay
+            }
         }
 
         let groupedDays = Ledger.days(visibleSnapshots.map(\.ledgerItem), calendar: calendar)
         let snapshotsByID = Dictionary(uniqueKeysWithValues: visibleSnapshots.map { ($0.id, $0) })
-        let monthSelection = Binding<Date>(
-            get: { effectiveMonth },
-            set: { month in
-                let currentMonth = Ledger.month(of: referenceNow, calendar: calendar)
-                selectedMonth = month == currentMonth ? nil : month
-            }
-        )
 
         return List {
-            if let summary, !isSearching {
-                MonthSummarySection(
-                    selectedMonth: monthSelection,
-                    availableMonths: availableMonths,
+            if showsCalendar {
+                dayHeroSection(
+                    day: effectiveDay,
+                    cell: selectedCell,
                     summary: summary,
                     calendar: calendar
                 )
+                .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 10, trailing: 20))
+                .listRowSeparator(.hidden)
+                .listRowBackground(LedgerColors.canvas)
 
-                Section {
-                    Picker("Bộ lọc giao dịch", selection: $selectedFilter) {
-                        ForEach(LedgerFilter.allCases) { filter in
-                            Text(filter.title).tag(filter)
+                CalendarMonthView(
+                    grid: grid,
+                    selectedDay: effectiveDay,
+                    calendar: calendar,
+                    canSwipePrevious: canSwipePrevious,
+                    canSwipeNext: canSwipeNext,
+                    onSelectDay: { day in
+                        selectedDay = day
+                        showsFullMonth = false
+                    },
+                    onSwipePrevious: {
+                        guard let idx = monthIndex, idx + 1 < availableMonths.count else { return }
+                        selectMonth(availableMonths[idx + 1], currentMonth: currentMonth)
+                    },
+                    onSwipeNext: {
+                        guard let idx = monthIndex, idx > 0 else { return }
+                        selectMonth(availableMonths[idx - 1], currentMonth: currentMonth)
+                    }
+                )
+                .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 12, trailing: 20))
+                .listRowSeparator(.hidden)
+                .listRowBackground(LedgerColors.canvas)
+
+                if summary.reviewCount > 0 {
+                    Button {
+                        selectedFilter = .needsAttention
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.circle")
+                                .symbolVariant(.none)
+                                .accessibilityHidden(true)
+                            Text(verbatim: "\(summary.reviewCount) thông báo cần xem lại")
+                                .font(AppFont.labelMedium)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: "chevron.right")
+                                .font(AppFont.caption)
+                                .accessibilityHidden(true)
+                        }
+                        .foregroundStyle(LedgerColors.attention)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+                    .listRowSeparatorTint(LedgerColors.separator)
+                    .listRowBackground(LedgerColors.canvas)
+                }
+
+                listModeHeader(count: visibleSnapshots.count)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 4, trailing: 20))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(LedgerColors.canvas)
+
+                if !showsFullMonth {
+                    if visibleSnapshots.isEmpty {
+                        Text("Chưa có giao dịch trong ngày này.")
+                            .font(AppFont.label)
+                            .foregroundStyle(LedgerColors.secondaryText)
+                            .padding(.vertical, 12)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 12, trailing: 20))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(LedgerColors.canvas)
+                    } else {
+                        ForEach(visibleSnapshots) { snapshot in
+                            transactionLinkRow(snapshot: snapshot, calendar: calendar)
                         }
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                } else {
+                    groupedTransactionSections(
+                        groupedDays: groupedDays,
+                        snapshotsByID: snapshotsByID,
+                        grid: grid,
+                        calendar: calendar
+                    )
                 }
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-            }
+            } else {
+                if isFiltered && !isSearching {
+                    HStack(spacing: 8) {
+                        Text(verbatim: filterMenuTitle(selectedFilter))
+                            .font(AppFont.sectionHeading)
+                            .foregroundStyle(.primary)
+                        Spacer(minLength: 8)
+                        Button("Bỏ lọc") {
+                            selectedFilter = .all
+                        }
+                        .font(AppFont.labelMedium)
+                        .foregroundStyle(LedgerColors.secondaryText)
+                        .buttonStyle(.plain)
+                        .frame(minHeight: 44)
+                    }
+                    .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(LedgerColors.canvas)
+                }
 
-            if groupedDays.isEmpty && !isSearching {
-                Section {
+                if groupedDays.isEmpty && !isSearching {
                     ContentUnavailableView(
                         "Không có giao dịch phù hợp",
                         systemImage: "line.3.horizontal.decrease.circle",
@@ -249,37 +394,20 @@ struct TransactionsView: View {
                     )
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 24)
-                }
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            } else {
-                ForEach(groupedDays, id: \.day) { dayGroup in
-                    Section {
-                        ForEach(dayGroup.ids, id: \.self) { id in
-                            if let snapshot = snapshotsByID[id] {
-                                NavigationLink(value: snapshot) {
-                                    TransactionRow(snapshot: snapshot, calendar: calendar)
-                                }
-                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                    Button("Xóa") {
-                                        pendingDeletion = snapshot
-                                    }
-                                    .tint(LedgerColors.destructive)
-                                }
-                            }
-                        }
-                        .listRowBackground(LedgerColors.surface)
-                    } header: {
-                        Text(LedgerFormat.dayHeader(dayGroup.day, now: referenceNow, calendar: calendar))
-                            .font(AppFont.labelStrong)
-                            .textCase(nil)
-                    }
+                    .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(LedgerColors.canvas)
+                } else {
+                    groupedTransactionSections(
+                        groupedDays: groupedDays,
+                        snapshotsByID: snapshotsByID,
+                        grid: isSearching ? nil : grid,
+                        calendar: calendar
+                    )
                 }
             }
         }
-        .listStyle(.insetGrouped)
-        .listSectionSpacing(8)
-        .contentMargins(.bottom, dynamicTypeSize.isAccessibilitySize ? 0 : 96, for: .scrollContent)
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
         .overlay {
@@ -289,48 +417,247 @@ struct TransactionsView: View {
         }
     }
 
-    private var quickEntryFloatingButton: some View {
-        Button {
-            QuickEntryRouter.shared.openNew()
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "plus")
-                    .font(AppFont.strong)
-                    .accessibilityHidden(true)
-                Text("Nhập")
-                    .font(AppFont.strong)
+    @ViewBuilder
+    private func dayHeroSection(
+        day: Date,
+        cell: CalendarDayCell?,
+        summary: MonthSummary,
+        calendar: Calendar
+    ) -> some View {
+        let dayNumber = calendar.component(.day, from: day)
+        let weekday = LedgerFormat.weekdayName(day, calendar: calendar)
+        let dayOutgoing = cell?.outgoing ?? 0
+        let dayIncoming = cell?.incoming ?? 0
+        let clampedBigDay = min(bigDaySize, 112)
+
+        let numberView = Text(verbatim: "\(dayNumber)")
+            .font(.system(size: clampedBigDay, weight: .bold))
+            .monospacedDigit()
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+
+        let detailsView = VStack(alignment: .leading, spacing: 3) {
+            Text(verbatim: weekday)
+                .font(AppFont.sectionHeading)
+                .foregroundStyle(.primary)
+
+            if dayOutgoing > 0 {
+                Text(verbatim: "Ra \(LedgerFormat.displayPlainAmount(dayOutgoing))")
+                    .font(AppFont.labelMedium)
+                    .monospacedDigit()
+                    .foregroundStyle(LedgerColors.moneyOut)
             }
-            .foregroundStyle(LedgerColors.onAccent)
-            .padding(.horizontal, 18)
-            .frame(minHeight: 48)
-            .background(LedgerColors.action, in: Capsule())
-            .shadow(color: LedgerColors.pocketShadow, radius: 8, x: 0, y: 4)
-            .contentShape(Capsule())
+            if dayIncoming > 0 {
+                Text(verbatim: "Vào \(LedgerFormat.displayPlainAmount(dayIncoming))")
+                    .font(AppFont.labelMedium)
+                    .monospacedDigit()
+                    .foregroundStyle(LedgerColors.moneyIn)
+            }
+            if dayOutgoing == 0 && dayIncoming == 0 {
+                Text("Không có giao dịch")
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.secondaryText)
+            }
+
+            Text(verbatim: "Cả tháng ra \(LedgerFormat.displayPlainAmount(summary.outgoing)), vào \(LedgerFormat.displayPlainAmount(summary.incoming))")
+                .font(AppFont.label)
+                .monospacedDigit()
+                .foregroundStyle(LedgerColors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 2)
         }
-        .buttonStyle(TactilePressStyle(pressedScale: 0.94, pressedOpacity: 0.9))
-        .accessibilityLabel("Nhập giao dịch")
+        .frame(maxWidth: .infinity, alignment: .leading)
+
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 6) {
+                    numberView
+                    detailsView
+                }
+            } else {
+                HStack(alignment: .center, spacing: 16) {
+                    numberView
+                    detailsView
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(dayHeroVoiceOverLabel(
+            day: day,
+            weekday: weekday,
+            dayOutgoing: dayOutgoing,
+            dayIncoming: dayIncoming,
+            summary: summary,
+            calendar: calendar
+        ))
     }
 
-    private var quickEntryInsetButton: some View {
-        Button {
-            QuickEntryRouter.shared.openNew()
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "plus")
-                    .font(AppFont.strong)
-                    .accessibilityHidden(true)
-                Text("Nhập")
-                    .font(AppFont.strong)
+    private func listModeHeader(count: Int) -> some View {
+        let countLabel = "\(count) giao dịch"
+        let toggleLabel = showsFullMonth ? "Xem theo ngày" : "Xem cả tháng"
+
+        return Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: countLabel)
+                        .font(AppFont.sectionHeading)
+                        .foregroundStyle(.primary)
+                        .accessibilityAddTraits(.isHeader)
+
+                    Button(toggleLabel) {
+                        showsFullMonth.toggle()
+                    }
+                    .font(AppFont.labelMedium)
+                    .foregroundStyle(LedgerColors.secondaryText)
+                    .buttonStyle(.plain)
+                    .frame(minHeight: 44, alignment: .leading)
+                }
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(verbatim: countLabel)
+                        .font(AppFont.sectionHeading)
+                        .foregroundStyle(.primary)
+                        .accessibilityAddTraits(.isHeader)
+
+                    Spacer(minLength: 8)
+
+                    Button(toggleLabel) {
+                        showsFullMonth.toggle()
+                    }
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.secondaryText)
+                    .buttonStyle(.plain)
+                    .frame(minHeight: 44, alignment: .trailing)
+                }
             }
-            .foregroundStyle(LedgerColors.onAccent)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, minHeight: 48)
-            .background(LedgerColors.action, in: Capsule())
-            .contentShape(Capsule())
         }
-        .buttonStyle(TactilePressStyle(pressedScale: 0.96, pressedOpacity: 0.9))
-        .accessibilityLabel("Nhập giao dịch")
+    }
+
+    @ViewBuilder
+    private func groupedTransactionSections(
+        groupedDays: [LedgerDay<PersistentIdentifier>],
+        snapshotsByID: [PersistentIdentifier: NoticeSnapshot],
+        grid: MonthGrid?,
+        calendar: Calendar
+    ) -> some View {
+        ForEach(groupedDays, id: \.day) { dayGroup in
+            Section {
+                ForEach(dayGroup.ids, id: \.self) { id in
+                    if let snapshot = snapshotsByID[id] {
+                        transactionLinkRow(snapshot: snapshot, calendar: calendar)
+                    }
+                }
+            } header: {
+                let headerTitle = LedgerFormat.dayHeader(dayGroup.day, now: referenceNow, calendar: calendar)
+                let dayTotal = dayNetHeaderText(day: dayGroup.day, ids: dayGroup.ids, snapshotsByID: snapshotsByID, grid: grid)
+
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(verbatim: headerTitle)
+                        .font(AppFont.sectionHeading)
+                        .foregroundStyle(.primary)
+                        .textCase(nil)
+                    Spacer(minLength: 8)
+                    if let dayTotal {
+                        Text(verbatim: dayTotal)
+                            .font(AppFont.label)
+                            .monospacedDigit()
+                            .foregroundStyle(LedgerColors.secondaryText)
+                            .accessibilityLabel(LedgerFormat.spoken(dayTotal))
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .listSectionSeparator(.hidden)
+        }
+    }
+
+    private func transactionLinkRow(snapshot: NoticeSnapshot, calendar: Calendar) -> some View {
+        NavigationLink(value: snapshot) {
+            TransactionRow(snapshot: snapshot, calendar: calendar)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button("Xóa") {
+                pendingDeletion = snapshot
+            }
+            .tint(LedgerColors.destructive)
+        }
+        .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+        .listRowSeparatorTint(LedgerColors.separator)
+        .listRowBackground(LedgerColors.canvas)
+    }
+
+    private func dayNetHeaderText(
+        day: Date,
+        ids: [PersistentIdentifier],
+        snapshotsByID: [PersistentIdentifier: NoticeSnapshot],
+        grid: MonthGrid?
+    ) -> String? {
+        if let cell = grid?.cell(for: day), selectedFilter == .all {
+            guard cell.incoming > 0 || cell.outgoing > 0 else { return nil }
+            let net = Int64(clamping: Int128(cell.incoming) - Int128(cell.outgoing))
+            return LedgerFormat.netPlainAmount(net, showPlus: true)
+        }
+        var incoming: Int64 = 0
+        var outgoing: Int64 = 0
+        var hasCounted = false
+        for id in ids {
+            guard let snap = snapshotsByID[id], snap.isCounted, let amount = snap.amount else { continue }
+            hasCounted = true
+            if snap.direction == .incoming {
+                incoming = Int64(clamping: Int128(incoming) + Int128(amount))
+            } else if snap.direction == .outgoing {
+                outgoing = Int64(clamping: Int128(outgoing) + Int128(amount))
+            }
+        }
+        guard hasCounted else { return nil }
+        let net = Int64(clamping: Int128(incoming) - Int128(outgoing))
+        return LedgerFormat.netPlainAmount(net, showPlus: true)
+    }
+
+    private func dayHeroVoiceOverLabel(
+        day: Date,
+        weekday: String,
+        dayOutgoing: Int64,
+        dayIncoming: Int64,
+        summary: MonthSummary,
+        calendar: Calendar
+    ) -> String {
+        var parts = ["\(weekday), ngày \(LedgerFormat.shortDate(day, calendar: calendar))"]
+        if dayOutgoing > 0 {
+            parts.append("tiền ra \(LedgerFormat.displayAmount(dayOutgoing))")
+        }
+        if dayIncoming > 0 {
+            parts.append("tiền vào \(LedgerFormat.displayAmount(dayIncoming))")
+        }
+        if dayOutgoing == 0 && dayIncoming == 0 {
+            parts.append("không có giao dịch")
+        }
+        parts.append("cả tháng tiền ra \(LedgerFormat.displayAmount(summary.outgoing)), tiền vào \(LedgerFormat.displayAmount(summary.incoming))")
+        return LedgerFormat.spoken(parts.joined(separator: ", "))
+    }
+
+    private func filterMenuTitle(_ filter: LedgerFilter) -> String {
+        switch filter {
+        case .all: return "Tất cả"
+        case .outgoing: return "Tiền ra"
+        case .incoming: return "Tiền vào"
+        case .needsAttention: return "Cần xem lại"
+        }
+    }
+
+    private func selectMonth(_ month: Date, currentMonth: Date) {
+        let update = {
+            selectedMonth = month == currentMonth ? nil : month
+            selectedDay = nil
+        }
+        if reduceMotion {
+            update()
+        } else {
+            withAnimation(.easeInOut(duration: 0.18)) {
+                update()
+            }
+        }
     }
 
     private func resolvedMonth(selected: Date?, availableMonths: [Date], fallback: Date) -> Date {
@@ -341,6 +668,13 @@ struct TransactionsView: View {
             return fallback
         }
         return availableMonths.first ?? fallback
+    }
+
+    private func resolvedDay(selected: Date?, in grid: MonthGrid) -> Date {
+        if let selected, let cell = grid.cell(for: selected), cell.isSelectable {
+            return cell.date
+        }
+        return grid.defaultSelectedDay
     }
 
     private var hasDeletion: Binding<Bool> {
@@ -385,8 +719,11 @@ struct TransactionsView: View {
     private func resetSelectionIfEmpty() {
         guard snapshots.isEmpty else { return }
         selectedMonth = nil
+        selectedDay = nil
+        showsFullMonth = false
         selectedFilter = .all
         searchText = ""
+        isSearchPresented = false
     }
 
     @MainActor
@@ -451,125 +788,4 @@ struct TransactionsView: View {
         }
     }
     #endif
-}
-
-private struct MonthSummarySection: View {
-    @Binding var selectedMonth: Date
-    let availableMonths: [Date]
-    let summary: MonthSummary
-    let calendar: Calendar
-
-    var body: some View {
-        Section {
-            PocketContainer(showsShadow: false, horizontalPadding: 20, verticalPadding: 22) {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(alignment: .center, spacing: 8) {
-                        Menu {
-                            Picker("Chọn tháng", selection: $selectedMonth) {
-                                ForEach(availableMonths, id: \.self) { month in
-                                    Text(LedgerFormat.monthTitle(month, calendar: calendar))
-                                        .tag(month)
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text(LedgerFormat.monthTitle(selectedMonth, calendar: calendar))
-                                    .font(AppFont.strong)
-                                Image(systemName: "chevron.up.chevron.down")
-                                    .font(AppFont.labelStrong)
-                            }
-                            .foregroundStyle(LedgerColors.onPocket)
-                            .frame(minHeight: 44, alignment: .leading)
-                            .contentShape(Rectangle())
-                        }
-                        .tint(LedgerColors.onPocket)
-                        .accessibilityLabel("Chọn tháng")
-                        .accessibilityValue(LedgerFormat.monthTitle(selectedMonth, calendar: calendar))
-
-                        Spacer(minLength: 8)
-
-                        PrivacyEyeButton()
-                            .padding(.trailing, -10)
-                    }
-                    .padding(.vertical, -8)
-
-                    MonthSummaryRow(
-                        label: "Tiền ra",
-                        amount: summary.outgoing > 0
-                            ? LedgerFormat.signedAmount(summary.outgoing, direction: .outgoing)
-                            : LedgerFormat.displayAmount(0),
-                        amountFont: AppFont.subtotal,
-                        amountColor: summary.outgoing > 0 ? LedgerColors.pocketMoneyOut : LedgerColors.pocketSecondary
-                    )
-
-                    MonthSummaryRow(
-                        label: "Tiền vào",
-                        amount: summary.incoming > 0
-                            ? LedgerFormat.signedAmount(summary.incoming, direction: .incoming)
-                            : LedgerFormat.displayAmount(0),
-                        amountFont: AppFont.strong,
-                        amountColor: summary.incoming > 0 ? LedgerColors.pocketMoneyIn : LedgerColors.pocketSecondary
-                    )
-                }
-            }
-            .listRowInsets(EdgeInsets())
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-        } footer: {
-            if let footer = LedgerFormat.exclusionFooter(
-                reviewCount: summary.reviewCount,
-                duplicateCount: summary.duplicateCount
-            ) {
-                Text(footer)
-                    .font(AppFont.label)
-            }
-        }
-    }
-}
-
-private struct MonthSummaryRow: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    let label: String
-    let amount: String
-    let amountFont: Font
-    let amountColor: Color
-
-    var body: some View {
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                stacked
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        labelView.fixedSize(horizontal: true, vertical: false)
-                        Spacer(minLength: 8)
-                        amountView
-                    }
-                    stacked
-                }
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private var stacked: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            labelView
-            amountView
-        }
-    }
-
-    private var labelView: some View {
-        Text(label)
-            .font(AppFont.label)
-            .foregroundStyle(LedgerColors.pocketSecondary)
-    }
-
-    private var amountView: some View {
-        AmountText(value: amount)
-            .font(amountFont)
-            .foregroundStyle(amountColor)
-            .layoutPriority(1)
-    }
 }

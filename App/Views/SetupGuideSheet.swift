@@ -44,30 +44,39 @@ struct SetupGuideSheet: View {
                      ? "iPhone không cho ứng dụng đọc thông báo của ứng dụng khác. Phím tắt sẽ chuyển thông báo ngân hàng vào sổ này trên máy của bạn; các giao dịch đã đọc sẽ được đồng bộ sang Google Sheet."
                      : "iPhone không cho ứng dụng đọc thông báo của ứng dụng khác. Phím tắt sẽ chuyển thông báo ngân hàng vào sổ này, ngay trên máy của bạn.")
                     .font(AppFont.body)
+                    .foregroundStyle(.primary)
+                    .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                    .listRowSeparatorTint(LedgerColors.separator)
+                    .listRowBackground(LedgerColors.canvas)
             }
-            .listRowBackground(LedgerColors.surface)
 
             Section {
                 ForEach(Array(Self.steps.enumerated()), id: \.offset) { index, step in
                     GuideStepRow(number: index + 1, text: step)
+                        .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                        .listRowSeparatorTint(LedgerColors.separator)
+                        .listRowBackground(LedgerColors.canvas)
                 }
             } header: {
                 Text("Thực hiện một lần cho mỗi ngân hàng")
-                    .font(AppFont.labelStrong)
+                    .font(AppFont.sectionHeading)
+                    .foregroundStyle(.primary)
                     .textCase(nil)
             }
-            .listRowBackground(LedgerColors.surface)
 
             Section {
                 ForEach(Array(Self.quickEntrySteps.enumerated()), id: \.offset) { index, step in
                     GuideStepRow(number: index + 1, text: step)
+                        .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                        .listRowSeparatorTint(LedgerColors.separator)
+                        .listRowBackground(LedgerColors.canvas)
                 }
             } header: {
                 Text("Nhập nhanh")
-                    .font(AppFont.labelStrong)
+                    .font(AppFont.sectionHeading)
+                    .foregroundStyle(.primary)
                     .textCase(nil)
             }
-            .listRowBackground(LedgerColors.surface)
 
             Section {
                 Button {
@@ -77,21 +86,28 @@ struct SetupGuideSheet: View {
                 } label: {
                     HStack {
                         Text("Mở Phím tắt")
-                            .font(AppFont.strong)
+                            .font(AppFont.rowTitle)
+                            .foregroundStyle(.primary)
                         Spacer()
                         Image(systemName: "arrow.up.forward")
                             .font(AppFont.labelStrong)
+                            .foregroundStyle(.primary)
                             .accessibilityHidden(true)
                     }
+                    .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
             } footer: {
                 Text("MoMo hiện chỉ lưu thông báo gốc, chưa tự đọc số tiền.")
                     .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.secondaryText)
             }
-            .listRowBackground(LedgerColors.surface)
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
         .navigationTitle("Kết nối ngân hàng")

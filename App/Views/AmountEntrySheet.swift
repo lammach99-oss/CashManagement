@@ -153,34 +153,35 @@ struct AmountEntrySheet: View {
                         )
 
                         if !asset.isAutomatic && !asset.usesGoldTrades {
-                            WalletSegmentedControl(
-                                options: SheetInputMode.allCases,
-                                selection: inputMode,
-                                title: \.title
-                            ) { newInputMode in
-                                guard newInputMode != inputMode else { return }
+                            Picker("Cách nhập", selection: $inputMode) {
+                                ForEach(SheetInputMode.allCases, id: \.self) { option in
+                                    Text(option.title).tag(option)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .onChange(of: inputMode) { _, _ in
                                 focusedField = nil
-                                inputMode = newInputMode
                             }
                         }
 
                         if inputMode == .amount {
-                            WalletSegmentedControl(
-                                options: EntryMode.allCases,
-                                selection: mode,
-                                title: Self.modeTitle
-                            ) { newMode in
-                                guard newMode != mode else { return }
-                                mode = newMode
+                            Picker("Chế độ", selection: $mode) {
+                                ForEach(EntryMode.allCases, id: \.self) { option in
+                                    Text(Self.modeTitle(for: option)).tag(option)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .onChange(of: mode) { _, _ in
                                 entry = AmountEntry()
                             }
 
                             if asset.isAutomatic {
                                 Text("Số này sẽ được thay khi có thông báo Techcombank mới.")
                                     .font(AppFont.label)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(LedgerColors.secondaryText)
                                     .fixedSize(horizontal: false, vertical: true)
-                                    .padding(.horizontal, 4)
                             }
                         } else {
                             QuantityEntrySection(
@@ -210,7 +211,7 @@ struct AmountEntrySheet: View {
                             )
                         }
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 20)
                     .padding(.top, 12)
                     .padding(.bottom, 16)
                 }
@@ -262,7 +263,7 @@ struct AmountEntrySheet: View {
                             }
                         }
                     } label: {
-                        Image(systemName: "ellipsis.circle")
+                        Image(systemName: "ellipsis")
                     }
                     .accessibilityLabel("Tùy chọn thẻ")
                 }
@@ -357,10 +358,10 @@ struct AmountEntrySheet: View {
             Text("Lưu")
                 .font(AppFont.strong)
                 .foregroundStyle(LedgerColors.onAccent)
-                .frame(maxWidth: .infinity, minHeight: 58, maxHeight: 58)
+                .frame(maxWidth: .infinity, minHeight: 52, maxHeight: 52)
                 .background(
-                    canSave ? LedgerColors.action : LedgerColors.action.opacity(0.45),
-                    in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    canSave ? LedgerColors.action : LedgerColors.action.opacity(0.4),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                 )
         }
         .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
@@ -542,59 +543,66 @@ private struct AmountNoteCard: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             amountDisplay
-                .padding(.top, 26)
+                .padding(.top, 22)
 
             footerDisplay
                 .padding(.top, 6)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 18)
-        .frame(maxWidth: .infinity, minHeight: 176, alignment: .topLeading)
-        .background {
-            ZStack {
-                LedgerColors.note(asset.colorIndex)
-                GuillochePattern(colorIndex: asset.colorIndex)
-            }
+        .frame(maxWidth: .infinity, minHeight: 156, alignment: .topLeading)
+        .background(LedgerColors.note(asset.colorIndex))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.28), Color.clear],
+                        startPoint: .top,
+                        endPoint: .center
+                    ),
+                    lineWidth: 0.75
+                )
+                .allowsHitTesting(false)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     @ViewBuilder
     private var amountDisplay: some View {
         if asset.usesGoldTrades {
             if asset.updatedAt != nil {
-                AmountText(value: LedgerFormat.displayAmount(asset.amount))
+                AmountText(value: LedgerFormat.displayAmount(asset.amount), smallerCurrency: true)
                     .font(AppFont.hero)
                     .foregroundStyle(LedgerColors.onNote)
             } else {
                 Text("Chưa có giá")
                     .font(AppFont.hero)
-                    .foregroundStyle(LedgerColors.onNote.opacity(0.78))
+                    .foregroundStyle(LedgerColors.onNote.opacity(0.92))
                     .fixedSize(horizontal: false, vertical: true)
             }
         } else if inputMode == .amount {
             if let typedAmount {
-                AmountText(value: LedgerFormat.entryAmount(typedAmount, mode: mode))
+                AmountText(value: LedgerFormat.entryAmount(typedAmount, mode: mode), smallerCurrency: true)
                     .font(AppFont.hero)
                     .foregroundStyle(LedgerColors.onNote)
             } else {
-                AmountText(value: LedgerFormat.displayAmount(currentAmount))
+                AmountText(value: LedgerFormat.displayAmount(currentAmount), smallerCurrency: true)
                     .font(AppFont.hero)
-                    .foregroundStyle(LedgerColors.onNote.opacity(0.62))
+                    .foregroundStyle(LedgerColors.onNote.opacity(0.72))
             }
         } else {
             if quantityState.validationError != nil || quantityState.holdings.isEmpty {
-                AmountText(value: LedgerFormat.displayAmount(currentAmount))
+                AmountText(value: LedgerFormat.displayAmount(currentAmount), smallerCurrency: true)
                     .font(AppFont.hero)
-                    .foregroundStyle(LedgerColors.onNote.opacity(0.62))
+                    .foregroundStyle(LedgerColors.onNote.opacity(0.72))
             } else if let liveAmount = quantityState.valued?.amount {
-                AmountText(value: LedgerFormat.displayAmount(liveAmount))
+                AmountText(value: LedgerFormat.displayAmount(liveAmount), smallerCurrency: true)
                     .font(AppFont.hero)
                     .foregroundStyle(LedgerColors.onNote)
             } else {
                 Text("Chưa có giá")
                     .font(AppFont.hero)
-                    .foregroundStyle(LedgerColors.onNote.opacity(0.78))
+                    .foregroundStyle(LedgerColors.onNote.opacity(0.92))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -604,8 +612,8 @@ private struct AmountNoteCard: View {
     private var footerDisplay: some View {
         if asset.usesGoldTrades {
             Text("Đang tính theo Sổ vàng")
-                .font(AppFont.labelMedium)
-                .foregroundStyle(LedgerColors.onNote)
+                .font(AppFont.label)
+                .foregroundStyle(LedgerColors.onNote.opacity(0.92))
                 .fixedSize(horizontal: false, vertical: true)
         } else if inputMode == .amount {
             if let amountValidationError {
@@ -613,9 +621,9 @@ private struct AmountNoteCard: View {
             } else if let computedResult, mode != .set {
                 let resultText = "Sau khi lưu: \(LedgerFormat.displayAmount(computedResult))"
                 Text(verbatim: resultText)
-                    .font(AppFont.labelMedium)
+                    .font(AppFont.label)
                     .monospacedDigit()
-                    .foregroundStyle(LedgerColors.onNote)
+                    .foregroundStyle(LedgerColors.onNote.opacity(0.92))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel(LedgerFormat.spoken(resultText))
             } else {
@@ -626,18 +634,18 @@ private struct AmountNoteCard: View {
                 errorFooter(validationError)
             } else if !quantityState.holdings.isEmpty && quantityState.valued?.amount == nil {
                 Text("Chưa có giá. Hãy kiểm tra mạng rồi thử lại.")
-                    .font(AppFont.labelMedium)
-                    .foregroundStyle(LedgerColors.onNote)
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.onNote.opacity(0.92))
                     .fixedSize(horizontal: false, vertical: true)
             } else if quantityState.hasIncompleteCoinRow {
                 Text("Nhập số lượng cho tất cả các đồng.")
-                    .font(AppFont.labelMedium)
-                    .foregroundStyle(LedgerColors.onNote)
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.onNote.opacity(0.92))
                     .fixedSize(horizontal: false, vertical: true)
             } else if quantityState.holdings.isEmpty && !asset.holdings.isEmpty {
                 Text("Lưu để quay về nhập số tiền thủ công.")
-                    .font(AppFont.labelMedium)
-                    .foregroundStyle(LedgerColors.onNote)
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.onNote.opacity(0.92))
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 previousAmountFooter
@@ -647,12 +655,13 @@ private struct AmountNoteCard: View {
 
     private func errorFooter(_ message: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: "exclamationmark.circle.fill")
+            Image(systemName: "exclamationmark.circle")
+                .symbolVariant(.none)
                 .accessibilityHidden(true)
             Text(message)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .font(AppFont.labelMedium)
+        .font(AppFont.label)
         .foregroundStyle(LedgerColors.onNote)
     }
 
@@ -661,9 +670,9 @@ private struct AmountNoteCard: View {
             ? "Trước đó \(LedgerFormat.displayAmount(asset.amount))"
             : "Chưa nhập"
         return Text(verbatim: text)
-            .font(AppFont.labelMedium)
+            .font(AppFont.label)
             .monospacedDigit()
-            .foregroundStyle(LedgerColors.onNote)
+            .foregroundStyle(LedgerColors.onNote.opacity(0.92))
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityLabel(LedgerFormat.spoken(text))
     }

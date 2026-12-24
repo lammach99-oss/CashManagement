@@ -24,7 +24,7 @@ struct ReportCategoryDrilldown: Hashable {
 
 struct ReportCategoryCard: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @ScaledMetric(relativeTo: .callout) private var badgeSize: CGFloat = 32
+    @ScaledMetric(relativeTo: .callout) private var badgeSize: CGFloat = 24
 
     let rows: [ReportCategoryRow]
     let totalOutgoing: Int64
@@ -34,10 +34,9 @@ struct ReportCategoryCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Chi theo danh mục")
-                .font(AppFont.labelStrong)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 4)
+            Text("Chi vào đâu")
+                .font(AppFont.sectionHeading)
+                .foregroundStyle(.primary)
                 .accessibilityAddTraits(.isHeader)
 
             VStack(spacing: 0) {
@@ -52,7 +51,7 @@ struct ReportCategoryCard: View {
                         )
                     )
                     NavigationLink(value: destination) {
-                        rowContent(row)
+                        rowContent(row, isFirst: index == 0)
                     }
                     .buttonStyle(.plain)
                     .accessibilityElement(children: .ignore)
@@ -61,24 +60,22 @@ struct ReportCategoryCard: View {
                     .accessibilityHint("Mở các giao dịch của danh mục này trong kỳ")
 
                     if index < rows.count - 1 {
-                        Divider()
-                            .padding(.leading, dynamicTypeSize.isAccessibilitySize ? 16 : 16 + badgeSize + 12)
+                        Rectangle()
+                            .fill(LedgerColors.separator)
+                            .frame(height: 0.5)
+                            .padding(.leading, dynamicTypeSize.isAccessibilitySize ? 0 : badgeSize + 12)
                     }
                 }
             }
-            .background(
-                LedgerColors.surface,
-                in: RoundedRectangle(cornerRadius: 20, style: .continuous)
-            )
         }
     }
 
-    private func rowContent(_ row: ReportCategoryRow) -> some View {
-        let ratio = proportion(for: row.amount)
-        let shareText = row.percent > 0 ? "\(row.percent)%" : (row.amount > 0 ? "<1%" : "0%")
-        let barColor = CategoryIcon.barColor(for: row.categoryID)
+    @ViewBuilder
+    private func rowContent(_ row: ReportCategoryRow, isFirst: Bool) -> some View {
+        let baseShare = row.percent > 0 ? "\(row.percent)%" : (row.amount > 0 ? "<1%" : "0%")
+        let shareText = isFirst ? "\(baseShare) số tiền ra" : baseShare
 
-        return VStack(alignment: .leading, spacing: 8) {
+        Group {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 10) {
@@ -89,23 +86,19 @@ struct ReportCategoryCard: View {
                             size: badgeSize
                         )
                         Text(verbatim: row.name)
-                            .font(AppFont.strong)
+                            .font(AppFont.rowTitle)
                             .foregroundStyle(.primary)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        Image(systemName: "chevron.right")
-                            .font(AppFont.labelStrong)
-                            .foregroundStyle(.tertiary)
-                            .accessibilityHidden(true)
                     }
-
-                    AmountText(value: LedgerFormat.displayAmount(row.amount))
-                        .font(AppFont.tableStrong)
-                        .foregroundStyle(LedgerColors.moneyOut)
 
                     Text(verbatim: shareText)
                         .font(AppFont.label)
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LedgerColors.secondaryText)
+
+                    AmountText(value: LedgerFormat.displayPlainAmount(row.amount))
+                        .font(AppFont.strong)
+                        .foregroundStyle(.primary)
                 }
             } else {
                 HStack(alignment: .center, spacing: 12) {
@@ -116,64 +109,30 @@ struct ReportCategoryCard: View {
                         size: badgeSize
                     )
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(verbatim: row.name)
-                                .font(AppFont.body)
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: row.name)
+                            .font(AppFont.rowTitle)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
 
-                            AmountText(value: LedgerFormat.displayAmount(row.amount))
-                                .font(AppFont.tableStrong)
-                                .foregroundStyle(LedgerColors.moneyOut)
-                                .layoutPriority(1)
-
-                            Text(verbatim: shareText)
-                                .font(AppFont.caption)
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                                .frame(minWidth: 32, alignment: .trailing)
-                        }
-
-                        proportionalBar(ratio: ratio, color: barColor)
+                        Text(verbatim: shareText)
+                            .font(AppFont.label)
+                            .monospacedDigit()
+                            .foregroundStyle(LedgerColors.secondaryText)
+                            .lineLimit(1)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                    Image(systemName: "chevron.right")
-                        .font(AppFont.caption)
-                        .foregroundStyle(.tertiary)
-                        .accessibilityHidden(true)
+                    AmountText(value: LedgerFormat.displayPlainAmount(row.amount))
+                        .font(AppFont.strong)
+                        .foregroundStyle(.primary)
+                        .layoutPriority(1)
                 }
             }
-
-            if dynamicTypeSize.isAccessibilitySize {
-                proportionalBar(ratio: ratio, color: barColor)
-            }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .frame(minHeight: 48)
+        .padding(.vertical, 10)
+        .frame(minHeight: 44)
         .contentShape(Rectangle())
-    }
-
-    private func proportionalBar(ratio: CGFloat, color: Color) -> some View {
-        GeometryReader { proxy in
-            let fillWidth = max(ratio > 0 ? 4 : 0, proxy.size.width * ratio)
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.primary.opacity(0.08))
-                Capsule()
-                    .fill(color)
-                    .frame(width: min(proxy.size.width, fillWidth))
-            }
-        }
-        .frame(height: 4)
-        .accessibilityHidden(true)
-    }
-
-    private func proportion(for amount: Int64) -> CGFloat {
-        guard totalOutgoing > 0, amount > 0 else { return 0 }
-        return min(1, max(0, CGFloat(amount) / CGFloat(totalOutgoing)))
     }
 
     private func accessibilityLabel(for row: ReportCategoryRow) -> String {
@@ -214,33 +173,33 @@ struct CategoryTransactionsView: View {
         let byID = Dictionary(uniqueKeysWithValues: matchingSnapshots.map { ($0.id, $0) })
 
         List {
-            Section {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: drilldown.periodTitle)
-                        .font(AppFont.label)
-                        .foregroundStyle(.secondary)
-                    AmountText(value: LedgerFormat.displayAmount(totalAmount))
-                        .font(AppFont.hero)
-                        .foregroundStyle(LedgerColors.moneyOut)
-                    Text(verbatim: "\(matchingSnapshots.count) giao dịch")
-                        .font(AppFont.label)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 4)
-                .accessibilityElement(children: .combine)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: drilldown.periodTitle)
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.secondaryText)
+                AmountText(value: LedgerFormat.displayAmount(totalAmount), smallerCurrency: true)
+                    .font(AppFont.hero)
+                    .foregroundStyle(.primary)
+                Text(verbatim: "\(matchingSnapshots.count) giao dịch")
+                    .font(AppFont.label)
+                    .monospacedDigit()
+                    .foregroundStyle(LedgerColors.secondaryText)
             }
-            .listRowBackground(LedgerColors.surface)
+            .padding(.vertical, 4)
+            .accessibilityElement(children: .combine)
+            .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 12, trailing: 20))
+            .listRowSeparatorTint(LedgerColors.separator)
+            .listRowBackground(LedgerColors.canvas)
 
             if groupedDays.isEmpty {
-                Section {
-                    Text("Không có giao dịch nào trong danh mục này.")
-                        .font(AppFont.label)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.vertical, 16)
-                }
-                .listRowBackground(Color.clear)
+                Text("Không có giao dịch nào trong danh mục này.")
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.secondaryText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 16)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(LedgerColors.canvas)
             } else {
                 ForEach(groupedDays, id: \.day) { dayGroup in
                     Section {
@@ -249,19 +208,21 @@ struct CategoryTransactionsView: View {
                                 NavigationLink(value: ReportDestination.transaction(snapshot)) {
                                     TransactionRow(snapshot: snapshot, calendar: calendar)
                                 }
+                                .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                                .listRowSeparatorTint(LedgerColors.separator)
+                                .listRowBackground(LedgerColors.canvas)
                             }
                         }
-                        .listRowBackground(LedgerColors.surface)
                     } header: {
                         Text(LedgerFormat.dayHeader(dayGroup.day, now: referenceNow, calendar: calendar))
-                            .font(AppFont.labelStrong)
+                            .font(AppFont.sectionHeading)
+                            .foregroundStyle(.primary)
                             .textCase(nil)
                     }
                 }
             }
         }
-        .listStyle(.insetGrouped)
-        .listSectionSpacing(8)
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
         .navigationTitle(drilldown.name)

@@ -3,7 +3,7 @@ import SwiftUI
 
 struct TransactionRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @ScaledMetric(relativeTo: .callout) private var badgeSize: CGFloat = 32
+    @ScaledMetric(relativeTo: .callout) private var badgeSize: CGFloat = 24
     @ScaledMetric(relativeTo: .body) private var minimumMemoWidth: CGFloat = 80
 
     let snapshot: NoticeSnapshot
@@ -16,15 +16,12 @@ struct TransactionRow: View {
                 stacked
             } else {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) {
+                    HStack(alignment: .center, spacing: 12) {
                         leadingBadge
-                        // Measure the space needed for a column, independent of memo length.
                         textColumn
                             .frame(minWidth: minimumMemoWidth, idealWidth: minimumMemoWidth, alignment: .leading)
                         Spacer(minLength: 8)
-                        if let amountText {
-                            amountView(amountText)
-                        }
+                        trailingView
                     }
                     stacked
                 }
@@ -42,9 +39,19 @@ struct TransactionRow: View {
                 leadingBadge
                 textColumn
             }
-            if let amountText {
-                amountView(amountText)
-            }
+            trailingView
+        }
+    }
+
+    @ViewBuilder
+    private var trailingView: some View {
+        if let amountText {
+            amountView(amountText)
+        } else if snapshot.needsReview {
+            Text("Nhập")
+                .font(AppFont.rowTitle)
+                .foregroundStyle(.primary)
+                .layoutPriority(1)
         }
     }
 
@@ -67,7 +74,7 @@ struct TransactionRow: View {
             IconTile(
                 symbol: badgeSymbol,
                 size: badgeSize,
-                tint: snapshot.needsReview || snapshot.direction == nil ? LedgerColors.attention : .primary
+                tint: snapshot.needsReview ? LedgerColors.attention : .primary
             )
         }
     }
@@ -86,21 +93,22 @@ struct TransactionRow: View {
     private var textColumn: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(verbatim: displayTitle)
-                .font(AppFont.body)
+                .font(AppFont.rowTitle)
                 .foregroundStyle(.primary)
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
 
             Text(verbatim: subtitleText)
                 .font(AppFont.label)
-                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .foregroundStyle(LedgerColors.secondaryText)
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
 
             if snapshot.needsReview {
-                status("Cần xem lại", symbol: "exclamationmark.circle")
+                status("Cần xem lại", symbol: "exclamationmark.circle", color: LedgerColors.attention)
             }
 
             if snapshot.possibleDuplicate {
-                status("Có thể trùng", symbol: "doc.on.doc")
+                status("Có thể trùng", symbol: "doc.on.doc", color: LedgerColors.secondaryText)
             }
         }
     }
@@ -110,27 +118,28 @@ struct TransactionRow: View {
             ? LedgerFormat.dayMonth(snapshot.receivedAt, calendar: calendar)
             : LedgerFormat.time(snapshot.receivedAt, calendar: calendar)
         if let transferCaption, snapshot.singleLineMemo != nil {
-            return "\(snapshot.sourceName) · \(transferCaption) · \(timestamp)"
+            return "\(snapshot.sourceName), \(transferCaption), \(timestamp)"
         }
         if snapshot.transfer == nil, let categoryName = snapshot.categoryName, !categoryName.isEmpty {
-            return "\(snapshot.sourceName) · \(categoryName) · \(timestamp)"
+            return "\(snapshot.sourceName), \(categoryName), \(timestamp)"
         }
-        return "\(snapshot.sourceName) · \(timestamp)"
+        return "\(snapshot.sourceName), \(timestamp)"
     }
 
-    private func status(_ title: String, symbol: String) -> some View {
+    private func status(_ title: String, symbol: String, color: Color) -> some View {
         HStack(spacing: 4) {
             Image(systemName: symbol)
+                .symbolVariant(.none)
             Text(title)
         }
         .font(AppFont.label)
-        .foregroundStyle(LedgerColors.attention)
+        .foregroundStyle(color)
     }
 
     private func amountView(_ text: String) -> some View {
         let color: Color
         if snapshot.possibleDuplicate {
-            color = .secondary
+            color = LedgerColors.secondaryText
         } else if snapshot.transfer != nil {
             color = .primary
         } else {
@@ -146,17 +155,17 @@ struct TransactionRow: View {
         guard let amount = snapshot.amount, let direction = snapshot.direction else {
             return nil
         }
-        return LedgerFormat.signedAmount(amount, direction: direction)
+        return LedgerFormat.signedPlainAmount(amount, direction: direction)
     }
 
     private var badgeSymbol: String {
         if snapshot.needsReview {
-            return "exclamationmark"
+            return "ellipsis"
         }
         switch snapshot.direction {
-        case .incoming: return "arrow.down.left"
-        case .outgoing: return "arrow.up.right"
-        case nil: return "exclamationmark"
+        case .incoming: return "arrow.down"
+        case .outgoing: return "arrow.up"
+        case nil: return "ellipsis"
         }
     }
 
@@ -164,15 +173,15 @@ struct TransactionRow: View {
         var parts: [String] = []
         if let transferCaption {
             parts.append(transferCaption)
-            if let amountText {
-                parts.append(LedgerFormat.spoken(amountText))
+            if let amount = snapshot.amount, let direction = snapshot.direction {
+                parts.append(LedgerFormat.spoken(LedgerFormat.signedAmount(amount, direction: direction)))
             }
             if let memo = snapshot.singleLineMemo {
                 parts.append(memo)
             }
-        } else if let amountText, let direction = snapshot.direction {
+        } else if let amount = snapshot.amount, let direction = snapshot.direction {
             parts.append(direction == .incoming ? "Tiền vào" : "Tiền ra")
-            parts.append(LedgerFormat.spoken(amountText))
+            parts.append(LedgerFormat.spoken(LedgerFormat.signedAmount(amount, direction: direction)))
             if let memo = snapshot.singleLineMemo {
                 parts.append(memo)
             }

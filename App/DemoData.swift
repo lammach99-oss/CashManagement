@@ -152,14 +152,16 @@ enum DemoScreen: String {
             "Tiết kiệm": 150_000_000, "Chứng khoán": 118_500_000, "Vàng": 96_000_000,
             "Tiền mặt, MoMo": 12_000_000, "Quỹ mở": 40_000_000, "Crypto": 20_000_000
         ]
-        let showHoldings = [DemoScreen.goldEntry, .coinEntry, .goldHistory, .goldRing].contains(self)
+        let showHoldings = [DemoScreen.wallet, .walletHidden, .goldEntry, .coinEntry, .goldHistory, .goldRing].contains(self)
         for asset in try AssetStore.load(in: context) where !asset.isAutomatic {
             guard let amount = amounts[asset.name] else { throw AssetError.missing }
             if showHoldings, asset.name == "Vàng" {
                 try AssetStore.setHoldings([.gold(chi: Decimal(75) / 10)], id: asset.id, in: context)
             } else if showHoldings, asset.name == "Crypto" {
-                let holdings: [Holding] = [.coin(id: "bitcoin", quantity: Decimal(2) / 100),
-                                           .coin(id: "ethereum", quantity: Decimal(1) / 10)]
+                let holdings: [Holding] = self == .coinEntry
+                    ? [.coin(id: "bitcoin", quantity: Decimal(2) / 100),
+                       .coin(id: "ethereum", quantity: Decimal(1) / 10)]
+                    : [.coin(id: "bitcoin", quantity: Decimal(16) / 1000)]
                 try AssetStore.setHoldings(holdings, id: asset.id, in: context)
             } else {
                 try AssetStore.setAmount(amount, id: asset.id, in: context)

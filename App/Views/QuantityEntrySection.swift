@@ -80,16 +80,17 @@ struct QuantityEntrySection: View {
     )
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             if asset.holdings.isEmpty && !asset.usesGoldTrades {
-                WalletSegmentedControl(
-                    options: QuantityCategory.allCases,
-                    selection: category,
-                    title: \.title
-                ) { newCategory in
-                    guard newCategory != category else { return }
+                Picker("Loại tài sản", selection: $category) {
+                    ForEach(QuantityCategory.allCases, id: \.self) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .onChange(of: category) { _, _ in
                     focusedField.wrappedValue = nil
-                    category = newCategory
                 }
             }
 
@@ -112,14 +113,14 @@ struct QuantityEntrySection: View {
             return nil
         }.first ?? .zero
 
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             if asset.usesGoldTrades {
                 let heldChiText = LedgerFormat.displayQuantity(heldChi, unit: "chỉ")
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
                     if dynamicTypeSize.isAccessibilitySize {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Số chỉ")
-                                .font(AppFont.strong)
+                                .font(AppFont.rowTitle)
                                 .foregroundStyle(.primary)
                             Text(verbatim: heldChiText)
                                 .font(AppFont.heading)
@@ -130,7 +131,7 @@ struct QuantityEntrySection: View {
                     } else {
                         HStack(spacing: 12) {
                             Text("Số chỉ")
-                                .font(AppFont.strong)
+                                .font(AppFont.rowTitle)
                                 .foregroundStyle(.primary)
                             Spacer(minLength: 8)
                             Text(verbatim: heldChiText)
@@ -143,29 +144,19 @@ struct QuantityEntrySection: View {
 
                     Text("Số chỉ được tính tự động từ các giao dịch trong Sổ vàng.")
                         .font(AppFont.label)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LedgerColors.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(16)
-                .background(
-                    LedgerColors.surface,
-                    in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                )
                 .accessibilityElement(children: .combine)
             } else {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
                     goldInputRow
 
                     Text("1 lượng = 10 chỉ")
                         .font(AppFont.label)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LedgerColors.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(16)
-                .background(
-                    LedgerColors.surface,
-                    in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                )
             }
 
             VStack(alignment: .leading, spacing: 6) {
@@ -173,8 +164,8 @@ struct QuantityEntrySection: View {
                     ForEach(asset.goldPositions, id: \.kind) { position in
                         let kind = LedgerFormat.goldKindName(position.kind)
                         let quantity = LedgerFormat.displayQuantity(position.chi)
-                        let price = position.quote.map { "Mua vào " + LedgerFormat.unsignedAmount($0.price.buy / 10) + "/chỉ" }
-                        let line = "\(kind) · \(quantity) chỉ · \(price ?? "Chưa có giá")"
+                        let price = position.quote.map { "mua vào " + LedgerFormat.unsignedAmount($0.price.buy / 10) + "/chỉ" }
+                        let line = "\(kind), \(quantity) chỉ, \(price ?? "chưa có giá")"
                         Text(verbatim: line)
                             .font(AppFont.labelMedium)
                             .monospacedDigit()
@@ -183,7 +174,7 @@ struct QuantityEntrySection: View {
                         if let source = LedgerFormat.goldPriceSource(position, now: referenceNow) {
                             Text(verbatim: source)
                                 .font(AppFont.label)
-                                .foregroundStyle(LedgerColors.attention)
+                                .foregroundStyle(LedgerColors.secondaryText)
                         }
                     }
                 } else if let pricePerChi = goldUnitValue?.amount {
@@ -197,78 +188,83 @@ struct QuantityEntrySection: View {
                     if let priceDate = goldUnitValue?.priceDate {
                         Text(verbatim: "Cập nhật \(LedgerFormat.priceUpdated(priceDate, now: referenceNow, calendar: calendar))")
                             .font(AppFont.label)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(LedgerColors.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 } else {
                     noPriceRow
                 }
             }
-            .padding(.horizontal, 4)
 
-            NavigationLink(value: GoldTradesRoute()) {
-                HStack(spacing: 10) {
-                    Image(systemName: "book.closed")
-                        .font(AppFont.strong)
-                        .foregroundStyle(LedgerColors.accent)
-                        .accessibilityHidden(true)
+            VStack(spacing: 0) {
+                Rectangle()
+                    .fill(LedgerColors.separator)
+                    .frame(height: 0.5)
 
-                    Text("Sổ vàng")
-                        .font(AppFont.strong)
-                        .foregroundStyle(.primary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .fixedSize(horizontal: false, vertical: true)
+                NavigationLink(value: GoldTradesRoute()) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "book.closed")
+                            .symbolVariant(.none)
+                            .font(AppFont.rowTitle)
+                            .foregroundStyle(.primary)
+                            .accessibilityHidden(true)
 
-                    Image(systemName: "chevron.right")
-                        .font(AppFont.labelStrong)
-                        .foregroundStyle(.tertiary)
-                        .accessibilityHidden(true)
+                        Text("Sổ vàng")
+                            .font(AppFont.rowTitle)
+                            .foregroundStyle(.primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Image(systemName: "chevron.right")
+                            .font(AppFont.caption)
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.vertical, 12)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-                .frame(minHeight: 48)
-                .background(
-                    LedgerColors.surface,
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            }
-            .buttonStyle(TactilePressStyle(pressedScale: 0.985, pressedOpacity: 0.92))
-            .simultaneousGesture(TapGesture().onEnded {
-                focusedField.wrappedValue = nil
-            })
+                .buttonStyle(.plain)
+                .simultaneousGesture(TapGesture().onEnded {
+                    focusedField.wrappedValue = nil
+                })
 
-            Button {
-                focusedField.wrappedValue = nil
-                onOpenGoldHistory(activeGoldKind ?? goldUnitValue?.goldKind ?? asset.goldKind ?? .sjc)
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "chart.line.uptrend.xyaxis")
-                        .font(AppFont.strong)
-                        .foregroundStyle(LedgerColors.accent)
-                        .accessibilityHidden(true)
+                Rectangle()
+                    .fill(LedgerColors.separator)
+                    .frame(height: 0.5)
 
-                    Text("Lịch sử giá vàng")
-                        .font(AppFont.strong)
-                        .foregroundStyle(.primary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    focusedField.wrappedValue = nil
+                    onOpenGoldHistory(activeGoldKind ?? goldUnitValue?.goldKind ?? asset.goldKind ?? .sjc)
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "chart.line.uptrend.xyaxis")
+                            .symbolVariant(.none)
+                            .font(AppFont.rowTitle)
+                            .foregroundStyle(.primary)
+                            .accessibilityHidden(true)
 
-                    Image(systemName: "chevron.right")
-                        .font(AppFont.labelStrong)
-                        .foregroundStyle(.tertiary)
-                        .accessibilityHidden(true)
+                        Text("Lịch sử giá vàng")
+                            .font(AppFont.rowTitle)
+                            .foregroundStyle(.primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Image(systemName: "chevron.right")
+                            .font(AppFont.caption)
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.vertical, 12)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-                .frame(minHeight: 48)
-                .background(
-                    LedgerColors.surface,
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .buttonStyle(.plain)
+
+                Rectangle()
+                    .fill(LedgerColors.separator)
+                    .frame(height: 0.5)
             }
-            .buttonStyle(TactilePressStyle(pressedScale: 0.985, pressedOpacity: 0.92))
         }
     }
 
@@ -277,14 +273,14 @@ struct QuantityEntrySection: View {
         if dynamicTypeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Số chỉ")
-                    .font(AppFont.strong)
+                    .font(AppFont.rowTitle)
                     .foregroundStyle(.primary)
                 goldTextField(alignment: .leading)
             }
         } else {
             HStack(spacing: 12) {
                 Text("Số chỉ")
-                    .font(AppFont.strong)
+                    .font(AppFont.rowTitle)
                     .foregroundStyle(.primary)
                 Spacer(minLength: 8)
                 goldTextField(alignment: .trailing)
@@ -314,10 +310,10 @@ struct QuantityEntrySection: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
                     .background(
-                        LedgerColors.canvas,
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        LedgerColors.controlFill,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                     )
-                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Số chỉ, \(LedgerFormat.maskedAmountSpoken)")
@@ -332,8 +328,8 @@ struct QuantityEntrySection: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
                 .background(
-                    LedgerColors.canvas,
-                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    LedgerColors.controlFill,
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                 )
                 .accessibilityLabel("Số chỉ")
         }
@@ -341,50 +337,44 @@ struct QuantityEntrySection: View {
 
     @ViewBuilder
     private var cryptoSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             if !coinRows.isEmpty {
-                VStack(spacing: 0) {
-                    ForEach($coinRows) { $row in
-                        coinEntryRow($row)
-                        if row.id != coinRows.last?.id {
-                            Divider()
-                                .padding(.leading, 16)
-                        }
-                    }
+                ForEach($coinRows) { $row in
+                    coinEntryRow($row)
+                    Rectangle()
+                        .fill(LedgerColors.separator)
+                        .frame(height: 0.5)
                 }
-                .background(
-                    LedgerColors.surface,
-                    in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                )
             }
 
             Button {
                 focusedField.wrappedValue = nil
                 onAddCoinTapped()
             } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "plus.circle.fill")
-                        .foregroundStyle(LedgerColors.accent)
+                HStack(spacing: 10) {
+                    Image(systemName: "plus")
+                        .symbolVariant(.none)
+                        .font(AppFont.rowTitle)
+                        .foregroundStyle(.primary)
                         .accessibilityHidden(true)
                     Text("Thêm đồng")
-                        .font(AppFont.strong)
+                        .font(AppFont.rowTitle)
                         .foregroundStyle(.primary)
                     Spacer()
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-                .frame(minHeight: 48)
-                .background(
-                    LedgerColors.surface,
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(.vertical, 12)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
-            .buttonStyle(TactilePressStyle(pressedScale: 0.985, pressedOpacity: 0.92))
+            .buttonStyle(.plain)
+
+            Rectangle()
+                .fill(LedgerColors.separator)
+                .frame(height: 0.5)
 
             if showsCryptoNoPrice || !missingCoinIDs.isEmpty {
                 noPriceRow
-                    .padding(.horizontal, 4)
+                    .padding(.top, 12)
             }
         }
     }
@@ -402,11 +392,11 @@ struct QuantityEntrySection: View {
                 HStack(alignment: .top, spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: symbol)
-                            .font(AppFont.strong)
+                            .font(AppFont.rowTitle)
                             .foregroundStyle(.primary)
                         Text(verbatim: name)
                             .font(AppFont.label)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(LedgerColors.secondaryText)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -418,12 +408,12 @@ struct QuantityEntrySection: View {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: symbol)
-                            .font(AppFont.strong)
+                            .font(AppFont.rowTitle)
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                         Text(verbatim: name)
                             .font(AppFont.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(LedgerColors.secondaryText)
                             .lineLimit(1)
                     }
                     .frame(minWidth: 72, alignment: .leading)
@@ -441,12 +431,11 @@ struct QuantityEntrySection: View {
                 Text(verbatim: status.text)
                     .font(AppFont.label)
                     .monospacedDigit()
-                    .foregroundStyle(status.isError ? LedgerColors.attention : .secondary)
+                    .foregroundStyle(status.isError ? LedgerColors.moneyOut : LedgerColors.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel(LedgerFormat.spoken(status.text))
             }
         }
-        .padding(.horizontal, 16)
         .padding(.vertical, 12)
     }
 
@@ -476,7 +465,7 @@ struct QuantityEntrySection: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
                     .background(
-                        LedgerColors.canvas,
+                        LedgerColors.controlFill,
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                     )
                     .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -494,7 +483,7 @@ struct QuantityEntrySection: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
                 .background(
-                    LedgerColors.canvas,
+                    LedgerColors.controlFill,
                     in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                 )
                 .accessibilityLabel("Số lượng \(symbol)")
@@ -508,9 +497,10 @@ struct QuantityEntrySection: View {
             }
             coinRows.removeAll { $0.id == id }
         } label: {
-            Image(systemName: "minus.circle.fill")
+            Image(systemName: "minus.circle")
+                .symbolVariant(.none)
                 .font(AppFont.heading)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(LedgerColors.secondaryText)
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
@@ -541,7 +531,7 @@ struct QuantityEntrySection: View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text("Chưa có giá. Hãy kiểm tra mạng rồi thử lại.")
                 .font(AppFont.label)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(LedgerColors.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -553,8 +543,9 @@ struct QuantityEntrySection: View {
                     onRetryPrice()
                 }
                 .font(AppFont.labelStrong)
-                .foregroundStyle(LedgerColors.accent)
+                .foregroundStyle(.primary)
                 .buttonStyle(.plain)
+                .frame(minHeight: 44)
             }
         }
     }
@@ -563,25 +554,24 @@ struct QuantityEntrySection: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Chỉ gửi mã tài sản khi lấy giá, không gửi số lượng.")
                 .font(AppFont.label)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(LedgerColors.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
 
             switch category {
             case .gold:
                 Text("Giá tham khảo từ vang.today")
                     .font(AppFont.label)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LedgerColors.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             case .crypto:
                 if let url = URL(string: "https://www.coingecko.com") {
                     Link("Giá từ CoinGecko", destination: url)
                         .font(AppFont.label)
-                        .foregroundStyle(LedgerColors.accent)
+                        .foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
-        .padding(.horizontal, 4)
         .padding(.top, 2)
     }
 }
@@ -616,11 +606,11 @@ struct CoinPickerSheet: View {
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(verbatim: coin.symbol)
-                                    .font(AppFont.strong)
+                                    .font(AppFont.rowTitle)
                                     .foregroundStyle(.primary)
                                 Text(verbatim: coin.name)
                                     .font(AppFont.label)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(LedgerColors.secondaryText)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -636,13 +626,15 @@ struct CoinPickerSheet: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(alreadyAdded)
-                    .opacity(alreadyAdded ? 0.55 : 1)
+                    .opacity(alreadyAdded ? 0.5 : 1)
                     .accessibilityLabel("\(coin.symbol), \(coin.name)")
                     .accessibilityValue(alreadyAdded ? "Đã thêm" : "")
-                    .listRowBackground(LedgerColors.surface)
+                    .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                    .listRowSeparatorTint(LedgerColors.separator)
+                    .listRowBackground(LedgerColors.canvas)
                 }
             }
-            .listStyle(.insetGrouped)
+            .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(LedgerColors.canvas)
             .overlay {

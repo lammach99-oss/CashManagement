@@ -51,27 +51,8 @@ struct PocketContainer<Content: View>: View {
     var body: some View {
         content()
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, horizontalPadding)
-            .padding(.vertical, verticalPadding)
-            .background {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .fill(LedgerColors.pocket)
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(
-                        LedgerColors.pocketStitch,
-                        style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])
-                    )
-                    .padding(8)
-                    .allowsHitTesting(false)
-            }
-            .shadow(
-                color: showsShadow ? LedgerColors.pocketShadow : .clear,
-                radius: showsShadow ? 10 : 0,
-                x: 0,
-                y: showsShadow ? -4 : 0
-            )
+            .padding(.horizontal, min(horizontalPadding, 4))
+            .padding(.vertical, min(verticalPadding, 8))
     }
 }
 
@@ -89,78 +70,45 @@ struct TactilePressStyle: ButtonStyle {
 }
 
 struct WalletSegmentedControl<Option: Hashable>: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
     let options: [Option]
     let selection: Option
     let title: (Option) -> String
     let onSelect: (Option) -> Void
 
-    var body: some View {
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(spacing: 4) {
-                    buttons
-                }
-            } else {
-                HStack(spacing: 4) {
-                    buttons
-                }
-            }
-        }
-        .padding(4)
-        .background(
-            LedgerColors.segmentTrack,
-            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+    private var binding: Binding<Option> {
+        Binding(
+            get: { selection },
+            set: { onSelect($0) }
         )
     }
 
-    @ViewBuilder
-    private var buttons: some View {
-        ForEach(options, id: \.self) { option in
-            let isSelected = selection == option
-            Button {
-                onSelect(option)
-            } label: {
-                Text(title(option))
-                    .font(AppFont.segment)
-                    .foregroundStyle(isSelected ? LedgerColors.onAccent : .primary)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                    .minimumScaleFactor(0.8)
-                    .padding(.vertical, 10)
-                    .padding(.horizontal, 6)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background {
-                        if isSelected {
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .fill(LedgerColors.accent)
-                        }
-                    }
-                    .contentShape(Rectangle())
+    var body: some View {
+        Picker("", selection: binding) {
+            ForEach(options, id: \.self) { option in
+                Text(title(option)).tag(option)
             }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(isSelected ? .isSelected : [])
         }
+        .pickerStyle(.segmented)
+        .labelsHidden()
     }
 }
 
 struct GuideStepRow: View {
-    @ScaledMetric(relativeTo: .footnote) private var badgeSize: CGFloat = 24
     let number: Int
     let text: String
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Text(verbatim: "\(number)")
-                .font(AppFont.labelStrong)
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(verbatim: "\(number).")
+                .font(AppFont.rowTitle)
                 .monospacedDigit()
-                .foregroundStyle(LedgerColors.accent)
-                .frame(width: badgeSize, height: badgeSize)
-                .background(LedgerColors.accent.opacity(0.12), in: Circle())
+                .foregroundStyle(LedgerColors.secondaryText)
+                .frame(minWidth: 22, alignment: .leading)
                 .accessibilityHidden(true)
 
             Text(text)
                 .font(AppFont.body)
+                .foregroundStyle(.primary)
                 .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -176,7 +124,7 @@ struct AmountKeypad: View {
     let onDelete: () -> Void
 
     init(
-        keyHeight: CGFloat = 58,
+        keyHeight: CGFloat = 52,
         onKey: @escaping (String) -> Void,
         onDelete: @escaping () -> Void
     ) {
@@ -192,9 +140,9 @@ struct AmountKeypad: View {
     ]
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 4) {
             ForEach(Self.digitRows, id: \.self) { row in
-                HStack(spacing: 8) {
+                HStack(spacing: 4) {
                     ForEach(row, id: \.self) { key in
                         KeypadKeyButton(label: key, voiceOverLabel: key, height: keyHeight) {
                             onKey(key)
@@ -203,7 +151,7 @@ struct AmountKeypad: View {
                 }
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: 4) {
                 KeypadKeyButton(label: "000", voiceOverLabel: "Ba số không", height: keyHeight) {
                     onKey("000")
                 }
@@ -217,13 +165,9 @@ struct AmountKeypad: View {
                         .font(AppFont.key)
                         .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, minHeight: keyHeight, maxHeight: keyHeight)
-                        .background(
-                            LedgerColors.surface,
-                            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(TactilePressStyle(pressedScale: 0.96, pressedOpacity: 0.85))
+                .buttonStyle(TactilePressStyle(pressedScale: 0.94, pressedOpacity: 0.6))
                 .accessibilityLabel("Xóa chữ số")
             }
         }
@@ -245,13 +189,9 @@ private struct KeypadKeyButton: View {
                 .minimumScaleFactor(0.55)
                 .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
-                .background(
-                    LedgerColors.surface,
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .contentShape(Rectangle())
         }
-        .buttonStyle(TactilePressStyle(pressedScale: 0.96, pressedOpacity: 0.85))
+        .buttonStyle(TactilePressStyle(pressedScale: 0.94, pressedOpacity: 0.6))
         .accessibilityLabel(voiceOverLabel)
     }
 }
@@ -283,12 +223,12 @@ struct CalculatorKeypad: View {
     }
 
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 4) {
             digitRow(["1", "2", "3"], operation: .divide)
             digitRow(["4", "5", "6"], operation: .multiply)
             digitRow(["7", "8", "9"], operation: .subtract)
 
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 KeypadKeyButton(label: "000", voiceOverLabel: "Ba số không", height: keyHeight) {
                     onKey("000")
                 }
@@ -302,13 +242,9 @@ struct CalculatorKeypad: View {
                         .font(AppFont.key)
                         .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, minHeight: keyHeight, maxHeight: keyHeight)
-                        .background(
-                            LedgerColors.surface,
-                            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(TactilePressStyle(pressedScale: 0.96, pressedOpacity: 0.85))
+                .buttonStyle(TactilePressStyle(pressedScale: 0.94, pressedOpacity: 0.6))
                 .simultaneousGesture(
                     LongPressGesture(minimumDuration: 0.45).onEnded { _ in
                         clearFeedbackCount += 1
@@ -331,7 +267,7 @@ struct CalculatorKeypad: View {
     }
 
     private func digitRow(_ keys: [String], operation: AmountExpression.Operation) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             ForEach(keys, id: \.self) { key in
                 KeypadKeyButton(label: key, voiceOverLabel: key, height: keyHeight) {
                     onKey(key)
@@ -371,18 +307,14 @@ private struct CalculatorOperationButton: View {
     var body: some View {
         Button(action: action) {
             Text(verbatim: symbol)
-                .font(AppFont.heading)
+                .font(AppFont.key)
                 .lineLimit(1)
                 .minimumScaleFactor(0.65)
-                .foregroundStyle(LedgerColors.accent.opacity(isEnabled ? 1 : 0.35))
+                .foregroundStyle(Color.primary.opacity(isEnabled ? 1 : 0.3))
                 .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
-                .background(
-                    LedgerColors.accent.opacity(isEnabled ? 0.14 : 0.06),
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .contentShape(Rectangle())
         }
-        .buttonStyle(TactilePressStyle(pressedScale: 0.96, pressedOpacity: 0.85))
+        .buttonStyle(TactilePressStyle(pressedScale: 0.94, pressedOpacity: 0.6))
         .disabled(!isEnabled)
         .accessibilityLabel(voiceOverLabel)
     }
@@ -400,8 +332,9 @@ struct PrivacyEyeButton: View {
             privacy.hidesAmounts.toggle()
         } label: {
             Image(systemName: hides ? "eye.slash" : "eye")
+                .symbolVariant(.none)
                 .font(AppFont.body)
-                .foregroundStyle(LedgerColors.pocketSecondary)
+                .foregroundStyle(.primary)
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }

@@ -45,104 +45,109 @@ struct CategoryPickerSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
+                Button {
+                    onSelect(nil)
+                    dismiss()
+                } label: {
+                    HStack(spacing: 12) {
+                        CategoryIcon(
+                            categoryID: nil,
+                            caption: "Chưa phân loại",
+                            placement: .beside,
+                            size: 24,
+                            isSelected: selectedID == nil,
+                            captionFont: selectedID == nil ? AppFont.strong : AppFont.rowTitle,
+                            captionColor: selectedID == nil ? LedgerColors.accent : LedgerColors.secondaryText
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        if selectedID == nil {
+                            Image(systemName: "checkmark")
+                                .font(AppFont.labelStrong)
+                                .foregroundStyle(LedgerColors.accent)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selectedID == nil ? .isSelected : [])
+                .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
+
+                ForEach(categories) { category in
+                    let isSelected = selectedID == category.id
+                    let isCustom = !Self.builtInIDs.contains(category.id)
                     Button {
-                        onSelect(nil)
+                        onSelect(category.id)
                         dismiss()
                     } label: {
                         HStack(spacing: 12) {
                             CategoryIcon(
-                                categoryID: nil,
-                                caption: "Chưa phân loại",
+                                categoryID: category.id,
+                                symbol: category.symbol,
+                                caption: category.name,
                                 placement: .beside,
-                                size: 28,
-                                captionFont: AppFont.body,
-                                captionColor: .primary
+                                size: 24,
+                                isSelected: isSelected,
+                                captionFont: isSelected ? AppFont.strong : AppFont.rowTitle,
+                                captionColor: isSelected ? LedgerColors.accent : .primary
                             )
                             .frame(maxWidth: .infinity, alignment: .leading)
 
-                            if selectedID == nil {
+                            if isSelected {
                                 Image(systemName: "checkmark")
                                     .font(AppFont.labelStrong)
                                     .foregroundStyle(LedgerColors.accent)
                                     .accessibilityHidden(true)
                             }
                         }
-                        .padding(.vertical, 2)
+                        .frame(minHeight: 44)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityAddTraits(selectedID == nil ? .isSelected : [])
-                }
-                .listRowBackground(LedgerColors.surface)
-
-                Section {
-                    ForEach(categories) { category in
-                        let isSelected = selectedID == category.id
-                        let isCustom = !Self.builtInIDs.contains(category.id)
-                        Button {
-                            onSelect(category.id)
-                            dismiss()
-                        } label: {
-                            HStack(spacing: 12) {
-                                CategoryIcon(
-                                    categoryID: category.id,
-                                    symbol: category.symbol,
-                                    caption: category.name,
-                                    placement: .beside,
-                                    size: 28,
-                                    captionFont: AppFont.body,
-                                    captionColor: .primary
-                                )
-                                .frame(maxWidth: .infinity, alignment: .leading)
-
-                                if isSelected {
-                                    Image(systemName: "checkmark")
-                                        .font(AppFont.labelStrong)
-                                        .foregroundStyle(LedgerColors.accent)
-                                        .accessibilityHidden(true)
-                                }
+                    .accessibilityLabel(category.name)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        if isCustom {
+                            Button("Xóa") {
+                                pendingDeletion = category
                             }
-                            .padding(.vertical, 2)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(category.name)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            if isCustom {
-                                Button("Xóa") {
-                                    pendingDeletion = category
-                                }
-                                .tint(LedgerColors.destructive)
-                            }
+                            .tint(LedgerColors.destructive)
                         }
                     }
+                    .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                    .listRowSeparatorTint(LedgerColors.separator)
+                    .listRowBackground(LedgerColors.canvas)
                 }
-                .listRowBackground(LedgerColors.surface)
 
-                Section {
-                    Button {
-                        newCategoryName = ""
-                        showingAddAlert = true
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "plus.circle.fill")
-                                .font(AppFont.body)
-                                .foregroundStyle(LedgerColors.accent)
-                                .accessibilityHidden(true)
-                            Text("Thêm danh mục")
-                                .font(AppFont.strong)
-                                .foregroundStyle(LedgerColors.accent)
-                            Spacer()
-                        }
-                        .contentShape(Rectangle())
+                Button {
+                    newCategoryName = ""
+                    showingAddAlert = true
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "plus")
+                            .symbolVariant(.none)
+                            .font(AppFont.rowTitle)
+                            .foregroundStyle(.primary)
+                            .frame(width: 24, height: 24)
+                            .accessibilityHidden(true)
+                        Text("Thêm danh mục")
+                            .font(AppFont.rowTitle)
+                            .foregroundStyle(.primary)
+                        Spacer()
                     }
-                    .buttonStyle(.plain)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
-                .listRowBackground(LedgerColors.surface)
+                .buttonStyle(.plain)
+                .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
             }
-            .listStyle(.insetGrouped)
+            .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(LedgerColors.canvas)
             .navigationTitle("Chọn danh mục")

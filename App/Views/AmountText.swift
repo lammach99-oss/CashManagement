@@ -2,16 +2,17 @@ import SwiftUI
 
 struct AmountText: View {
     let value: String
+    var smallerCurrency: Bool = false
 
     var body: some View {
         let minimumScale: CGFloat = 0.7
         let text = ViewThatFits(in: .horizontal) {
             ScalableLine(minimumScale: minimumScale) {
-                Text(verbatim: value)
+                renderedText
                     .lineLimit(1)
                     .minimumScaleFactor(minimumScale)
             }
-            Text(verbatim: value)
+            renderedText
                 .lineLimit(nil)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -22,6 +23,15 @@ struct AmountText: View {
         } else {
             text
         }
+    }
+
+    private var renderedText: Text {
+        guard smallerCurrency, value.hasSuffix("₫") else {
+            return Text(verbatim: value)
+        }
+        let numberPart = value.dropLast().trimmingCharacters(in: .whitespaces)
+        return Text(verbatim: numberPart)
+            + Text(verbatim: "\u{2009}₫").font(.title3.weight(.semibold))
     }
 }
 

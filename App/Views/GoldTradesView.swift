@@ -129,8 +129,9 @@ struct GoldTradesView: View {
         ScrollView {
             VStack(spacing: 14) {
                 Image(systemName: "book.closed")
+                    .symbolVariant(.none)
                     .font(AppFont.hero)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LedgerColors.secondaryText)
                     .accessibilityHidden(true)
 
                 Text("Chưa có giao dịch vàng.")
@@ -141,7 +142,7 @@ struct GoldTradesView: View {
 
                 Text("Vàng đang có sẵn thì nhập như một lần mua.")
                     .font(AppFont.body)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LedgerColors.secondaryText)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -151,25 +152,19 @@ struct GoldTradesView: View {
                     Text("Thêm giao dịch vàng")
                         .font(AppFont.strong)
                         .foregroundStyle(LedgerColors.onAccent)
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 12)
+                        .padding(.horizontal, 24)
+                        .frame(minHeight: 48)
                         .background(
                             LedgerColors.action,
-                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
                         )
                 }
                 .buttonStyle(TactilePressStyle(pressedScale: 0.97, pressedOpacity: 0.9))
                 .padding(.top, 4)
             }
             .frame(maxWidth: .infinity)
-            .padding(.horizontal, 24)
-            .padding(.vertical, 44)
-            .background(
-                LedgerColors.surface,
-                in: RoundedRectangle(cornerRadius: 20, style: .continuous)
-            )
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 48)
         }
         .background(LedgerColors.canvas.ignoresSafeArea())
     }
@@ -183,28 +178,29 @@ struct GoldTradesView: View {
         let calendar = LedgerFormat.vietnamCalendar
 
         return List {
-            Section {
-                GoldTradesPocketCard(
-                    unrealised: unrealised,
-                    realised: realised,
-                    totalChi: totalChi
-                )
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            }
+            GoldTradesSummaryHeader(
+                unrealised: unrealised,
+                realised: realised,
+                totalChi: totalChi
+            )
+            .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 12, trailing: 20))
+            .listRowSeparator(.hidden)
+            .listRowBackground(LedgerColors.canvas)
 
             if !positions.isEmpty {
                 Section {
                     ForEach(positions, id: \.kind) { position in
                         GoldPositionRow(position: position)
+                            .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                            .listRowSeparatorTint(LedgerColors.separator)
+                            .listRowBackground(LedgerColors.canvas)
                     }
                 } header: {
                     Text("Đang giữ")
-                        .font(AppFont.labelStrong)
+                        .font(AppFont.sectionHeading)
+                        .foregroundStyle(.primary)
                         .textCase(nil)
                 }
-                .listRowBackground(LedgerColors.surface)
             }
 
             Section {
@@ -225,19 +221,22 @@ struct GoldTradesView: View {
                         }
                         .tint(LedgerColors.destructive)
                     }
+                    .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                    .listRowSeparatorTint(LedgerColors.separator)
+                    .listRowBackground(LedgerColors.canvas)
                 }
             } header: {
                 Text("Giao dịch")
-                    .font(AppFont.labelStrong)
+                    .font(AppFont.sectionHeading)
+                    .foregroundStyle(.primary)
                     .textCase(nil)
             } footer: {
                 Text("Lãi tạm tính dùng giá tiệm mua vào, nên vàng vừa mua thường hiện lỗ.")
                     .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.secondaryText)
             }
-            .listRowBackground(LedgerColors.surface)
         }
-        .listStyle(.insetGrouped)
-        .listSectionSpacing(12)
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
         .refreshable {
@@ -281,7 +280,7 @@ struct GoldTradesView: View {
     }
 }
 
-private struct GoldTradesPocketCard: View {
+private struct GoldTradesSummaryHeader: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -295,58 +294,67 @@ private struct GoldTradesPocketCard: View {
     }
 
     private var unrealisedColor: Color {
-        guard let unrealised else { return LedgerColors.pocketSecondary }
-        if unrealised > 0 { return LedgerColors.pocketMoneyIn }
-        if unrealised < 0 { return LedgerColors.pocketMoneyOut }
-        return LedgerColors.onPocket
+        guard let unrealised else { return LedgerColors.secondaryText }
+        if unrealised > 0 { return LedgerColors.moneyIn }
+        if unrealised < 0 { return LedgerColors.moneyOut }
+        return .primary
     }
 
     private var realisedColor: Color {
-        if realised > 0 { return LedgerColors.pocketMoneyIn }
-        if realised < 0 { return LedgerColors.pocketMoneyOut }
-        return LedgerColors.pocketSecondary
+        if realised > 0 { return LedgerColors.moneyIn }
+        if realised < 0 { return LedgerColors.moneyOut }
+        return LedgerColors.secondaryText
     }
 
     var body: some View {
-        PocketContainer(showsShadow: false, horizontalPadding: 20, verticalPadding: 22) {
-            VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Lãi tạm tính")
-                        .font(AppFont.labelMedium)
-                        .foregroundStyle(LedgerColors.pocketSecondary)
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Lãi tạm tính")
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.secondaryText)
 
-                    AmountText(value: unrealisedText)
-                        .font(AppFont.hero)
-                        .foregroundStyle(unrealisedColor)
-                        .contentTransition(reduceMotion ? .identity : .numericText())
-                        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: unrealisedText)
-                }
-                .accessibilityElement(children: .combine)
-
-                secondaryFigures
-                    .padding(.top, 18)
+                AmountText(value: unrealisedText, smallerCurrency: true)
+                    .font(AppFont.hero)
+                    .foregroundStyle(unrealisedColor)
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: unrealisedText)
             }
-        }
-    }
+            .accessibilityElement(children: .combine)
 
-    @ViewBuilder
-    private var secondaryFigures: some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 12) {
-                realisedColumn
-                holdingColumn
-            }
-        } else {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 16) {
-                    realisedColumn
-                    Spacer(minLength: 12)
-                    holdingColumn
+            VStack(spacing: 0) {
+                Rectangle()
+                    .fill(LedgerColors.separator)
+                    .frame(height: 0.5)
+
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 12) {
+                        realisedColumn
+                        Rectangle()
+                            .fill(LedgerColors.separator)
+                            .frame(height: 0.5)
+                        holdingColumn
+                    }
+                    .padding(.vertical, 10)
+                } else {
+                    HStack(alignment: .top, spacing: 0) {
+                        realisedColumn
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.trailing, 12)
+
+                        Rectangle()
+                            .fill(LedgerColors.separator)
+                            .frame(width: 0.5)
+
+                        holdingColumn
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.leading, 16)
+                    }
+                    .padding(.vertical, 10)
                 }
-                VStack(alignment: .leading, spacing: 12) {
-                    realisedColumn
-                    holdingColumn
-                }
+
+                Rectangle()
+                    .fill(LedgerColors.separator)
+                    .frame(height: 0.5)
             }
         }
     }
@@ -355,9 +363,9 @@ private struct GoldTradesPocketCard: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Lãi đã chốt")
                 .font(AppFont.label)
-                .foregroundStyle(LedgerColors.pocketSecondary)
-            AmountText(value: LedgerFormat.netAmount(realised))
-                .font(AppFont.strong)
+                .foregroundStyle(LedgerColors.secondaryText)
+            AmountText(value: LedgerFormat.netPlainAmount(realised, showPlus: true))
+                .font(AppFont.heading)
                 .foregroundStyle(realisedColor)
         }
         .accessibilityElement(children: .combine)
@@ -368,11 +376,11 @@ private struct GoldTradesPocketCard: View {
         return VStack(alignment: .leading, spacing: 4) {
             Text("Số vàng đang giữ")
                 .font(AppFont.label)
-                .foregroundStyle(LedgerColors.pocketSecondary)
+                .foregroundStyle(LedgerColors.secondaryText)
             Text(verbatim: holdingText)
-                .font(AppFont.strong)
+                .font(AppFont.heading)
                 .monospacedDigit()
-                .foregroundStyle(LedgerColors.onPocket)
+                .foregroundStyle(.primary)
                 .accessibilityLabel(LedgerFormat.spoken(holdingText))
         }
         .accessibilityElement(children: .combine)
@@ -386,14 +394,14 @@ private struct GoldPositionRow: View {
 
     private var unrealisedText: String {
         guard let unrealised = position.unrealised else { return "\u{2013}" }
-        return LedgerFormat.netAmount(unrealised)
+        return LedgerFormat.netPlainAmount(unrealised, showPlus: true)
     }
 
     private var unrealisedColor: Color {
-        guard let unrealised = position.unrealised else { return .secondary }
+        guard let unrealised = position.unrealised else { return LedgerColors.secondaryText }
         if unrealised > 0 { return LedgerColors.moneyIn }
         if unrealised < 0 { return LedgerColors.moneyOut }
-        return .secondary
+        return LedgerColors.secondaryText
     }
 
     var body: some View {
@@ -415,20 +423,20 @@ private struct GoldPositionRow: View {
                 label: "Giá vốn bình quân",
                 value: LedgerFormat.hidesAmounts
                     ? LedgerFormat.maskedAmount
-                    : "\(LedgerFormat.displayAmount(position.averagePerChi))/chỉ",
+                    : "\(LedgerFormat.displayPlainAmount(position.averagePerChi))/chỉ",
                 color: .primary
             )
 
             metricRow(
                 label: "Giá trị hiện tại",
-                value: position.value.map(LedgerFormat.displayAmount) ?? "Chưa có giá",
-                color: position.value == nil ? .secondary : .primary
+                value: position.value.map(LedgerFormat.displayPlainAmount) ?? "Chưa có giá",
+                color: position.value == nil ? LedgerColors.secondaryText : .primary
             )
 
             if let source = LedgerFormat.goldPriceSource(position, now: Date()) {
                 Text(verbatim: source)
                     .font(AppFont.label)
-                    .foregroundStyle(LedgerColors.attention)
+                    .foregroundStyle(LedgerColors.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -448,7 +456,7 @@ private struct GoldPositionRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(label)
                     .font(AppFont.label)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LedgerColors.secondaryText)
                 AmountText(value: value)
                     .font(AppFont.tableStrong)
                     .foregroundStyle(color)
@@ -457,7 +465,7 @@ private struct GoldPositionRow: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(label)
                     .font(AppFont.label)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LedgerColors.secondaryText)
                 Spacer(minLength: 8)
                 AmountText(value: value)
                     .font(AppFont.tableStrong)
@@ -481,7 +489,7 @@ private struct GoldTradeListRow: View {
 
     private var totalText: String {
         if let total = try? GoldTrades.roundedTotal(chi: trade.chi, pricePerChi: trade.pricePerChi) {
-            return LedgerFormat.displayAmount(total)
+            return LedgerFormat.displayPlainAmount(total)
         }
         return "\u{2013}"
     }
@@ -489,9 +497,9 @@ private struct GoldTradeListRow: View {
     private var subtitleText: String {
         let dateText = LedgerFormat.dayMonthYear(trade.date, calendar: calendar)
         if LedgerFormat.hidesAmounts {
-            return "\(dateText) · \(LedgerFormat.maskedAmount)"
+            return "\(dateText), \(LedgerFormat.maskedAmount)"
         }
-        return "\(dateText) · \(LedgerFormat.displayAmount(trade.pricePerChi))/chỉ"
+        return "\(dateText), \(LedgerFormat.displayPlainAmount(trade.pricePerChi))/chỉ"
     }
 
     private var trimmedNote: String? {
@@ -515,7 +523,7 @@ private struct GoldTradeListRow: View {
                 }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 2)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
@@ -526,20 +534,20 @@ private struct GoldTradeListRow: View {
     private var leftColumn: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(verbatim: titleText)
-                .font(AppFont.strong)
+                .font(AppFont.rowTitle)
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
 
             Text(verbatim: subtitleText)
                 .font(AppFont.label)
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(LedgerColors.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
 
             if let trimmedNote {
                 Text(verbatim: trimmedNote)
                     .font(AppFont.label)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LedgerColors.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -554,8 +562,8 @@ private struct GoldTradeListRow: View {
             if let profit = realisedProfit {
                 let profitColor: Color = profit > 0
                     ? LedgerColors.moneyIn
-                    : (profit < 0 ? LedgerColors.moneyOut : .secondary)
-                AmountText(value: LedgerFormat.netAmount(profit))
+                    : (profit < 0 ? LedgerColors.moneyOut : LedgerColors.secondaryText)
+                AmountText(value: LedgerFormat.netPlainAmount(profit, showPlus: true))
                     .font(AppFont.labelMedium)
                     .foregroundStyle(profitColor)
             }
