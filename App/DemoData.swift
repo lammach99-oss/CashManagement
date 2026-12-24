@@ -59,7 +59,7 @@ enum DemoScreen: String {
             let record = StoredNotice(BankNotice(source: source, title: title, subtitle: "",
                                                  body: body, receivedAt: date))
             context.insert(record)
-            try context.save()
+            try NoticeStore.save(context)
             try NoticeStore.process(record, in: context)
         }
 
@@ -143,7 +143,7 @@ enum DemoScreen: String {
             let price = invented[coin.id] ?? Decimal(100_000 + index * 5_000)
             context.insert(StoredCoinPrice(id: coin.id, quote: CoinPrice(vnd: price, date: now)))
         }
-        try context.save()
+        try NoticeStore.save(context)
     }
 
     @MainActor
@@ -293,12 +293,152 @@ enum DemoScreen: String {
     private static func migratedContainer() -> ModelContainer {
         do {
             try BeforeCredits.checkMigration()
+            try checkMoney()
             _ = try migrate(from: .v11)
             _ = try migrate(from: .v12)
             return try migrate(from: .v13)
         } catch {
             fatalError("Migration check failed: \(error)")
         }
+    }
+
+    @MainActor
+    private static func checkMoney() throws {
+        let schema = NoticeStore.schema
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let context = container.mainContext
+        context.autosaveEnabled = false
+        let cards = try EntryStore.cards(in: context)
+        guard let bank = cards.first(where: { $0.isAutomatic }), let cash = cards.first(where: { !$0.isAutomatic })
+        else { fatalError("Missing test wallets") }
+
+        func capture(_ title: String, _ body: String) throws -> StoredNotice {
+            let row = StoredNotice(BankNotice(source: .techcombank, title: title, subtitle: "", body: body, receivedAt: Date()))
+            context.insert(row)
+            try NoticeStore.save(context)
+            try NoticeStore.process(row, in: context)
+            return row
+        }
+        func balance() throws -> Int64? {
+            try EntryStore.cards(in: context).first(where: { $0.id == bank.id })?.amount
+        }
+        for direction in [Direction.outgoing, .incoming] {
+            let outgoing = direction == .outgoing
+            let title = outgoing ? "- VND 100,000" : "+ VND 100,000"
+            try AssetStore.setAmount(outgoing ? 1_000_000 : 800_000, id: bank.id, in: context)
+            let notice = try capture(title, "Số dư: VND 900,000")
+            var draft = EntryDraft(direction: direction, amount: 100_000, card: .asset(bank.id))
+            let warnings = try EntryStore.warnings(for: draft, editing: nil, in: context)
+            guard try EntryStore.preview(draft, editing: nil, in: context) == .remaining(900_000)
+            else { fatalError("Preview charged a repeat") }
+            let id = try EntryStore.save(draft, editing: nil, accepting: warnings, in: context)
+            guard notice.matchesEntry, try balance() == 900_000 else { fatalError("Double wallet posting") }
+            draft.amount = 50_000
+            try EntryStore.save(draft, editing: id, accepting: [], in: context)
+            guard !notice.matchesEntry, try balance() == (outgoing ? 850_000 : 950_000)
+            else { fatalError("Edit did not release match") }
+            draft.amount = 100_000
+            try EntryStore.save(draft, editing: id, accepting: warnings, in: context)
+            try EntryStore.countDuplicate(id: notice.persistentModelID, in: context)
+            guard try balance() == (outgoing ? 800_000 : 1_000_000) else { fatalError("Separate posting lost") }
+            try NoticeStore.delete(notice, in: context)
+            guard try balance() == 900_000 else { fatalError("Lost wallet fallback") }
+            let later = try capture(title, "Số dư: VND 900,000")
+            guard later.matchesEntry, try balance() == 900_000 else { fatalError("Late bank posting") }
+            try NoticeStore.delete(EntryStore.record(id, in: context), in: context)
+            guard !later.matchesEntry, try balance() == 900_000 else { fatalError("Lost bank reading") }
+            try NoticeStore.delete(later, in: context)
+        }
+
+        try AssetStore.setAmount(500, id: cash.id, in: context)
+        let id = try EntryStore.save(EntryDraft(amount: 100, card: .asset(cash.id)), editing: nil, accepting: [], in: context)
+        try AssetStore.setHoldings([.gold(chi: 1)], id: cash.id, in: context)
+        var memo = try EntryStore.draft(for: id, in: context)
+        memo.content = "Đã sửa"
+        try EntryStore.save(memo, editing: id, accepting: [], in: context)
+        let edited = try EntryStore.record(id, in: context)
+        guard edited.card?.persistentModelID == cash.id, edited.cardDelta == -100 else { fatalError("Wallet detached") }
+        try AssetStore.setHoldings([], id: cash.id, in: context)
+
+        let card = try CreditStore.save(CreditDraft(kind: .card, name: "Thẻ", amount: 0), editing: nil, in: context)
+        let purchase = EntryDraft(amount: 100_000, card: .credit(card))
+        let buy = try EntryStore.save(purchase, editing: nil, accepting: [], in: context)
+        let first = try capture("- VND 100,000", "Số dư: VND 800,000")
+        try CreditStore.link(notice: first.persistentModelID, to: card, in: context)
+        let copy = try capture("- VND 100,000", "Số dư: VND 800,000")
+        guard !first.matchesEntry, copy.possibleDuplicate,
+              try EntryStore.warnings(for: purchase, editing: nil, in: context).isEmpty,
+              try CreditStore.draft(for: card, in: context).amount == 0 else { fatalError("Purchase hid repayment") }
+        try NoticeStore.delete(first, in: context)
+        guard copy.credit?.persistentModelID == card, copy.transferKind == Transfer.payDebt.rawValue,
+              try CreditStore.draft(for: card, in: context).amount == 0 else { fatalError("Lost promoted repayment") }
+        let row = try EntryStore.record(buy, in: context)
+        let undo = SavedEntrySnapshot(record: row)
+        let second = try CreditStore.save(CreditDraft(kind: .card, name: "Thẻ khác", amount: 0), editing: nil, in: context)
+        var moved = purchase
+        moved.card = .credit(second)
+        try EntryStore.save(moved, editing: buy, accepting: [], in: context)
+        guard undo?.matches(row) == false else { fatalError("Undo ignored credit change") }
+        var renamed = try CreditStore.draft(for: card, in: context)
+        renamed.name = "Thẻ đã đổi tên"
+        try CreditStore.save(renamed, editing: card, in: context)
+        let totals = try CreditStore.totals(in: context)
+        guard renamed.amount == -100_000, totals.debts == 100_000, totals.net == totals.assets
+        else { fatalError("Overpaid credit lost") }
+
+        let repeatNotice = try capture("- VND 600", "Giao dịch cho vay")
+        let day = LedgerFormat.calendar.component(.day, from: Date())
+        let lent = CreditDraft(kind: .lent, name: "Minh", amount: 600, schedule: .monthly(dueDay: day, statementDay: nil),
+                               installment: 100, remindersOn: false, openingCard: .asset(cash.id))
+        guard let entry = lent.openingEntry else { fatalError("Missing opening") }
+        let warnings = try EntryStore.warnings(for: entry, editing: nil, in: context)
+        let loan = try CreditStore.save(lent, editing: nil, accepting: warnings, in: context)
+        let stored = try CreditStore.find(loan, in: context)
+        guard warnings.count == 2, repeatNotice.matchesEntry, stored.installment == 100,
+              stored.status(now: Date()).state == .toPay(amount: 100, daysLeft: 0)
+        else { fatalError("Opening installment missing") }
+        try checkPlan(in: context)
+    }
+
+    @MainActor
+    private static func checkPlan(in context: ModelContext) throws {
+        let calendar = LedgerFormat.calendar
+        guard let first = calendar.date(from: DateComponents(year: 2099, month: 1, day: 31))
+        else { fatalError("Invalid first due date") }
+        guard CreditFormat.owedText(.min).contains(Int64.min.magnitude.formatted(.number.locale(LedgerFormat.locale)))
+        else { fatalError("Incorrect overpayment magnitude") }
+        let rate = Decimal(1124) / 1000
+        guard CreditFormat.parseDecimal(CreditFormat.editableDecimal(rate)) == rate else { fatalError("Rounded rate") }
+        func plan(_ fee: Int64) -> InstallmentPlan {
+            InstallmentPlan(price: 1_200_000, cashPrice: 1_200_000, downPayment: 0, months: 6, monthlyRate: rate,
+                            method: .flat, upfrontFee: .percent(rate), monthlyFee: fee)
+        }
+        let draft = CreditDraft(kind: .loan, name: "Máy", schedule: .once(first), plan: plan(0), remindersOn: false)
+        let id = try CreditStore.save(draft, editing: nil, in: context)
+        let stored = try CreditStore.find(id, in: context)
+        let typedAt = stored.typedAt
+        let move = CreditMoveDraft(creditID: id, transfer: .payDebt, amount: 100_000)
+        let payment = try CreditStore.record(move, accepting: [], in: context)
+        var edit = try CreditStore.draft(for: id, in: context)
+        let original = try plan(0).result().get().open(afterPaid: 0)
+        guard edit.firstDue == first, edit.plan == plan(0), edit.amount == original - 100_000,
+              stored.status(now: Date()).state == .notYet else { fatalError("Plan did not round trip") }
+        edit.name = "Máy mới"
+        try CreditStore.save(edit, editing: id, in: context)
+        guard stored.typedAt == typedAt, stored.status(now: Date()).owed == original - 100_000
+        else { fatalError("Rename retyped debt") }
+        edit.plan = plan(10_000)
+        try CreditStore.save(edit, editing: id, in: context)
+        guard stored.status(now: Date()).owed == original - 40_000 else { fatalError("Lost partial payment") }
+        try NoticeStore.delete(EntryStore.record(payment, in: context), in: context)
+        guard stored.status(now: Date()).owed == original + 60_000 else { fatalError("Payment no longer live") }
+        edit.paidPeriods = 6
+        try CreditStore.save(edit, editing: id, in: context)
+        var closed = try CreditStore.draft(for: id, in: context)
+        closed.name = "Máy đã trả hết"
+        try CreditStore.save(closed, editing: id, in: context)
+        guard closed.paidPeriods == 6, stored.status(now: Date()).owed == 0 else { fatalError("Reopened plan") }
     }
 
     private enum Release { case v11, v12, v13 }
@@ -335,7 +475,8 @@ enum DemoScreen: String {
                     bank.updatedAt = nil
                     bank.sortOrder = 0
                     context.insert(bank)
-                    for delay in [540.0, 1080.0] {
+                    // The repeat at minute 27 was deleted in 1.2, leaving a gap before minute 36.
+                    for delay in [540.0, 1080.0, 2160.0] {
                         let copy = Legacy.StoredNotice(input)
                         copy.receivedAt = input.receivedAt.addingTimeInterval(delay)
                         copy.possibleDuplicate = true
@@ -344,7 +485,7 @@ enum DemoScreen: String {
                 }
             }
             if version != .v11 { context.insert(Legacy.StoredAsset()) }
-            try context.save()
+            try NoticeStore.save(context)
         }
 
         let container = try NoticeStore.openStore(at: url)
@@ -354,7 +495,7 @@ enum DemoScreen: String {
         guard deletions.map(\.syncID) == (version == .v13 ? ["deleted"] : []) else {
             fatalError("Migration lost pending Sheet deletions")
         }
-        guard notices.count == (version == .v12 ? 3 : 1), let row = notices.first, row.syncID == (version == .v13 ? "saved" : nil),
+        guard notices.count == (version == .v12 ? 4 : 1), let row = notices.first, row.syncID == (version == .v13 ? "saved" : nil),
               row.body == input.body, row.title == input.title, row.processed,
               row.credit == nil, row.creditAt == nil, row.transferKind == nil,
               !row.isManual, row.categoryID == nil, row.card == nil, row.cardDelta == 0,
@@ -567,7 +708,7 @@ private enum BeforeCredits {
             context.insert(preference)
             row.card = wallet
             preference.lastCard = wallet
-            try context.save()
+            try NoticeStore.save(context)
         }
         let container = try NoticeStore.openStore(at: url)
         let context = container.mainContext

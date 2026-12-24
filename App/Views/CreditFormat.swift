@@ -5,6 +5,31 @@ import SwiftUI
 enum CreditFormat {
     static let reminderDayOptions: [Int] = [7, 5, 3, 1, 0]
 
+    static func warningButton(_ pendingWarnings: [EntryWarning]) -> String {
+        if pendingWarnings.count == 1, case .notEnough = pendingWarnings[0] {
+            return "Lưu và đưa thẻ về 0\u{00A0}₫"
+        }
+        return "Vẫn lưu"
+    }
+
+    static func warningMessage(_ pendingWarnings: [EntryWarning], now: Date) -> String {
+        let calendar = LedgerFormat.calendar
+        return pendingWarnings.map { warning in
+            switch warning {
+            case .possibleDuplicate(let notice):
+                let timeText = LedgerFormat.lastSyncDateTime(
+                    notice.receivedAt,
+                    now: now,
+                    calendar: calendar
+                )
+                let summary = "\(notice.rowTitle) (\(notice.sourceName), \(timeText))"
+                return "Có giao dịch giống vậy: \(summary). Vẫn lưu?"
+            case .notEnough(let card, let balance):
+                return "Thẻ \(card) chỉ còn \(LedgerFormat.displayAmount(balance)). Lưu và đưa thẻ về 0\u{00A0}₫?"
+            }
+        }.joined(separator: "\n")
+    }
+
     static func kindTitle(_ kind: CreditKind) -> String {
         switch kind {
         case .card: return "Thẻ tín dụng, ví trả sau"
@@ -210,9 +235,19 @@ enum CreditFormat {
         }
     }
 
+    static func magnitude(_ value: Int64) -> String {
+        if LedgerFormat.hidesAmounts { return LedgerFormat.maskedAmount }
+        return value.magnitude.formatted(.number.locale(LedgerFormat.locale)) + "\u{00A0}₫"
+    }
+
+    static func editableDecimal(_ value: Decimal) -> String {
+        var number = value
+        return NSDecimalString(&number, LedgerFormat.locale)
+    }
+
     static func owedText(_ owed: Int64) -> String {
         if owed < 0 {
-            return "Dư có \(LedgerFormat.displayAmount(-owed))"
+            return "Dư có \(CreditFormat.magnitude(owed))"
         }
         return LedgerFormat.displayAmount(owed)
     }

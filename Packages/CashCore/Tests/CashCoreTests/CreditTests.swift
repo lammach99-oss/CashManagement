@@ -19,11 +19,77 @@ final class CreditTests: XCTestCase {
                         created: Date? = nil, entries: [CreditEntry] = [], settled: Date? = nil) -> CreditStatus {
         Credit.status(typed: typed, typedAt: typedAt ?? date(1, 1, year: 2022),
                       createdAt: created ?? date(1, 1, year: 2022), terms: terms, entries: entries,
-                      settledDue: settled, now: now, calendar: calendar)
+                      settledStatement: settled.map { Credit.dayKey($0, calendar: calendar) }, now: now, calendar: calendar)
     }
 
     private func entry(_ amount: Int64, _ date: Date, since: Date? = nil) -> CreditEntry {
         CreditEntry(amount: amount, date: date, since: since ?? date)
+    }
+
+    func testFirstDueSkipsEarlierCyclesAndClampsOnlyFebruary() {
+        let terms = CreditTerms(kind: .loan, schedule: .monthly(dueDay: 31, statementDay: nil),
+                                installment: 30, firstDue: date(1, 31))
+        let now = date(9, 1, year: 2023)
+        let early = status(terms, now)
+        XCTAssertEqual(early.state, .notYet)
+        XCTAssertNil(early.due)
+        XCTAssertEqual(early.nextDue, date(1, 31))
+        XCTAssertEqual(reminders(terms, early, now: now).first, date(1, 31, 9))
+        let earlyAlerts = Credit.reminders(status: early, terms: terms, daysBefore: [7, 0], hour: 9, minute: 0,
+                                         cycles: 2, now: now, calendar: calendar)
+        XCTAssertEqual(earlyAlerts.map(\.fireDate), [date(1, 31, 9), date(2, 22, 9), date(2, 29, 9)])
+        XCTAssertEqual(status(terms, date(1, 20)).state, .notYet)
+        XCTAssertEqual(status(terms, date(1, 31)).state, .toPay(amount: 30, daysLeft: 0))
+        XCTAssertEqual(status(terms, date(2, 20)).due, date(2, 29))
+        XCTAssertEqual(status(terms, date(3, 20)).due, date(3, 31))
+    }
+
+    func testWalletOpeningIsPrincipalEvenAfterCycleStarts() {
+        let now = date(1, 12)
+        for kind in [CreditKind.loan, .lent] {
+            let terms = CreditTerms(kind: kind, schedule: .monthly(dueDay: 15, statementDay: nil), installment: 30)
+            let opening = CreditEntry(amount: 100, date: now, since: now, isOpening: true)
+            let wallet = status(terms, now, typed: 0, created: now, entries: [opening, entry(-10, now)])
+            XCTAssertEqual(wallet, status(terms, now, created: now, entries: [entry(-10, now)]))
+            XCTAssertEqual(wallet.state, .toPay(amount: 20, daysLeft: 3))
+        }
+    }
+
+    func testSettlementIdentifiesStatementEvenWithSharedDueDay() {
+        let terms = CreditTerms(kind: .card, schedule: .monthly(dueDay: 31, statementDay: 30))
+        let first = status(terms, date(3, 5))
+        let second = status(terms, date(3, 31), settled: date(3, 1))
+        XCTAssertEqual(first.statementKey, 20240301)
+        XCTAssertEqual(first.due, second.due)
+        XCTAssertEqual(second.state, .toPay(amount: 100, daysLeft: 0))
+    }
+
+    func testCalendarKeysKeepDueAndSettlementAcrossZones() throws {
+        var west = calendar
+        west.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let key = Credit.dayKey(date(3, 31), calendar: calendar)
+        let local = try XCTUnwrap(Credit.date(forDay: key, calendar: west))
+        XCTAssertEqual(west.component(.day, from: local), 31)
+        let value = Credit.status(typed: 100, typedAt: date(1, 1), createdAt: date(1, 1), terms: card,
+                                  entries: [], settledStatement: Credit.dayKey(date(3, 6), calendar: calendar),
+                                  now: local, calendar: west)
+        XCTAssertEqual(value.state, .settled)
+    }
+
+    func testOverpaymentAddsToNetWithoutReducingOtherDebts() {
+        let totals = CreditTotals(assets: 1_000_000, balances: [(.loan, 300_000), (.lent, 120_000), (.card, -50_000)])
+        XCTAssertEqual(totals.debts, 300_000)
+        XCTAssertEqual(totals.lent, 120_000)
+        XCTAssertEqual(totals.net, 870_000)
+        XCTAssertEqual(CreditTotals(assets: 0, balances: [(.card, .min)]).net, .max)
+    }
+
+    func testOnlyLoanRepaymentCanUseSpendingCategory() {
+        XCTAssertTrue(Transfer.payDebt.isSpending(for: .loan, paymentsAreSpending: true))
+        XCTAssertFalse(Transfer.payDebt.isSpending(for: .loan, paymentsAreSpending: false))
+        XCTAssertFalse(Transfer.payDebt.isSpending(for: .card, paymentsAreSpending: true))
+        XCTAssertFalse(Transfer.borrow.isSpending(for: .loan, paymentsAreSpending: true))
+        XCTAssertFalse(Transfer.lend.isSpending(for: .lent, paymentsAreSpending: true))
     }
 
     func testSignedMovementsIgnoreReviewAndDuplicates() {
@@ -103,8 +169,8 @@ final class CreditTests: XCTestCase {
         XCTAssertEqual(late.nextDue, date(2, 15))
         XCTAssertEqual(status(card, date(1, 20), created: date(1, 15, 22)).state,
                        .toPay(amount: 100, daysLeft: -5))
-        XCTAssertEqual(status(card, date(1, 10), settled: date(1, 15, 21)).state, .settled)
-        XCTAssertEqual(status(card, date(2, 10), settled: date(1, 15, 21)).state,
+        XCTAssertEqual(status(card, date(1, 10), settled: date(1, 6, 21)).state, .settled)
+        XCTAssertEqual(status(card, date(2, 10), settled: date(1, 6, 21)).state,
                        .toPay(amount: 100, daysLeft: 5))
     }
 
@@ -130,6 +196,7 @@ final class CreditTests: XCTestCase {
             let before = status(terms, date(1, 14, 23), settled: date(1, 15))
             XCTAssertEqual(before.due, date(1, 15))
             XCTAssertNil(before.nextDue)
+            XCTAssertNil(before.statementKey)
             XCTAssertEqual(before.state, .toPay(amount: 100, daysLeft: 1))
             XCTAssertEqual(status(terms, date(1, 15, 22)).state, .toPay(amount: 100, daysLeft: 0))
             let partial = status(terms, date(2, 15), created: date(1, 16), entries: [entry(-30, date(1, 20))])
@@ -139,17 +206,17 @@ final class CreditTests: XCTestCase {
         }
     }
 
-    func testRemindersSkipExactFireTimeAndOnlyCurrentCycleHasOverdueAlert() {
+    func testNothingDueKeepsAdvanceAndSameDayRemindersOnly() {
         let now = date(1, 12, 9, 30)
         let empty = status(card, now, typed: 0)
         let reminders = Credit.reminders(status: empty, terms: card, daysBefore: Set([3, 1, 1, 0]),
                                          hour: 9, minute: 30, cycles: 2, now: now, calendar: calendar)
-        XCTAssertEqual(reminders.map(\.daysLeft), [1, 0, -1, 3, 1, 0])
+        XCTAssertEqual(reminders.map(\.daysLeft), [1, 0, 3, 1, 0])
         XCTAssertEqual(reminders.map(\.fireDate), [
-            date(1, 14, 9, 30), date(1, 15, 9, 30), date(1, 16, 9, 30),
+            date(1, 14, 9, 30), date(1, 15, 9, 30),
             date(2, 12, 9, 30), date(2, 14, 9, 30), date(2, 15, 9, 30)
         ])
-        XCTAssertEqual(reminders.first { $0.daysLeft == -1 }?.due, date(1, 15))
+        XCTAssertFalse(reminders.contains { $0.daysLeft < 0 })
         XCTAssertEqual(reminders.last?.due, date(2, 15))
     }
 
@@ -162,7 +229,7 @@ final class CreditTests: XCTestCase {
         let now = date(1, 12)
         for kind in CreditKind.allCases {
             let terms = CreditTerms(kind: kind, schedule: .monthly(dueDay: 31, statementDay: 5))
-            let paid = status(terms, now, settled: date(1, 31))
+            let paid = status(terms, now, settled: date(1, 6))
             XCTAssertEqual(reminders(terms, paid, now: now), [date(2, 29, 9), date(3, 31, 9)])
             let zero = status(terms, now, entries: [entry(-100, now)])
             XCTAssertEqual(reminders(terms, zero, now: now), kind == .card ? [date(2, 29, 9), date(3, 31, 9)] : [])
@@ -204,7 +271,7 @@ final class CreditTests: XCTestCase {
         let now = local(9, 23)
         let terms = CreditTerms(kind: .lent, schedule: .once(local(11, 12)))
         let value = Credit.status(typed: 50, typedAt: now, createdAt: now, terms: terms,
-                                  entries: [], settledDue: nil, now: now, calendar: eastern)
+                                  entries: [], settledStatement: nil, now: now, calendar: eastern)
         XCTAssertEqual(value.state, .toPay(amount: 50, daysLeft: 2))
         let alerts = Credit.reminders(status: value, terms: terms, daysBefore: [1, 0], hour: 9, minute: 0,
                                       cycles: 1, now: now, calendar: eastern)

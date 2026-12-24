@@ -26,6 +26,7 @@ struct SavedEntrySnapshot: Equatable {
     let content: String
     let date: Date
     let cardID: PersistentIdentifier?
+    let creditID: PersistentIdentifier?
 
     init(
         amount: Int64,
@@ -33,7 +34,8 @@ struct SavedEntrySnapshot: Equatable {
         categoryID: String?,
         content: String,
         date: Date,
-        cardID: PersistentIdentifier?
+        cardID: PersistentIdentifier?,
+        creditID: PersistentIdentifier? = nil
     ) {
         self.amount = amount
         self.direction = direction
@@ -41,6 +43,7 @@ struct SavedEntrySnapshot: Equatable {
         self.content = content
         self.date = date
         self.cardID = cardID
+        self.creditID = creditID
     }
 
     init?(record: StoredNotice) {
@@ -54,6 +57,7 @@ struct SavedEntrySnapshot: Equatable {
         self.content = record.memo ?? ""
         self.date = record.receivedAt
         self.cardID = record.card?.persistentModelID
+        self.creditID = record.credit?.persistentModelID
     }
 
     func matches(_ record: StoredNotice) -> Bool {

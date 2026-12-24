@@ -12,6 +12,11 @@ public struct WalletBalance {
     public let updatedAt: Date?
     public var amount: Int64 { Int64(clamping: max(0, total)) }
 
+    /// A matched posting is already reflected in the bank reading, even if typed later.
+    public static func postingDate(_ entered: Date, coveredAt: Date?) -> Date {
+        min(entered, coveredAt ?? entered)
+    }
+
     /// Exclude the entry being edited. Clamp only after adding all surviving deltas.
     public init(typed: Int64 = 0, updatedAt: Date? = nil, bank: BankBalance? = nil,
                 entries: [(Date, Int64)]) {
@@ -31,9 +36,12 @@ public struct WalletBalance {
         self.updatedAt = date
     }
 
-    public func posting(_ value: Int64, _ direction: Direction, at date: Date)
+    public func posting(_ value: Int64, _ direction: Direction, at date: Date, coveredAt: Date? = nil)
         -> (delta: Int64, preview: WalletPreview?)? {
         guard value > 0 else { return nil }
+        if let coveredAt, coveredAt <= anchor {
+            return (direction == .incoming ? value : -value, .remaining(amount))
+        }
         guard date > anchor else { return (direction == .incoming ? value : -value, nil) }
         let delta = direction == .incoming ? value : -min(value, amount)
         let result = total + Int128(delta)

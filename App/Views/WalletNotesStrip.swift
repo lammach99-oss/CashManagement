@@ -102,7 +102,7 @@ struct WalletNotesStrip: View {
             let choice = CardChoice.credit(credit.id)
             let isSelected = selectedCard == choice
             let currentText = credit.status.owed < 0
-                ? "Dư có \(LedgerFormat.displayAmount(-credit.status.owed))"
+                ? "Dư có \(CreditFormat.magnitude(credit.status.owed))"
                 : "Nợ \(LedgerFormat.displayAmount(credit.status.owed))"
             WalletNoteItemButton(
                 name: credit.name,
@@ -151,7 +151,7 @@ private struct WalletNoteItemButton: View {
             raw = "\(prefix), thiếu \(LedgerFormat.displayAmount(missing))."
         case .owed(let owed):
             if owed < 0 {
-                raw = "\(prefix), dư có \(LedgerFormat.displayAmount(-owed))."
+                raw = "\(prefix), dư có \(CreditFormat.magnitude(owed))."
             } else {
                 raw = "\(prefix), nợ \(LedgerFormat.displayAmount(owed))."
             }
@@ -270,7 +270,7 @@ private struct WalletNoteItemButton: View {
 
         case .owed(let owed):
             let text = owed < 0
-                ? "Dư có \(LedgerFormat.displayAmount(-owed))"
+                ? "Dư có \(CreditFormat.magnitude(owed))"
                 : "Nợ \(LedgerFormat.displayAmount(owed))"
             Text(verbatim: text)
                 .font(AppFont.captionStrong)

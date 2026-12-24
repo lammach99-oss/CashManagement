@@ -19,6 +19,14 @@ struct CreditDraft {
     var hour = 9
     var minute = 0
     var openingCard: CardChoice = .none
+    var firstDue: Date?
+    var originalAmount: Int64?
+    var originalPaidPeriods: Int?
+
+    var openingEntry: EntryDraft? {
+        guard openingCard != .none else { return nil }
+        return EntryDraft(direction: kind == .lent ? .outgoing : .incoming, amount: amount, card: openingCard)
+    }
 }
 
 struct CreditSnapshot: Identifiable, Hashable {
@@ -32,19 +40,13 @@ struct CreditSnapshot: Identifiable, Hashable {
     let plan: InstallmentPlan?
     let paidPeriods: Int
     let paymentsAreSpending: Bool
+    let spendingCategoryID: String?
     let note: String
     let remindersOn: Bool
     let colorIndex: Int
 
     var isDone: Bool { kind != .card && status.owed <= 0 }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
-}
-
-struct CreditTotals: Equatable {
-    let debts: Int64
-    let lent: Int64
-    let assets: Int64
-    var net: Int64 { Int64(clamping: Int128(assets) + Int128(lent) - Int128(debts)) }
 }
 
 struct CreditMoveDraft {
@@ -89,7 +91,8 @@ enum CreditStore {
         return CreditSnapshot(id: credit.persistentModelID, kind: credit.kind, name: credit.name,
                               status: status, schedule: credit.schedule, limit: credit.limit,
                               installment: credit.installment, plan: plan, paidPeriods: paid,
-                              paymentsAreSpending: credit.paymentsAreSpending, note: credit.note,
+                              paymentsAreSpending: credit.paymentsAreSpending,
+                              spendingCategoryID: credit.spendingCategoryID, note: credit.note,
                               remindersOn: credit.remindersOn, colorIndex: credit.colorIndex)
     }
 
@@ -107,13 +110,8 @@ enum CreditStore {
     static func totals(in context: ModelContext) throws -> CreditTotals {
         let now = Date()
         let credits = try context.fetch(FetchDescriptor<StoredCredit>())
-        var debts: [Int64] = [], lent: [Int64] = []
-        for credit in credits {
-            let amount = max(0, credit.status(now: now).owed)
-            if credit.kind == .lent { lent.append(amount) } else { debts.append(amount) }
-        }
         let assets = try AssetStore.load(in: context).map(\.amount)
-        return CreditTotals(debts: Portfolio.total(debts), lent: Portfolio.total(lent), assets: Portfolio.total(assets))
+        return CreditTotals(assets: Portfolio.total(assets), balances: credits.map { ($0.kind, $0.status(now: now).owed) })
     }
 
     static func draft(for id: PersistentIdentifier, in context: ModelContext) throws -> CreditDraft {
@@ -124,11 +122,12 @@ enum CreditStore {
                            paidPeriods: value.paidPeriods, paymentsAreSpending: value.paymentsAreSpending,
                            spendingCategoryID: credit.spendingCategoryID, note: value.note,
                            remindersOn: value.remindersOn, daysBefore: Set(credit.reminderDays),
-                           hour: credit.hour, minute: credit.minute)
+                           hour: credit.hour, minute: credit.minute, firstDue: credit.terms.firstDue,
+                           originalAmount: value.status.owed, originalPaidPeriods: value.paidPeriods)
     }
 
     @discardableResult
-    static func save(_ draft: CreditDraft, editing id: PersistentIdentifier?,
+    static func save(_ draft: CreditDraft, editing id: PersistentIdentifier?, accepting: [EntryWarning] = [],
                      in context: ModelContext) throws -> PersistentIdentifier {
         let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.filter(\.isNumber).count < 12 else { throw CreditError.name }
@@ -147,28 +146,37 @@ enum CreditStore {
         switch draft.schedule {
         case .none: break
         case .once(let date):
-            if draft.plan == nil { dueDate = date }
-            else { dueDay = LedgerFormat.calendar.component(.day, from: date) }
+            dueDate = date
+            if draft.plan != nil { dueDay = LedgerFormat.calendar.component(.day, from: date) }
         case .monthly(let day, let close):
             guard (1...31).contains(day), (1...31).contains(close ?? 1) else { throw CreditError.schedule }
             dueDay = day
+            if draft.plan != nil, let firstDue = draft.firstDue {
+                dueDate = firstDue
+                dueDay = LedgerFormat.calendar.component(.day, from: firstDue)
+            }
             statement = draft.kind == .card ? close : nil
         }
+        let dueKey = dueDate.map { Credit.dayKey($0, calendar: LedgerFormat.calendar) }
         var amount = draft.amount
-        var installment = draft.kind == .loan ? draft.installment : nil
+        var installment = draft.kind == .card ? nil : draft.installment
         let limit = draft.kind == .card ? draft.limit : nil
         let retype: Bool
         if let plan = draft.plan {
             guard draft.kind == .loan, case .success(let result) = plan.result(),
                   (0...plan.months).contains(draft.paidPeriods) else { throw CreditError.plan }
-            amount = result.open(afterPaid: draft.paidPeriods)
+            let prior = try previous?.plan?.result().get()
+            let progress = draft.paidPeriods == draft.originalPaidPeriods
+                ? (previous?.paidPeriods ?? draft.paidPeriods) : draft.paidPeriods
+            amount = result.open(afterPaid: progress, previous: prior, owed: previous?.status.owed)
             installment = result.monthlyPayment
-            retype = previous?.plan != plan || previous?.paidPeriods != draft.paidPeriods
+            retype = previous?.status.owed != amount
         } else {
-            retype = previous == nil || previous?.status.owed != amount
+            retype = previous == nil || (draft.originalAmount != amount && previous?.status.owed != amount)
         }
         let range = 1...Portfolio.maximumAmount
-        guard let amount, (!retype || (0...Portfolio.maximumAmount).contains(amount)),
+        guard let amount, (!retype || (0...Portfolio.maximumAmount).contains(amount) ||
+                           (draft.plan != nil && previous != nil && amount < 0)),
               range.contains(limit ?? 1), range.contains(installment ?? 1) else { throw CreditError.amount }
         let planData = try draft.plan.map { try JSONEncoder().encode($0) }
         let spending = draft.kind == .loan && draft.paymentsAreSpending
@@ -183,15 +191,20 @@ enum CreditStore {
             context.insert(credit)
         }
         let reclassify = credit.paymentsAreSpending != spending || credit.spendingCategoryID != category?.id
-        if retype || credit.schedule != draft.schedule { credit.settledDue = nil }
-        if retype {
+        if retype || credit.dueDateKey != dueKey || credit.dueDay != dueDay || credit.statementDay != statement {
+            credit.settledStatement = nil
+        }
+        if retype, draft.plan != nil, let previous, previous.plan != nil {
+            // Change principal by the repricing difference. Payments stay live, including later edits/deletions.
+            credit.typed = Int64(clamping: Int128(credit.typed) + Int128(amount) - Int128(previous.status.owed))
+        } else if retype {
             credit.typed = opening ? 0 : amount
             // Even on a clock with coarse resolution the opening must follow the zero balance.
             credit.typedAt = opening ? now.addingTimeInterval(-0.001) : now
         }
         credit.name = name
         credit.updatedAt = now
-        credit.dueDate = dueDate
+        credit.dueDateKey = dueKey
         credit.dueDay = dueDay
         credit.statementDay = statement
         credit.limit = limit
@@ -209,11 +222,11 @@ enum CreditStore {
                 classify(entry, as: .payDebt, on: credit, category: category)
             }
         }
-        if opening {
-            let transfer: Transfer = credit.kind == .lent ? .lend : .borrow
-            let entry = EntryDraft(direction: transfer.direction, amount: amount, card: draft.openingCard)
+        if var entry = draft.openingEntry {
+            entry.amount = amount
             do {
-                try EntryStore.stage(entry, editing: nil, accepting: [], move: credit, in: context)
+                let row = try EntryStore.stage(entry, editing: nil, accepting: accepting, move: credit, in: context)
+                row.isCreditOpening = true
             } catch {
                 context.rollback()
                 throw error
@@ -239,8 +252,8 @@ enum CreditStore {
     static func markSettled(id: PersistentIdentifier, in context: ModelContext) throws {
         let credit = try find(id, in: context)
         let now = Date()
-        guard case .monthly = credit.schedule, let due = credit.status(now: now).due else { throw CreditError.schedule }
-        credit.settledDue = due
+        guard case .monthly = credit.schedule, let key = credit.status(now: now).statementKey else { throw CreditError.schedule }
+        credit.settledStatement = key
         credit.updatedAt = now
         try EntryStore.commit(in: context)
     }
@@ -262,7 +275,8 @@ enum CreditStore {
         if case .credit = move.card { throw CreditError.move }
         let direction = move.transfer.direction
         guard Transfer.move(for: credit.kind, direction: direction) == move.transfer else { throw CreditError.move }
-        let category = move.transfer == .payDebt && credit.paymentsAreSpending ? credit.spendingCategoryID : nil
+        let spending = move.transfer.isSpending(for: credit.kind, paymentsAreSpending: credit.paymentsAreSpending)
+        let category = spending ? credit.spendingCategoryID : nil
         return EntryDraft(direction: direction, amount: move.amount, categoryID: category,
                           content: move.note, date: move.date, card: move.card)
     }
@@ -296,7 +310,7 @@ enum CreditStore {
 
     static func classify(_ row: StoredNotice, as transfer: Transfer, on credit: StoredCredit,
                          category: SpendingCategory?) {
-        let spending = transfer == .payDebt && credit.paymentsAreSpending
+        let spending = transfer.isSpending(for: credit.kind, paymentsAreSpending: credit.paymentsAreSpending)
         row.transferKind = spending ? nil : transfer.rawValue
         row.categoryID = spending ? category?.id : nil
         row.categoryName = spending ? category?.name : nil

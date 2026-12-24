@@ -149,14 +149,14 @@ struct CreditPaySheet: View {
                 isPresented: $showingWarningsConfirm,
                 titleVisibility: .visible
             ) {
-                Button(confirmWarningButtonTitle) {
+                Button(CreditFormat.warningButton(pendingWarnings)) {
                     commitSave(accepting: pendingWarnings)
                 }
                 Button("Hủy", role: .cancel) {
                     pendingWarnings = []
                 }
             } message: {
-                Text(warningMessage)
+                Text(CreditFormat.warningMessage(pendingWarnings, now: maxDate))
             }
             .alert("Lỗi dữ liệu", isPresented: hasError) {
                 Button("Đóng", role: .cancel) {}
@@ -322,31 +322,6 @@ struct CreditPaySheet: View {
         }
         .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
         .disabled(!canSave)
-    }
-
-    private var confirmWarningButtonTitle: String {
-        if pendingWarnings.count == 1, case .notEnough = pendingWarnings[0] {
-            return "Lưu và đưa thẻ về 0\u{00A0}₫"
-        }
-        return "Vẫn lưu"
-    }
-
-    private var warningMessage: String {
-        let calendar = LedgerFormat.calendar
-        return pendingWarnings.map { warning in
-            switch warning {
-            case .possibleDuplicate(let notice):
-                let timeText = LedgerFormat.lastSyncDateTime(
-                    notice.receivedAt,
-                    now: maxDate,
-                    calendar: calendar
-                )
-                let summary = "\(notice.rowTitle) (\(notice.sourceName), \(timeText))"
-                return "Có giao dịch giống vậy: \(summary). Vẫn lưu?"
-            case .notEnough(let card, let balance):
-                return "Thẻ \(card) chỉ còn \(LedgerFormat.displayAmount(balance)). Lưu và đưa thẻ về 0\u{00A0}₫?"
-            }
-        }.joined(separator: "\n")
     }
 
     private func walletPreview(for choice: CardChoice) -> WalletPreview? {

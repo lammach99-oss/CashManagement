@@ -62,8 +62,17 @@ public struct InstallmentResult: Equatable {
         return 0
     }
 
-    public func open(afterPaid: Int) -> Int64 {
-        periods.dropFirst(min(max(afterPaid, 0), periods.count)).reduce(0) { $0 + $1.payment }
+    public func open(afterPaid: Int, previous: InstallmentResult? = nil, owed: Int64? = nil) -> Int64 {
+        let scheduled = periods.dropFirst(min(max(afterPaid, 0), periods.count)).reduce(Int64(0)) { $0 + $1.payment }
+        guard let previous, let owed else { return scheduled }
+        // Keep the actual amount paid when repricing. An explicit change of progress
+        // replaces whole periods but carries any partial payment into the next one.
+        let paid = previous.paidPeriods(owed: owed)
+        if afterPaid == min(paid, periods.count) {
+            return Int64(clamping: Int128(owed) + Int128(open(afterPaid: 0)) - Int128(previous.open(afterPaid: 0)))
+        }
+        if afterPaid == periods.count { return 0 }
+        return Int64(clamping: Int128(scheduled) + Int128(owed) - Int128(previous.open(afterPaid: paid)))
     }
 }
 

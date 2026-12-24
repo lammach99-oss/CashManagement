@@ -131,7 +131,7 @@ final class CreditReminders {
         content.body = "Hạn trả \(due). Mở Sổ giao dịch để xem số cần trả."
         content.sound = .default
         content.userInfo = ["credit": credit.reminderID]
-        let date = calendar.dateComponents([.timeZone, .year, .month, .day, .hour, .minute], from: reminder.fireDate)
+        let date = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: reminder.fireDate)
         let trigger = UNCalendarNotificationTrigger(dateMatching: date, repeats: false)
         let id = reminderPrefix + credit.reminderID + "." + String(Int64(reminder.fireDate.timeIntervalSince1970))
         return UNNotificationRequest(identifier: id, content: content, trigger: trigger)

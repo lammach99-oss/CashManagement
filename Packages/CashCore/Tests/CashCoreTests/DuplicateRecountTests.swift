@@ -12,6 +12,56 @@ final class DuplicateRecountTests: XCTestCase {
         return DuplicateRule.Bank(input, balance: balance, group: group, arrivedAt: arrivedAt, countedByUser: countedByUser)
     }
 
+    func testBankBalanceCoversOnlyPairedManualPostingInEitherOrder() {
+        for entered in [time(90), time(110)] {
+            for delta in [Int64(-100_000), 100_000] {
+                let rows = [bank(100, balance: 900_000)]
+                let dates = [time(200), entered]
+                let match = DuplicateRule.recount(rows, manual: dates)[0]
+                XCTAssertEqual(match.coveredEntry, 1)
+                let anchor = Portfolio.bankBalance([BalanceReading(account: nil, balance: 900_000, date: time(100))])
+                let posting = WalletBalance.postingDate(entered, coveredAt: match.coveredEntry == 1 ? match.receivedAt : nil)
+                let wallet = WalletBalance(bank: anchor, entries: [(posting, delta)])
+                XCTAssertEqual(wallet.amount, 900_000)
+                XCTAssertNil(DuplicateRule.recount(rows, manual: dates, deleting: 0)[0].coveredEntry)
+                XCTAssertNil(DuplicateRule.recount(rows, manual: [time(99_000)])[0].coveredEntry)
+                XCTAssertNil(DuplicateRule.recount([bank(100, countedByUser: true)], manual: dates)[0].coveredEntry)
+                XCTAssertNil(DuplicateRule.recount([bank(100, balance: nil)], manual: dates)[0].coveredEntry)
+            }
+        }
+    }
+
+    func testPairedDebitUsesFullFallbackEvenWhenBankHasLittleLeft() throws {
+        let anchor = Portfolio.bankBalance([BalanceReading(account: nil, balance: 10, date: time(2))])
+        let wallet = WalletBalance(bank: anchor, entries: [])
+        let posting = try XCTUnwrap(wallet.posting(100, .outgoing, at: time(3), coveredAt: time(2)))
+        XCTAssertEqual(posting.preview, .remaining(10))
+        XCTAssertEqual(posting.delta, -100)
+        XCTAssertEqual(WalletBalance(typed: 110, updatedAt: time(1), entries: [(time(3), posting.delta)]).amount, 10)
+    }
+
+    func testCardPurchasesNeverPairButRepaymentsCan() {
+        XCTAssertFalse(DuplicateRule.canMatch(credit: .card, transfer: nil))
+        XCTAssertTrue(DuplicateRule.canMatch(credit: .card, transfer: .payDebt))
+        XCTAssertTrue(DuplicateRule.canMatch(credit: .loan, transfer: nil))
+    }
+
+    func testOnlyPromotedRepeatWithoutItsOwnLinkInherits() {
+        let rows = [bank(0), bank(60), bank(100), bank(110, body: "Other")]
+        let result = DuplicateRule.recount(rows, manual: [], deleting: 0)
+        XCTAssertEqual(result.map { $0.inheritsLink(hasOwn: false) }, [false, true, false, false])
+        XCTAssertFalse(result[1].inheritsLink(hasOwn: true))
+        XCTAssertFalse(DuplicateRule.recount(rows, manual: [], deleting: 1)[0].inheritsLink(hasOwn: false))
+    }
+
+    func testLegacyFlagBridgesDeletedMiddleOnlyForIdenticalContent() {
+        let late = DuplicateRule.Bank(BankNotice(source: .techcombank, title: "- VND 123", subtitle: "",
+            body: "Số dư: VND 900", receivedAt: time(1080)), balance: 900, group: nil, legacyRepeat: true)
+        let result = DuplicateRule.recount([late, bank(0), bank(900, body: "Other"), bank(1800)], manual: [])
+        XCTAssertEqual(result.map(\.possibleDuplicate), [true, false, false, false])
+        XCTAssertEqual(result[0].group, result[1].group)
+    }
+
     func testFourPaymentsRecountAfterDateAndAmountEdits() {
         let x = bank(3600)
         let y = bank(87300)

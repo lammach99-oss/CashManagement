@@ -987,7 +987,7 @@ struct InstallmentCalculatorSheet: View {
             isUsingCustomMonths = true
             customMonthsText = String(plan.months)
         }
-        rateText = CreditFormat.decimalText(plan.monthlyRate, maxFractionDigits: 2)
+        rateText = CreditFormat.editableDecimal(plan.monthlyRate)
         method = plan.method
         switch plan.upfrontFee {
         case .amount(let value):
@@ -995,7 +995,7 @@ struct InstallmentCalculatorSheet: View {
             upfrontFeeText = value > 0 ? LedgerFormat.plainAmount(value) : ""
         case .percent(let percent):
             upfrontMode = .percent
-            upfrontFeeText = percent > 0 ? CreditFormat.decimalText(percent, maxFractionDigits: 2) : ""
+            upfrontFeeText = CreditFormat.editableDecimal(percent)
         }
         monthlyFeeText = plan.monthlyFee > 0 ? LedgerFormat.plainAmount(plan.monthlyFee) : ""
     }
@@ -1034,7 +1034,7 @@ private struct InstallmentSaveSheet: View {
     }
 
     private var maxPaidPeriods: Int {
-        max(0, plan.months - 1)
+        editingID == nil ? max(0, plan.months - 1) : plan.months
     }
 
     private var clampedPaidPeriods: Int {
@@ -1042,7 +1042,8 @@ private struct InstallmentSaveSheet: View {
     }
 
     private var openAmount: Int64 {
-        result.open(afterPaid: clampedPaidPeriods)
+        let previous = try? existingDraft?.plan?.result().get()
+        return result.open(afterPaid: clampedPaidPeriods, previous: previous, owed: existingDraft?.amount)
     }
 
     var body: some View {
@@ -1154,12 +1155,14 @@ private struct InstallmentSaveSheet: View {
     }
 
     private var summaryCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let amount = openAmount
+        let remainingPeriods = plan.months - result.paidPeriods(owed: amount)
+        return VStack(alignment: .leading, spacing: 6) {
             Text(verbatim: "Mỗi tháng \(LedgerFormat.unsignedAmount(result.monthlyPayment))")
                 .font(AppFont.strong)
                 .monospacedDigit()
                 .foregroundStyle(.primary)
-            Text(verbatim: "Còn lại \(LedgerFormat.unsignedAmount(openAmount)) (\(plan.months - clampedPaidPeriods)/\(plan.months) kỳ)")
+            Text(verbatim: "Còn lại \(LedgerFormat.unsignedAmount(amount)) (\(remainingPeriods)/\(plan.months) kỳ)")
                 .font(AppFont.label)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
@@ -1172,7 +1175,7 @@ private struct InstallmentSaveSheet: View {
             in: RoundedRectangle(cornerRadius: 18, style: .continuous)
         )
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Mỗi tháng \(LedgerFormat.unsignedAmount(result.monthlyPayment)), còn lại \(LedgerFormat.unsignedAmount(openAmount)), \(plan.months - clampedPaidPeriods) trên \(plan.months) kỳ.")
+        .accessibilityLabel("Mỗi tháng \(LedgerFormat.unsignedAmount(result.monthlyPayment)), còn lại \(LedgerFormat.unsignedAmount(amount)), \(remainingPeriods) trên \(plan.months) kỳ.")
     }
 
     private var detailsCard: some View {
@@ -1272,11 +1275,11 @@ private struct InstallmentSaveSheet: View {
             reminderHour = existing.hour
             reminderMinute = existing.minute
             note = existing.note
-            if case .monthly(let dueDay, _) = existing.schedule {
-                let calendar = LedgerFormat.calendar
-                var comps = calendar.dateComponents([.year, .month], from: Date())
-                comps.day = min(dueDay, 28)
-                firstDueDate = calendar.date(from: comps) ?? Date()
+            if let date = existing.firstDue {
+                firstDueDate = date
+            } else if case .monthly(let day, _) = existing.schedule {
+                firstDueDate = LedgerFormat.calendar.nextDate(after: Date(), matching: DateComponents(day: day),
+                                                             matchingPolicy: .strict) ?? Date()
             }
         } else {
             paymentsAreSpending = true // Default for a saved plan: "Chưa"
@@ -1293,6 +1296,8 @@ private struct InstallmentSaveSheet: View {
         var draft = CreditDraft(kind: .loan)
         draft.name = trimmedName
         draft.plan = plan
+        draft.firstDue = firstDueDate
+        draft.originalPaidPeriods = existingDraft?.paidPeriods
         draft.paidPeriods = clampedPaidPeriods
         draft.amount = openAmount
         draft.installment = result.monthlyPayment

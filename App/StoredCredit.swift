@@ -12,10 +12,10 @@ final class StoredCredit {
     var typedAt: Date
     var createdAt: Date
     var updatedAt: Date
-    var dueDate: Date?
+    var dueDateKey: Int?
     var dueDay: Int?
     var statementDay: Int?
-    var settledDue: Date?
+    var settledStatement: Int?
     var limit: Int64?
     var installment: Int64?
     var planData: Data?
@@ -40,23 +40,29 @@ final class StoredCredit {
 
     var kind: CreditKind { CreditKind(rawValue: rawKind) ?? .loan }
 
+    var dueDate: Date? {
+        dueDateKey.flatMap { Credit.date(forDay: $0, calendar: LedgerFormat.calendar) }
+    }
+
     var schedule: CreditSchedule {
         if let dueDay { return .monthly(dueDay: dueDay, statementDay: statementDay) }
         if let dueDate { return .once(dueDate) }
         return .none
     }
 
-    var terms: CreditTerms { CreditTerms(kind: kind, schedule: schedule, installment: installment) }
+    var terms: CreditTerms {
+        CreditTerms(kind: kind, schedule: schedule, installment: installment, firstDue: dueDay == nil ? nil : dueDate)
+    }
 
     func status(now: Date, excluding row: StoredNotice? = nil, adding extra: CreditEntry? = nil) -> CreditStatus {
         var movements = (entries ?? []).compactMap { entry -> CreditEntry? in
             let linked = entry.isManual ? entry.creditAt : entry.receivedAt
             guard entry !== row, let since = linked else { return nil }
-            return NoticeSnapshot(entry).ledgerItem.creditEntry(for: kind, since: since)
+            return NoticeSnapshot(entry).ledgerItem.creditEntry(for: kind, since: since, isOpening: entry.isCreditOpening)
         }
         if let extra { movements.append(extra) }
         return Credit.status(typed: typed, typedAt: typedAt, createdAt: createdAt, terms: terms,
-                             entries: movements, settledDue: settledDue, now: now, calendar: LedgerFormat.calendar)
+                             entries: movements, settledStatement: settledStatement, now: now, calendar: LedgerFormat.calendar)
     }
 }
 
@@ -66,12 +72,14 @@ final class DailyTotal {
     var assets: Int64
     var debts: Int64
     var lent: Int64
+    var overpaid: Int64 = 0
 
     init(day: Date, totals: CreditTotals) {
         self.day = day
         assets = totals.assets
         debts = totals.debts
         lent = totals.lent
+        overpaid = totals.overpaid
     }
 
     // Run only after a successful save. A history write must never undo that save.
@@ -81,10 +89,12 @@ final class DailyTotal {
             let totals = try CreditStore.totals(in: context)
             let query = FetchDescriptor<DailyTotal>(predicate: #Predicate { $0.day == day })
             if let row = try context.fetch(query).first {
-                guard row.assets != totals.assets || row.debts != totals.debts || row.lent != totals.lent else { return }
+                guard row.assets != totals.assets || row.debts != totals.debts || row.lent != totals.lent ||
+                        row.overpaid != totals.overpaid else { return }
                 row.assets = totals.assets
                 row.debts = totals.debts
                 row.lent = totals.lent
+                row.overpaid = totals.overpaid
             } else {
                 context.insert(DailyTotal(day: day, totals: totals))
             }

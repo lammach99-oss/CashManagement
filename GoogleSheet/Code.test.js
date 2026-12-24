@@ -190,7 +190,7 @@ test('an existing ledger with a changed or missing header blocks every write', (
   const header = [...ledger.rows[0]];
   for (const column of [0, 7, 8, null]) {
     ledger.rows[0] = [...header];
-    if (column === null) ledger.rows.length = 0;
+    if (column === null) ledger.rows[0] = [];
     else ledger.rows[0][column] += ' ';
     const before = structuredClone(sheets.map(tab => tab.rows));
     const result = post({ notices: [notice('new')], deletedIDs: ['keep'],
@@ -234,6 +234,106 @@ test('ledger writes only changed runs and appends new IDs together', () => {
   assert.deepEqual(ledger.writes, [[3, 1, 2, 9], [6, 1, 1, 9], [7, 1, 2, 9]]);
   assert.equal(ledger.rows[5][8], 'Lương');
   assert.equal(ledger.rows[0][9], 'extra');
+});
+
+test('retry initializes an owned ledger left blank by a failed header write', () => {
+  const { book, sync, post, sheet } = setup();
+  const insert = book.insertSheet.bind(book);
+  book.insertSheet = name => {
+    const tab = insert(name);
+    if (name === 'Giao dịch') {
+      const range = tab.getRange.bind(tab);
+      tab.getRange = (...args) => {
+        const cells = range(...args);
+        cells.setValues = () => { tab.getRange = range; throw Error('interrupted'); };
+        return cells;
+      };
+    }
+    return tab;
+  };
+  assert.equal(post().code, 'write');
+  assert.equal(sheet('Giao dịch').getLastRow(), 0);
+  sync({ notices: [notice('new')] });
+  assert.equal(sheet('Giao dịch').rows[1][0], 'new');
+});
+
+test('every managed copy follows the phone after sorting and reports count once', () => {
+  const { sync, sheet } = setup();
+  const gold = goldBook();
+  sync({ notices: [notice('one')], gold });
+  const ledger = sheet('Giao dịch'), trades = sheet('Vàng');
+  ledger.rows.push([...ledger.rows[1], 'keep']);
+  trades.rows.push([...trades.rows[1].slice(0, 9), 'receipt']);
+  gold.trades[0].note = 'new';
+  sync({ notices: [notice('one', 42)], gold });
+  [ledger.rows[1], ledger.rows[2]] = [ledger.rows[2], ledger.rows[1]];
+  sync({});
+  assert.equal(sheet('Báo cáo').rows[1][1], 42);
+  assert.deepEqual(ledger.rows.slice(1).map(row => row[4]), [42, 42]);
+  assert.equal(ledger.rows[1][9], 'keep');
+  assert.equal(trades.rows.at(-1)[8], 'new');
+  assert.equal(trades.rows.at(-1)[9], 'receipt');
+});
+
+for (const tabName of ['Giao dịch', 'Vàng', 'Cho vay và nợ']) {
+  test(tabName + ' stops a write if a column is inserted while formatting', () => {
+    const { sync, post, sheet } = setup();
+    const gold = goldBook(), credits = [{ kind: 'loan', name: 'Xe', owed: 100, updated: 0 }];
+    sync({ notices: [notice('one')], gold, credits });
+    const tab = sheet(tabName);
+    interceptOnce(tab, 'setNumberFormat', r => r === 2, () => {
+      for (const row of tab.rows) row.splice(2, 0, 'receipt');
+    });
+    gold.trades[0].note = 'changed';
+    credits[0].owed = 50;
+    assert.equal(post({ notices: [notice('one', 42)], gold, credits }).code, 'busy');
+    assert.equal(tab.rows[1][2], 'receipt');
+  });
+}
+
+for (const name of ['Giao dịch', 'Vàng']) {
+  for (const remove of [true, false]) {
+    test(name + ' rechecks the header after the last ' + (remove ? 'ID' : 'append') + ' check', () => {
+      const { sync, post, sheet } = setup();
+      const gold = goldBook();
+      sync({ notices: [notice('one')], gold });
+      const tab = sheet(name);
+      const before = tab.rows.slice(1).map(row => row.slice());
+      interceptOnce(tab, remove ? 'getValues' : 'isBlank',
+        (r, c, h, w) => r > 1 && c === 1 && w === (remove ? 1 : 9),
+        () => { tab.rows[0].splice(3, 0, 'inserted'); });
+      gold.deletedIDs = remove ? ['buy'] : [];
+      gold.trades = remove ? [] : [{ ...gold.trades[0], id: 'new' }];
+      const changes = name === 'Vàng' ? { gold } : remove ? { deletedIDs: ['one'] } : { notices: [notice('new')] };
+      assert.equal(post(changes).code, 'busy');
+      assert.deepEqual(tab.rows.slice(1), before);
+    });
+  }
+}
+
+test('credits recheck before clearing stale rows', () => {
+  const { sync, post, sheet } = setup();
+  sync({ credits: [{ kind: 'loan', name: 'Xe', owed: 100, updated: 0 }] });
+  const tab = sheet('Cho vay và nợ');
+  tab.setFrozenRows = () => { tab.rows[0].unshift('receipt'); };
+  assert.equal(post({ credits: [] }).code, 'busy');
+  assert.equal(tab.rows[1][2], 100);
+});
+
+test('unsafe monetary values reject the entire request before any write', () => {
+  const { post, sheets } = setup();
+  const unsafe = Number.MAX_SAFE_INTEGER + 1, gold = goldBook();
+  for (const invalid of [
+    { notices: [notice('one', unsafe)] }, { notices: [notice('one', 1.5)] },
+    { assets: [{ amount: unsafe, percent: 100, updated: 0 }] },
+    { gold: { ...gold, cost: unsafe } }, { gold: { ...gold, unrealised: -unsafe } },
+    { gold: { ...gold, trades: [{ ...gold.trades[0], pricePerChi: unsafe }] } },
+    { gold: { ...gold, trades: [{ ...gold.trades[0], total: unsafe }] } },
+    { credits: [{ kind: 'loan', name: 'Xe', owed: unsafe, updated: 0 }] }
+  ]) {
+    assert.equal(post(invalid).code, 'data');
+    assert.equal(sheets.length, 1);
+  }
 });
 
 test('a moved deletion stops the entire run until retry', () => {

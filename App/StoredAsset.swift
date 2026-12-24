@@ -26,7 +26,8 @@ final class StoredAsset {
         WalletBalance(typed: amount, updatedAt: updatedAt, bank: isAutomatic ? bank : nil,
                       entries: (entries ?? []).compactMap { entry in
             guard entry !== row, let date = entry.enteredAt else { return nil }
-            return (date, entry.cardDelta)
+            let covered = isAutomatic ? entry.coveredAt : nil
+            return (WalletBalance.postingDate(date, coveredAt: covered), entry.cardDelta)
         })
     }
 

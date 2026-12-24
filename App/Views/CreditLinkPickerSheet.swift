@@ -12,6 +12,17 @@ struct CreditLinkPickerSheet: View {
 
     @State private var choices: [CreditSnapshot] = []
     @State private var errorMessage: String?
+    @State private var direction: Direction?
+    @State private var categories: [SpendingCategory] = []
+
+    private func effect(for credit: CreditSnapshot) -> String {
+        if let direction, let transfer = Transfer.move(for: credit.kind, direction: direction),
+           transfer.isSpending(for: credit.kind, paymentsAreSpending: credit.paymentsAreSpending) {
+            let category = categories.first { $0.id == credit.spendingCategoryID }
+            return "Tính vào chi tiêu · \(category?.name ?? "Chưa phân loại")"
+        }
+        return "Chuyển tiền, không tính vào thu nhập hay chi tiêu"
+    }
 
     private var hasError: Binding<Bool> {
         Binding(
@@ -53,9 +64,6 @@ struct CreditLinkPickerSheet: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("Không gắn khoản vay nợ")
                     .accessibilityAddTraits(selectedCreditID == nil ? .isSelected : [])
-                } footer: {
-                    Text("Khi gắn với khoản vay nợ, giao dịch này sẽ không tính vào chi tiêu hay thu nhập.")
-                        .font(AppFont.label)
                 }
                 .listRowBackground(LedgerColors.surface)
 
@@ -94,6 +102,7 @@ struct CreditLinkPickerSheet: View {
                                             .monospacedDigit()
                                             .foregroundStyle(.secondary)
                                             .fixedSize(horizontal: false, vertical: true)
+                                        Text(verbatim: effect(for: credit))
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -109,7 +118,7 @@ struct CreditLinkPickerSheet: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(LedgerFormat.spoken("\(credit.name), \(CreditFormat.kindShortTitle(credit.kind)), \(CreditFormat.owedText(credit.status.owed))."))
+                            .accessibilityLabel(LedgerFormat.spoken("\(credit.name), \(CreditFormat.kindShortTitle(credit.kind)), \(CreditFormat.owedText(credit.status.owed)). \(effect(for: credit))."))
                             .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
                     }
@@ -147,6 +156,8 @@ struct CreditLinkPickerSheet: View {
     @MainActor
     private func loadChoices() {
         do {
+            direction = try EntryStore.record(noticeID, in: context).direction.flatMap(Direction.init(rawValue:))
+            categories = try EntryStore.categories(.outgoing, in: context)
             choices = try CreditStore.choices(forNotice: noticeID, in: context)
         } catch {
             errorMessage = error.localizedDescription

@@ -167,7 +167,7 @@ struct CreditDetailView: View {
         let stateDisplay = CreditFormat.stateDisplay(for: credit, calendar: calendar)
         let dueAmount = CreditFormat.amountToPayNow(for: credit) ?? 0
         let canMarkSettled = !credit.isDone
-            && credit.schedule != .none
+            && credit.status.statementKey != nil
             && credit.status.state != .settled
             && credit.status.state != .notYet
 
@@ -509,7 +509,7 @@ private struct CreditDetailHeaderNote: View {
 
     private var heroAmount: String {
         if credit.status.owed < 0 {
-            return LedgerFormat.displayAmount(-credit.status.owed)
+            return CreditFormat.magnitude(credit.status.owed)
         }
         return LedgerFormat.displayAmount(credit.status.owed)
     }

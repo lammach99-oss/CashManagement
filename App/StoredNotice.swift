@@ -26,10 +26,12 @@ final class StoredNotice {
     var categoryID: String?
     var categoryName: String?
     var enteredAt: Date?
+    var coveredAt: Date?
     var card: StoredAsset?
     var cardDelta: Int64 = 0
     var credit: StoredCredit?
     var creditAt: Date?
+    var isCreditOpening = false
     var transferKind: String?
 
     // Hand-completed bank notices retain their original source and raw fields.

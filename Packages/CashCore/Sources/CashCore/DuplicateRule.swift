@@ -14,20 +14,26 @@ public enum DuplicateRule {
         [notice.source.rawValue, notice.title, notice.subtitle, notice.body]
     }
 
+    public static func canMatch(credit: CreditKind?, transfer: Transfer?) -> Bool {
+        credit != .card || transfer != nil
+    }
+
     public struct Bank {
         let notice: BankNotice
         let balance: Int64?
         let group: String?
         let arrivedAt: Date
         let countedByUser: Bool
+        let legacyRepeat: Bool
 
         public init(_ notice: BankNotice, balance: Int64?, group: String?,
-                    arrivedAt: Date? = nil, countedByUser: Bool = false) {
+                    arrivedAt: Date? = nil, countedByUser: Bool = false, legacyRepeat: Bool = false) {
             self.notice = notice
             self.balance = balance
             self.group = group
             self.arrivedAt = arrivedAt ?? notice.receivedAt
             self.countedByUser = countedByUser
+            self.legacyRepeat = legacyRepeat
         }
     }
 
@@ -36,6 +42,11 @@ public enum DuplicateRule {
         public let receivedAt: Date
         fileprivate let isRepeat: Bool
         public fileprivate(set) var matchesEntry = false
+        public fileprivate(set) var coveredEntry: Int?
+        fileprivate var promoted = false
+
+        public func inheritsLink(hasOwn: Bool) -> Bool { promoted && !hasOwn }
+
         public var possibleDuplicate: Bool { isRepeat || matchesEntry }
     }
 
@@ -61,7 +72,8 @@ public enum DuplicateRule {
             }
             guard bank.balance != nil else { continue }
             if let last = previous.updateValue(i, forKey: content(bank.notice)),
-               bank.arrivedAt.timeIntervalSince(banks[last].arrivedAt) <= window {
+               // A 1.2 flag can be the only surviving evidence of a deleted neighbour.
+               bank.legacyRepeat || bank.arrivedAt.timeIntervalSince(banks[last].arrivedAt) <= window {
                 let a = root(i), b = root(last)
                 parent[a] = b
             }
@@ -84,7 +96,10 @@ public enum DuplicateRule {
                 let date = i == original || i == survivor ? first : banks[i].arrivedAt
                 result[i] = Decision(group: group, receivedAt: date, isRepeat: i != original && !banks[i].countedByUser)
             }
-            if let original { originals.append(original) }
+            if let original {
+                result[original].promoted = deleting != nil && members.first(where: { !banks[$0].countedByUser }) == deleting
+                originals.append(original)
+            }
         }
 
         // A successor may have inherited an earlier date. Pair the earliest compatible
@@ -93,14 +108,17 @@ public enum DuplicateRule {
             let a = result[$0].receivedAt, b = result[$1].receivedAt
             return a == b ? $0 < $1 : a < b
         }
-        let entries = manual.sorted()
+        let entries = manual.indices.sorted { manual[$0] < manual[$1] }
         var j = 0
         for i in originals {
             let date = result[i].receivedAt
-            while j < entries.count && date.timeIntervalSince(entries[j]) > manualWindow { j += 1 }
+            while j < entries.count && date.timeIntervalSince(manual[entries[j]]) > manualWindow { j += 1 }
             guard j < entries.count else { break }
-            if entries[j].timeIntervalSince(date) <= manualWindow {
+            if manual[entries[j]].timeIntervalSince(date) <= manualWindow {
                 result[i].matchesEntry = true
+                if banks[i].balance != nil && banks[i].notice.source == .techcombank {
+                    result[i].coveredEntry = entries[j]
+                }
                 j += 1
             }
         }

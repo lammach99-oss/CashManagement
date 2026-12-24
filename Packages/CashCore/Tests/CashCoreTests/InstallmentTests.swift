@@ -11,6 +11,19 @@ final class InstallmentTests: XCTestCase {
                         upfrontFee: upfront, monthlyFee: fee)
     }
 
+    func testRevisedTermsKeepRecordedMoneyAndPaidPlansStayClosed() throws {
+        let old = try plan(price: 1_200_000, months: 6).result().get()
+        let revised = try plan(price: 1_200_000, months: 6, fee: 10_000).result().get()
+        XCTAssertEqual(old.open(afterPaid: 0, previous: old, owed: 1_100_000), 1_100_000)
+        XCTAssertEqual(revised.open(afterPaid: 0, previous: old, owed: 1_100_000), 1_160_000)
+        XCTAssertEqual(revised.open(afterPaid: 1, previous: old, owed: 900_000), 960_000)
+        let shorter = try plan(price: 1_200_000, months: 3).result().get()
+        XCTAssertEqual(shorter.open(afterPaid: 3, previous: old, owed: 300_000), 300_000)
+        XCTAssertEqual(old.open(afterPaid: 6, previous: old, owed: 0), 0)
+        XCTAssertEqual(old.open(afterPaid: 6, previous: old, owed: -20), -20)
+        XCTAssertEqual(old.open(afterPaid: 6, previous: old, owed: 100), 0)
+    }
+
     func testProgressCountsOnlyWholePaymentsIncludingSmallerFinalPayment() throws {
         let result = try plan(price: 100, months: 3).result().get()
         XCTAssertEqual([Int64(101), 100, 67, 66, 33, 32, 1, 0, -1].map { result.paidPeriods(owed: $0) },

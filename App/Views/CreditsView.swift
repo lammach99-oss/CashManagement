@@ -718,7 +718,7 @@ private struct CreditNoteCard: View {
             return CreditFormat.owedText(credit.status.owed)
         }
         if credit.status.owed < 0 {
-            return LedgerFormat.displayAmount(-credit.status.owed)
+            return CreditFormat.magnitude(credit.status.owed)
         }
         return LedgerFormat.displayAmount(credit.status.owed)
     }
@@ -728,7 +728,7 @@ private struct CreditNoteCard: View {
         let owed = credit.status.owed
         guard owed != dueAmount else { return nil }
         if owed < 0 {
-            return "Dư có \(LedgerFormat.displayAmount(-owed))"
+            return "Dư có \(CreditFormat.magnitude(owed))"
         }
         let prefix = credit.kind == .lent ? "Tổng còn lại" : "Tổng nợ"
         return "\(prefix) \(LedgerFormat.displayAmount(owed))"

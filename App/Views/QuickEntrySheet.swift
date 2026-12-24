@@ -399,7 +399,8 @@ struct QuickEntrySheet: View {
             creditCards = try EntryStore.creditCards(in: context)
             switch draft.card {
             case .asset(let id):
-                if !cards.contains(where: { $0.id == id }) {
+                if !cards.contains(where: { $0.id == id }),
+                   try editingID.map({ try EntryStore.record($0, in: context).card?.persistentModelID == id }) != true {
                     self.draft?.card = .none
                 }
             case .credit(let id):
@@ -549,9 +550,11 @@ struct QuickEntrySheet: View {
             if editingID == nil, let amount = draft.amount {
                 let categoryName = categories.first(where: { $0.id == draft.categoryID })?.name
                 let cardID: PersistentIdentifier?
+                let creditID: PersistentIdentifier?
                 switch draft.card {
-                case .none, .credit: cardID = nil
-                case .asset(let id): cardID = id
+                case .none: (cardID, creditID) = (nil, nil)
+                case .credit(let id): (cardID, creditID) = (nil, id)
+                case .asset(let id): (cardID, creditID) = (id, nil)
                 }
                 let savedRecord = try? NoticeSnapshotQueries.fetchRecord(id: savedID, in: context)
                 let snapshot = savedRecord.flatMap(SavedEntrySnapshot.init(record:)) ?? SavedEntrySnapshot(
@@ -560,7 +563,7 @@ struct QuickEntrySheet: View {
                     categoryID: draft.categoryID,
                     content: draft.content,
                     date: draft.date,
-                    cardID: cardID
+                    cardID: cardID, creditID: creditID
                 )
                 QuickEntryRouter.shared.notifyNewEntrySaved(
                     noticeID: savedID,

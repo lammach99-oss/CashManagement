@@ -104,11 +104,13 @@ function doPost(event) {
     }
     if (![data.notices, data.assets, data.deletedIDs].every(Array.isArray) ||
         !data.deletedIDs.every(id => typeof id === 'string') ||
-        !data.notices.every(n => n && typeof n.id === 'string' && n.id && Number.isFinite(n.time) &&
+        !data.notices.every(n => n && typeof n.id === 'string' && n.id && validTimestamp_(n.time) &&
           (n.status !== 'Đã tính' || ['incoming', 'outgoing'].includes(n.direction)) &&
-          (n.status === 'Cần xem lại' || Number.isFinite(n.amount))) ||
+          ((n.status === 'Cần xem lại' && n.amount == null) || Number.isSafeInteger(n.amount))) ||
         conflictingIDs_(data.notices, data.deletedIDs) ||
-        !data.assets.every(a => a && [a.amount, a.percent, a.updated].every(Number.isFinite))) {
+        !data.assets.every(a => a && Number.isSafeInteger(a.amount) && Number.isSafeInteger(a.percent) &&
+          validTimestamp_(a.updated)) ||
+        !Number.isSafeInteger(data.assets.reduce((sum, a) => sum + a.amount, 0))) {
       return invalid();
     }
 
@@ -118,37 +120,41 @@ function doPost(event) {
     // Ứng dụng web không có bảng tính đang mở như khi chạy từ trình đơn.
     const book = SpreadsheetApp.openById(props.getProperty('book'));
     const creditSheet = findSheet_(book, props, CREDITS);
-    if (data.credits && creditSheet && !creditLayout_(creditSheet)) {
+    const creditBlank = !creditSheet || !creditSheet.getLastRow();
+    if (data.credits && creditSheet && !hasHeader_(creditSheet, CREDIT_HEADER, creditBlank)) {
       return json_({ ok: false, code: 'creditLayout', error: 'Các cột của trang Cho vay và nợ đã bị đổi.' });
     }
     const goldSheet = findSheet_(book, props, GOLD);
+    const goldBlank = !goldSheet || !goldSheet.getLastRow();
     const goldLayout = goldSheet ? goldLayout_(goldSheet) : 'blank';
     if (!goldLayout) {
       return json_({ ok: false, code: 'goldLayout', error: 'Các cột của trang Vàng đã bị đổi.' });
     }
     const header = LEDGER_HEADER;
-    let ledger = findSheet_(book, props, LEDGER);
-    if (ledger) {
-      if (ledger.getMaxColumns() < header.length ||
-          !ledger.getRange(1, 1, 1, header.length).getValues()[0].every((value, i) => value === header[i])) {
-        return json_({ ok: false, code: 'layout', error: 'Cột A đến I của trang Giao dịch đã bị đổi.' });
-      }
-    } else {
-      ledger = ownedSheet_(book, props, LEDGER);
-      ledger.getRange(1, 1, 1, header.length).setValues([header]).setFontWeight('bold');
+    const ledger = ownedSheet_(book, props, LEDGER);
+    const ledgerBlank = !ledger.getLastRow();
+    if (!hasHeader_(ledger, header, ledgerBlank)) {
+      return json_({ ok: false, code: 'layout', error: 'Cột A đến I của trang Giao dịch đã bị đổi.' });
+    }
+    if (ledgerBlank) {
+      const range = ledger.getRange(1, 1, 1, header.length);
+      checkHeader_(ledger, header, true);
+      range.setValues([header]).setFontWeight('bold');
       ledger.setFrozenRows(1);
       ledger.hideColumns(1);
       ledger.setColumnWidth(2, 160);
     }
     updateLedger_(ledger, data.notices, data.deletedIDs);
     const zone = reportZone_(data.timeZone, book.getSpreadsheetTimeZone());
-    writeReport_(ownedSheet_(book, props, REPORT), managedRows_(ledger, LEDGER_HEADER.length), zone);
+    const reportRows = managedRows_(ledger, header.length);
+    checkHeader_(ledger, header);
+    writeReport_(ownedSheet_(book, props, REPORT), reportRows, zone);
     if (data.assets.length) writeAssets_(ownedSheet_(book, props, ASSETS), data.assets);
     if (data.credits && (data.credits.length || creditSheet)) {
-      writeCredits_(creditSheet || ownedSheet_(book, props, CREDITS), data.credits, zone, book.getSpreadsheetTimeZone());
+      writeCredits_(creditSheet || ownedSheet_(book, props, CREDITS), data.credits, zone, book.getSpreadsheetTimeZone(), creditBlank);
     }
     if (data.gold && (data.gold.trades.length || goldSheet)) {
-      writeGold_(goldSheet || ownedSheet_(book, props, GOLD), data.gold, book.getSpreadsheetTimeZone(), goldLayout);
+      writeGold_(goldSheet || ownedSheet_(book, props, GOLD), data.gold, book.getSpreadsheetTimeZone(), goldLayout, goldBlank);
     }
     SpreadsheetApp.flush();
     const setup = findSheet_(book, props, SETUP);
@@ -215,6 +221,7 @@ function updateLedger_(sheet, notices, deletedIDs) {
     const range = sheet.getRange(row, 1, count, LEDGER_HEADER.length);
     if (userCells(row, count) !== keep) throw BUSY;
     checkIDs_(sheet, row, rows.slice(start, end).map(line => line[0]));
+    checkHeader_(sheet, LEDGER_HEADER);
     if (keep) range.clearContent();
     else sheet.deleteRows(row, count);
     end = start;
@@ -236,27 +243,29 @@ function updateLedger_(sheet, notices, deletedIDs) {
   }
 
   // Chỉ ghi từng nhóm dòng liên tiếp thuộc ứng dụng, không đụng tới cột từ J trở đi.
-  writeUpdates_(sheet, rows, updates, (row, count) => {
+  writeUpdates_(sheet, LEDGER_HEADER, rows, updates, (row, count) => {
     sheet.getRange(row, 9, count, 1).setNumberFormat('@');
     sheet.getRange(row, 2, count, 1).setNumberFormat('dd/MM/yyyy HH:mm:ss');
     sheet.getRange(row, 5, count, 2).setNumberFormat('#,##0');
   });
 }
 
-function writeUpdates_(sheet, rows, updates, format) {
+function writeUpdates_(sheet, header, rows, updates, format) {
   const changes = rows.map(row => {
     const id = cellValue_(row[0]);
     const value = updates.get(id);
-    updates.delete(id);
     if (value && value.some((cell, i) => cellValue_(cell) !== cellValue_(row[i]))) return value;
   });
+  for (const row of rows) updates.delete(cellValue_(row[0]));
   ensureRows_(sheet, rows.length + updates.size + 1);
   function write(start, values) {
     const row = start + 2, count = values.length;
     const range = sheet.getRange(row, 1, count, values[0].length);
+    checkHeader_(sheet, header);
     format(row, count);
     if (start < rows.length) checkIDs_(sheet, row, rows.slice(start, start + count).map(line => line[0]));
     else if (!range.isBlank()) throw BUSY;
+    checkHeader_(sheet, header);
     range.setValues(values);
   }
   writeRuns_(changes, write);
@@ -279,33 +288,46 @@ function writeAssets_(sheet, assets) {
   sheet.setFrozenRows(1);
 }
 
+function validTimestamp_(n) {
+  return Number.isSafeInteger(n) && Number.isFinite(new Date(n).getTime());
+}
+
 function validCredit_(row) {
-  const timestamp = n => Number.isSafeInteger(n) && Number.isFinite(new Date(n).getTime());
   const amount = n => n == null || (Number.isSafeInteger(n) && n >= 0);
   return row && typeof row.name === 'string' && row.name.trim() && Object.keys(CREDIT_KINDS).includes(row.kind) &&
     Number.isSafeInteger(row.owed) && amount(row.limit) && amount(row.toPay) &&
-    (row.due == null || timestamp(row.due)) && timestamp(row.updated);
+    (row.due == null || validTimestamp_(row.due)) && validTimestamp_(row.updated);
 }
 
-function creditLayout_(sheet) {
-  const width = CREDIT_HEADER.length;
-  return sheet.getMaxColumns() >= width && (!sheet.getLastRow() ||
-    sheet.getRange(1, 1, 1, width).getValues()[0].every((cell, i) => cell === CREDIT_HEADER[i]));
+function hasHeader_(sheet, header, blank = false) {
+  if (sheet.getMaxColumns() < header.length) return false;
+  if (blank) return !sheet.getLastRow();
+  const cells = sheet.getRange(1, 1, 1, header.length).getValues()[0];
+  return header.every((label, i) => cells[i] === label);
 }
 
-function writeCredits_(sheet, credits, zone, sheetZone) {
+function checkHeader_(sheet, header, blank = false) {
+  if (!hasHeader_(sheet, header, blank)) throw BUSY;
+}
+
+function writeCredits_(sheet, credits, zone, sheetZone, blank) {
   const width = CREDIT_HEADER.length;
-  if (!creditLayout_(sheet)) throw BUSY;
   const rows = credits.map(c => {
     const due = c.due == null ? '' : Utilities.parseDate(
       Utilities.formatDate(new Date(c.due), zone, 'yyyy-MM-dd'), sheetZone, 'yyyy-MM-dd');
     return [literal_(c.name), CREDIT_KINDS[c.kind], c.owed, c.limit ?? '', c.toPay ?? '', due, new Date(c.updated)];
   });
   ensureRows_(sheet, rows.length + 1);
-  sheet.getRange(1, 1, 1, width).setValues([CREDIT_HEADER]).setFontWeight('bold');
+  const header = sheet.getRange(1, 1, 1, width);
+  checkHeader_(sheet, CREDIT_HEADER, blank);
+  if (blank) header.setValues([CREDIT_HEADER]).setFontWeight('bold');
   sheet.setFrozenRows(1);
   const stale = sheet.getLastRow() - rows.length - 1;
-  if (stale > 0) sheet.getRange(rows.length + 2, 1, stale, width).clearContent();
+  if (stale > 0) {
+    const range = sheet.getRange(rows.length + 2, 1, stale, width);
+    checkHeader_(sheet, CREDIT_HEADER);
+    range.clearContent();
+  }
   if (!rows.length) return;
   sheet.setColumnWidth(2, 190);
   sheet.setColumnWidth(7, 160);
@@ -313,7 +335,9 @@ function writeCredits_(sheet, credits, zone, sheetZone) {
   sheet.getRange(2, 3, rows.length, 3).setNumberFormat('#,##0');
   sheet.getRange(2, 6, rows.length, 1).setNumberFormat('dd/MM/yyyy');
   sheet.getRange(2, 7, rows.length, 1).setNumberFormat('dd/MM/yyyy HH:mm:ss');
-  sheet.getRange(2, 1, rows.length, width).setValues(rows);
+  const range = sheet.getRange(2, 1, rows.length, width);
+  checkHeader_(sheet, CREDIT_HEADER);
+  range.setValues(rows);
 }
 
 function reportZone_(zone, fallback) {
@@ -431,14 +455,15 @@ function conflictingIDs_(rows, deletedIDs) {
 }
 
 function validGold_(gold) {
-  const optional = n => n == null || Number.isFinite(n);
+  const optional = n => n == null || Number.isSafeInteger(n);
+  const quantity = n => Number.isFinite(n) && Math.abs(n) <= Number.MAX_SAFE_INTEGER;
   return gold && Array.isArray(gold.deletedIDs) && gold.deletedIDs.every(id => typeof id === 'string' && id) &&
-    [gold.sjc, gold.ring, gold.cost, gold.realised].every(Number.isFinite) &&
+    [gold.sjc, gold.ring].every(quantity) && [gold.cost, gold.realised].every(Number.isSafeInteger) &&
     optional(gold.value) && optional(gold.unrealised) && Array.isArray(gold.trades) &&
     gold.trades.every(t => t && typeof t.id === 'string' && t.id && typeof t.isBuy === 'boolean' &&
       typeof t.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.date) &&
       Number.isFinite(Date.parse(t.date)) && new Date(t.date).toISOString().slice(0, 10) === t.date &&
-      [t.chi, t.pricePerChi, t.total].every(Number.isFinite) && optional(t.realised) &&
+      quantity(t.chi) && [t.pricePerChi, t.total].every(Number.isSafeInteger) && optional(t.realised) &&
       ['SJC', 'Nhẫn 9999'].includes(t.kind) && t.chi > 0 && t.pricePerChi > 0 && typeof t.note === 'string') &&
     !conflictingIDs_(gold.trades, gold.deletedIDs);
 }
@@ -446,8 +471,7 @@ function validGold_(gold) {
 function goldLayout_(sheet) {
   if (sheet.getMaxColumns() < 12 || sheet.getMaxRows() < GOLD_LABELS.length) return false;
   if (!sheet.getLastRow()) return 'blank';
-  const header = sheet.getRange(1, 1, 1, 9).getValues()[0];
-  if (!GOLD_HEADER.every((label, i) => header[i] === label)) return false;
+  if (!hasHeader_(sheet, GOLD_HEADER)) return false;
   return summaryLayout_(sheet.getRange(1, 11, GOLD_LABELS.length, 2));
 }
 
@@ -458,9 +482,11 @@ function summaryLayout_(block) {
     GOLD_LABELS.every((label, i) => summary[i][0] === label) ? 'labeled' : null;
 }
 
-function writeGold_(sheet, gold, zone, layout) {
-  if (!sheet.getLastRow()) {
-    sheet.getRange(1, 1, 1, GOLD_HEADER.length).setValues([GOLD_HEADER]).setFontWeight('bold');
+function writeGold_(sheet, gold, zone, layout, blank) {
+  if (blank) {
+    const header = sheet.getRange(1, 1, 1, GOLD_HEADER.length);
+    checkHeader_(sheet, GOLD_HEADER, true);
+    header.setValues([GOLD_HEADER]).setFontWeight('bold');
     sheet.hideColumns(1);
     sheet.setFrozenRows(1);
     sheet.setColumnWidth(11, 150);
@@ -475,6 +501,7 @@ function writeGold_(sheet, gold, zone, layout) {
   writeRuns_(removals, (start, ids) => {
     const range = sheet.getRange(start + 2, 1, ids.length, 9);
     checkIDs_(sheet, start + 2, ids);
+    checkHeader_(sheet, GOLD_HEADER);
     range.clearContent();
   });
 
@@ -484,7 +511,7 @@ function writeGold_(sheet, gold, zone, layout) {
       trade.isBuy ? 'Mua' : 'Bán', literal_(trade.kind), trade.chi, trade.pricePerChi, trade.total,
       trade.realised ?? '', literal_(trade.note)]);
   }
-  writeUpdates_(sheet, rows, updates, (row, size) => {
+  writeUpdates_(sheet, GOLD_HEADER, rows, updates, (row, size) => {
     sheet.getRange(row, 2, size, 1).setNumberFormat('dd/MM/yyyy');
     sheet.getRange(row, 5, size, 1).setNumberFormat('0.####');
     sheet.getRange(row, 6, size, 3).setNumberFormat('#,##0');
@@ -493,6 +520,7 @@ function writeGold_(sheet, gold, zone, layout) {
   const amounts = ['Giá trị', gold.sjc, gold.ring, gold.cost, gold.value ?? '', gold.realised, gold.unrealised ?? ''];
   const block = sheet.getRange(1, 11, GOLD_LABELS.length, 2);
   if (summaryLayout_(block) !== layout) throw BUSY;
+  checkHeader_(sheet, GOLD_HEADER);
   block.setValues(GOLD_LABELS.map((label, i) => [label, amounts[i]]));
   sheet.getRange(1, 11, 1, 2).setFontWeight('bold');
   sheet.getRange(2, 12, 2, 1).setNumberFormat('0.####');

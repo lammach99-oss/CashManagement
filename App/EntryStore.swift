@@ -99,7 +99,7 @@ enum EntryStore {
         if let credit = row.credit, credit.kind == .card, row.transferKind == nil {
             card = .credit(credit.persistentModelID)
         } else if row.isManual {
-            card = choice(for: row.card, among: try cards(in: context))
+            card = row.card.map { .asset($0.persistentModelID) } ?? .none
         } else {
             card = try newDraft(in: context).card
         }
@@ -115,23 +115,51 @@ enum EntryStore {
         }))
     }
 
-    /// Work only on prefetched rows, including a new record or the original about to be deleted.
-    static func recount(_ amount: Int64, direction: String, in rows: [StoredNotice], deleting: StoredNotice? = nil) {
-        var manual = [Date]()
+    // A prospective entry uses exactly the same pairing as a saved entry.
+    private static func matches(_ amount: Int64, direction: String, in rows: [StoredNotice],
+                                excluding: StoredNotice? = nil, adding date: Date? = nil)
+        -> (manual: [StoredNotice], notices: [StoredNotice], decisions: [DuplicateRule.Decision]) {
+        var manual = [StoredNotice]()
         var notices = [StoredNotice]()
         var banks = [DuplicateRule.Bank]()
         for row in rows where row.amount == amount && row.direction == direction {
             if row.isManual {
-                if row !== deleting { manual.append(row.receivedAt) }
+                let transfer = row.transferKind.flatMap(Transfer.init(rawValue:))
+                if row !== excluding, DuplicateRule.canMatch(credit: row.credit?.kind, transfer: transfer) {
+                    manual.append(row)
+                }
             } else if let input = row.input {
                 notices.append(row)
                 banks.append(.init(input, balance: row.balance, group: row.repeatGroup,
-                                   arrivedAt: row.arrivedAt, countedByUser: row.countedByUser))
+                                   arrivedAt: row.arrivedAt, countedByUser: row.countedByUser,
+                                   legacyRepeat: row.repeatGroup == nil && row.possibleDuplicate && !row.matchesEntry))
             }
         }
-        let index = notices.firstIndex { $0 === deleting }
-        let decisions = DuplicateRule.recount(banks, manual: manual, deleting: index)
+        var dates = manual.map(\.receivedAt)
+        if let date { dates.append(date) }
+        let index = notices.firstIndex { $0 === excluding }
+        return (manual, notices, DuplicateRule.recount(banks, manual: dates, deleting: index))
+    }
+
+    /// Work only on prefetched rows, including a new record or the original about to be deleted.
+    static func recount(_ amount: Int64, direction: String, in rows: [StoredNotice], deleting: StoredNotice? = nil) {
+        let (manual, notices, decisions) = matches(amount, direction: direction, in: rows, excluding: deleting)
+        var coverage = [Int: Date]()
+        for decision in decisions {
+            if let i = decision.coveredEntry { coverage[i] = decision.receivedAt }
+        }
+        for (i, row) in manual.enumerated() where row.coveredAt != coverage[i] {
+            row.coveredAt = coverage[i]
+        }
         for (row, decision) in zip(notices, decisions) where row !== deleting {
+            if let deleting, deleting.credit != nil || deleting.transferKind != nil,
+               decision.inheritsLink(hasOwn: row.credit != nil || row.transferKind != nil) {
+                row.credit = deleting.credit
+                row.creditAt = deleting.creditAt
+                row.transferKind = deleting.transferKind
+                row.categoryID = deleting.categoryID
+                row.categoryName = deleting.categoryName
+            }
             if row.possibleDuplicate != decision.possibleDuplicate || row.receivedAt != decision.receivedAt {
                 row.credit?.updatedAt = Date()
             }
@@ -182,11 +210,20 @@ enum EntryStore {
         }
         if case .asset(let cardID) = draft.card {
             let query = FetchDescriptor<StoredAsset>(predicate: #Predicate { $0.persistentModelID == cardID })
-            guard let card = try context.fetch(query).first, card.selectableForEntry else { throw AssetError.missing }
+            guard let card = try context.fetch(query).first else { throw AssetError.missing }
+            if !card.selectableForEntry {
+                guard let row, row.card === card, row.amount == amount, row.direction == draft.direction.rawValue
+                else { throw AssetError.missing }
+                change.card = card
+                change.enteredAt = row.enteredAt
+                change.delta = row.cardDelta
+                return change
+            }
             change.card = card
         }
         let bank = change.card?.isAutomatic == true ? try AssetStore.bankBalance(in: context) : nil
-        if let row, row.card === change.card, row.amount == amount, row.direction == draft.direction.rawValue {
+        if let row, row.card === change.card, row.amount == amount, row.direction == draft.direction.rawValue,
+           bank == nil || row.receivedAt == draft.date {
             change.enteredAt = row.enteredAt
             change.delta = row.cardDelta
             if let card = change.card { change.preview = .remaining(card.wallet(bank: bank).amount) }
@@ -195,7 +232,14 @@ enum EntryStore {
         guard let card = change.card else { return change }
         let wallet = card.wallet(bank: bank, excluding: row)
         let date = (row?.card === card ? row?.enteredAt : nil) ?? Date()
-        guard let posting = wallet.posting(amount, draft.direction, at: date) else { throw AssetError.invalidAmount }
+        var coveredAt: Date?
+        if bank != nil {
+            let rows = try peers(amount, in: context)
+            let result = matches(amount, direction: draft.direction.rawValue, in: rows, excluding: row, adding: draft.date)
+            coveredAt = result.decisions.first { $0.coveredEntry == result.manual.count }?.receivedAt
+        }
+        guard let posting = wallet.posting(amount, draft.direction, at: date, coveredAt: coveredAt)
+        else { throw AssetError.invalidAmount }
         change.enteredAt = date
         change.delta = posting.delta
         change.preview = posting.preview
@@ -211,7 +255,7 @@ enum EntryStore {
     private static func warnings(_ draft: EntryDraft, change: Change, peers: [StoredNotice],
                                  in context: ModelContext) throws -> [EntryWarning] {
         var warnings: [EntryWarning] = []
-        if let bank = peers.filter({
+        if change.purchase == nil, let bank = peers.filter({
             !$0.isManual && !$0.countedByUser && $0.amount == change.amount && $0.direction == draft.direction.rawValue &&
             abs($0.receivedAt.timeIntervalSince(draft.date)) <= DuplicateRule.manualWindow
         }).max(by: { $0.receivedAt < $1.receivedAt }) {
@@ -220,7 +264,9 @@ enum EntryStore {
         if let row = change.record, let old = row.card, old !== change.card, old.selectableForEntry, row.cardDelta > 0 {
             let bank = old.isAutomatic ? try AssetStore.bankBalance(in: context) : nil
             let wallet = old.wallet(bank: bank)
-            if let entered = row.enteredAt, entered > wallet.anchor, row.cardDelta > wallet.amount {
+            if let entered = row.enteredAt,
+               WalletBalance.postingDate(entered, coveredAt: old.isAutomatic ? row.coveredAt : nil) > wallet.anchor,
+               row.cardDelta > wallet.amount {
                 warnings.append(.notEnough(card: old.name, balance: wallet.amount))
             }
         }
@@ -266,6 +312,7 @@ enum EntryStore {
         }
         if row.syncID == nil { row.syncID = UUID().uuidString }
         row.card = change.card
+        if change.purchase != nil { row.coveredAt = nil }
         row.enteredAt = change.enteredAt
         row.cardDelta = change.delta
         row.receivedAt = draft.date

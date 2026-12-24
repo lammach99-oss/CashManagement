@@ -4,6 +4,36 @@ public enum CreditKind: String, Codable, CaseIterable {
     case card, loan, lent
 }
 
+public struct CreditTotals: Equatable {
+    public let debts: Int64
+    public let lent: Int64
+    public let assets: Int64
+    public let overpaid: Int64
+    public var net: Int64 { Int64(clamping: Int128(assets) + Int128(lent) - Int128(debts) + Int128(overpaid)) }
+
+    public init(debts: Int64, lent: Int64, assets: Int64, overpaid: Int64 = 0) {
+        self.debts = debts
+        self.lent = lent
+        self.assets = assets
+        self.overpaid = overpaid
+    }
+
+    public init(assets: Int64, balances: [(CreditKind, Int64)]) {
+        var debts: Int128 = 0, lent: Int128 = 0, overpaid: Int128 = 0
+        for (kind, owed) in balances {
+            if owed < 0 {
+                overpaid += kind == .lent ? Int128(owed) : -Int128(owed)
+            } else if kind == .lent {
+                lent += Int128(owed)
+            } else {
+                debts += Int128(owed)
+            }
+        }
+        self.init(debts: Int64(clamping: debts), lent: Int64(clamping: lent), assets: assets,
+                  overpaid: Int64(clamping: overpaid))
+    }
+}
+
 public enum CreditSchedule: Equatable {
     case none
     case once(Date)
@@ -14,11 +44,13 @@ public struct CreditTerms: Equatable {
     public let kind: CreditKind
     public let schedule: CreditSchedule
     public let installment: Int64?
+    public let firstDue: Date?
 
-    public init(kind: CreditKind, schedule: CreditSchedule, installment: Int64? = nil) {
+    public init(kind: CreditKind, schedule: CreditSchedule, installment: Int64? = nil, firstDue: Date? = nil) {
         self.kind = kind
         self.schedule = schedule
         self.installment = installment
+        self.firstDue = firstDue
     }
 }
 
@@ -28,6 +60,10 @@ extension Transfer {
         case .payDebt, .lend: return .outgoing
         case .borrow, .collect: return .incoming
         }
+    }
+
+    public func isSpending(for kind: CreditKind, paymentsAreSpending: Bool) -> Bool {
+        self == .payDebt && kind == .loan && paymentsAreSpending
     }
 
     public static func move(for kind: CreditKind, direction: Direction) -> Transfer? {
@@ -40,7 +76,7 @@ extension Transfer {
 }
 
 extension LedgerItem {
-    public func creditEntry(for kind: CreditKind, since: Date) -> CreditEntry? {
+    public func creditEntry(for kind: CreditKind, since: Date, isOpening: Bool = false) -> CreditEntry? {
         guard !needsReview, !possibleDuplicate, let amount, amount > 0, let direction else { return nil }
         let increases: Bool
         switch transfer {
@@ -49,7 +85,7 @@ extension LedgerItem {
         // A loan payment booked as spending has no transfer label.
         case nil: increases = kind == .card && direction == .outgoing
         }
-        return CreditEntry(amount: increases ? amount : -amount, date: date, since: since)
+        return CreditEntry(amount: increases ? amount : -amount, date: date, since: since, isOpening: isOpening)
     }
 }
 
@@ -57,11 +93,13 @@ public struct CreditEntry {
     public let amount: Int64
     public let date: Date
     public let since: Date
+    public let isOpening: Bool
 
-    public init(amount: Int64, date: Date, since: Date) {
+    public init(amount: Int64, date: Date, since: Date, isOpening: Bool = false) {
         self.amount = amount
         self.date = date
         self.since = since
+        self.isOpening = isOpening
     }
 }
 
@@ -76,6 +114,7 @@ public struct CreditStatus: Equatable {
     public let state: CreditState
     public let due: Date?
     public let nextDue: Date?
+    public let statementKey: Int?
 }
 
 public struct CreditReminder: Equatable {
@@ -85,12 +124,25 @@ public struct CreditReminder: Equatable {
 }
 
 public enum Credit {
+    /// Local calendar days stored as YYYYMMDD, independent of the device time zone.
+    public static func dayKey(_ date: Date, calendar: Calendar) -> Int {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return (parts.year ?? 0) * 10_000 + (parts.month ?? 0) * 100 + (parts.day ?? 0)
+    }
+
+    public static func date(forDay key: Int, calendar: Calendar) -> Date? {
+        calendar.date(from: DateComponents(year: key / 10_000, month: key / 100 % 100, day: key % 100))
+    }
+
     public static func status(typed: Int64, typedAt: Date, createdAt: Date, terms: CreditTerms,
-                              entries: [CreditEntry], settledDue: Date?, now: Date,
+                              entries: [CreditEntry], settledStatement: Int?, now: Date,
                               calendar: Calendar) -> CreditStatus {
         let today = calendar.startOfDay(for: now)
         let current = cycle(terms.schedule, today: today, offset: 0, calendar: calendar)
-        let nextDue = cycle(terms.schedule, today: today, offset: 1, calendar: calendar).due
+        let first = terms.firstDue.map { calendar.startOfDay(for: $0) }
+        let beforeFirst = first.map { today < $0 } ?? false
+        let nextDue = beforeFirst ? first : cycle(terms.schedule, today: today, offset: 1, calendar: calendar).due
+        let key = beforeFirst ? nil : current.start.map { dayKey($0, calendar: calendar) }
 
         var balance = Int128(typed)
         var statement = balance
@@ -99,7 +151,7 @@ public enum Credit {
             balance += Int128(entry.amount)
             guard let start = current.start else { continue }
             // Retyping after close replaces the statement. Otherwise use the transaction date.
-            if typedAt < start && entry.date < start {
+            if entry.isOpening || (typedAt < start && entry.date < start) {
                 statement += Int128(entry.amount)
             } else if entry.amount < 0 {
                 payments += Int128(entry.amount)
@@ -108,16 +160,17 @@ public enum Credit {
 
         let owed = Int64(clamping: balance)
         func result(_ state: CreditState) -> CreditStatus {
-            CreditStatus(owed: owed, state: state, due: current.due, nextDue: nextDue)
+            CreditStatus(owed: owed, state: state, due: beforeFirst ? nil : current.due, nextDue: nextDue, statementKey: key)
         }
         if terms.kind != .card && owed <= 0 { return result(.settled) }
+        if beforeFirst { return result(.notYet) }
         guard let due = current.due else { return result(.open) }
         let days = calendar.dateComponents([.day], from: today, to: due).day ?? 0
         if current.start == nil {
             return result(owed > 0 ? .toPay(amount: owed, daysLeft: days) : .settled)
         }
         if due < calendar.startOfDay(for: createdAt) { return result(.notYet) }
-        if let settledDue, calendar.isDate(settledDue, inSameDayAs: due) { return result(.settled) }
+        if let key, settledStatement == key { return result(.settled) }
         if terms.kind != .card, let installment = terms.installment {
             statement = min(statement, Int128(installment))
         }
@@ -129,27 +182,30 @@ public enum Credit {
     public static func reminders(status: CreditStatus, terms: CreditTerms, daysBefore: Set<Int>,
                                  hour: Int, minute: Int, cycles: Int, now: Date,
                                  calendar: Calendar) -> [CreditReminder] {
-        guard cycles > 0, let current = status.due, terms.kind == .card || status.owed > 0 else { return [] }
+        guard cycles > 0, terms.kind == .card || status.owed > 0 else { return [] }
+        let waiting = status.state == .notYet && status.due == nil
+        guard let current = waiting ? status.nextDue : status.due else { return [] }
         let today = calendar.startOfDay(for: now)
         var reminders: [CreditReminder] = []
         var seen = Set<Date>()
+        let first = terms.firstDue.map { calendar.startOfDay(for: $0) } ?? .distantPast
         let advance = daysBefore.filter { $0 >= 0 }
         for index in 0..<cycles {
             let due: Date
             if index == 0 {
-                if status.state == .settled || status.state == .notYet { continue }
+                if status.state == .settled || (status.state == .notYet && !waiting) { continue }
                 due = current
             } else {
-                guard let next = cycle(terms.schedule, today: today, offset: index, calendar: calendar).due else { break }
+                guard let next = cycle(terms.schedule, today: waiting ? current : today, offset: index, calendar: calendar).due else { break }
                 // Clamped statement days can give two consecutive cycles the same due date.
-                if next == current { continue }
+                if next == current && status.state != .settled { continue }
                 due = next
             }
             var offsets = advance
-            if index == 0 { offsets.insert(-1) }
+            if index == 0, case .toPay = status.state { offsets.insert(-1) }
             let days = calendar.dateComponents([.day], from: today, to: due).day ?? 0
             for offset in offsets where offset <= days {
-                guard let day = calendar.date(byAdding: .day, value: -offset, to: due),
+                guard let day = calendar.date(byAdding: .day, value: -offset, to: due), day >= first,
                       let fire = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day),
                       fire > now, seen.insert(fire).inserted else { continue }
                 reminders.append(CreditReminder(fireDate: fire, due: due, daysLeft: offset))

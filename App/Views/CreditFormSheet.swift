@@ -18,6 +18,9 @@ struct CreditFormSheet: View {
 
     @State private var name = ""
     @State private var amountText = ""
+    @State private var originalAmount: Int64?
+    @State private var pendingWarnings: [EntryWarning] = []
+    @State private var showingWarningsConfirm = false
     @State private var limitText = ""
     @State private var installmentText = ""
 
@@ -90,6 +93,7 @@ struct CreditFormSheet: View {
 
     private var parsedAmount: Int64? {
         guard let kind = chosenKind else { return nil }
+        if let originalAmount, amountText == LedgerFormat.plainAmount(originalAmount) { return originalAmount }
         let allowZero = (kind == .card) || isEditing
         let trimmed = amountText.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty && kind == .card {
@@ -179,6 +183,15 @@ struct CreditFormSheet: View {
                         focusedField = nil
                     }
                 }
+            }
+            .confirmationDialog("Xác nhận lưu giao dịch", isPresented: $showingWarningsConfirm,
+                                titleVisibility: .visible) {
+                Button(CreditFormat.warningButton(pendingWarnings)) {
+                    handleSave(accepting: pendingWarnings)
+                }
+                Button("Hủy", role: .cancel) { pendingWarnings = [] }
+            } message: {
+                Text(CreditFormat.warningMessage(pendingWarnings, now: Date()))
             }
             .sheet(isPresented: $showingCategoryPicker) {
                 CategoryPickerSheet(
@@ -736,6 +749,7 @@ struct CreditFormSheet: View {
                 chosenKind = draft.kind
                 startedWithKind = true
                 name = draft.name
+                originalAmount = draft.amount
                 if let amount = draft.amount {
                     amountText = LedgerFormat.plainAmount(amount)
                 }
@@ -773,13 +787,14 @@ struct CreditFormSheet: View {
     }
 
     @MainActor
-    private func handleSave() {
+    private func handleSave(accepting: [EntryWarning] = []) {
         guard let kind = chosenKind, let amount = parsedAmount else { return }
         focusedField = nil
 
         var draft = CreditDraft(kind: kind)
         draft.name = trimmedName
         draft.amount = amount
+        draft.originalAmount = originalAmount
         draft.schedule = effectiveSchedule
         draft.limit = kind == .card ? parsedLimit : nil
         draft.installment = (kind != .card && scheduleMode == .monthly) ? parsedInstallment : nil
@@ -793,7 +808,15 @@ struct CreditFormSheet: View {
         draft.openingCard = (!isEditing && (kind == .loan || kind == .lent)) ? openingCard : .none
 
         do {
-            try CreditStore.save(draft, editing: editingID, in: context)
+            if let entry = draft.openingEntry {
+                let warnings = try EntryStore.warnings(for: entry, editing: nil, in: context)
+                if !warnings.allSatisfy({ accepting.contains($0) }) {
+                    pendingWarnings = warnings
+                    Task { @MainActor in showingWarningsConfirm = true }
+                    return
+                }
+            }
+            try CreditStore.save(draft, editing: editingID, accepting: accepting, in: context)
             if draft.remindersOn {
                 Task { await CreditReminders.shared.requestPermissionIfNeeded() }
             }
