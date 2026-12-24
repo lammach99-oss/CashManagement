@@ -50,7 +50,14 @@ struct TransactionRow: View {
 
     @ViewBuilder
     private var leadingBadge: some View {
-        if !snapshot.needsReview, let categoryID = snapshot.categoryID {
+        if !snapshot.needsReview, snapshot.transfer != nil {
+            CategoryIcon(
+                categoryID: nil,
+                symbol: "arrow.left.arrow.right",
+                placement: .none,
+                size: badgeSize
+            )
+        } else if !snapshot.needsReview, let categoryID = snapshot.categoryID {
             CategoryIcon(
                 categoryID: categoryID,
                 placement: .none,
@@ -65,9 +72,20 @@ struct TransactionRow: View {
         }
     }
 
+    private var transferCaption: String? {
+        CreditFormat.transferCaption(for: snapshot)
+    }
+
+    private var displayTitle: String {
+        if let transferCaption, snapshot.singleLineMemo == nil {
+            return transferCaption
+        }
+        return snapshot.rowTitle
+    }
+
     private var textColumn: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(verbatim: snapshot.rowTitle)
+            Text(verbatim: displayTitle)
                 .font(AppFont.body)
                 .foregroundStyle(.primary)
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
@@ -91,7 +109,10 @@ struct TransactionRow: View {
         let timestamp = showsDate
             ? LedgerFormat.dayMonth(snapshot.receivedAt, calendar: calendar)
             : LedgerFormat.time(snapshot.receivedAt, calendar: calendar)
-        if let categoryName = snapshot.categoryName, !categoryName.isEmpty {
+        if let transferCaption, snapshot.singleLineMemo != nil {
+            return "\(snapshot.sourceName) · \(transferCaption) · \(timestamp)"
+        }
+        if snapshot.transfer == nil, let categoryName = snapshot.categoryName, !categoryName.isEmpty {
             return "\(snapshot.sourceName) · \(categoryName) · \(timestamp)"
         }
         return "\(snapshot.sourceName) · \(timestamp)"
@@ -107,10 +128,17 @@ struct TransactionRow: View {
     }
 
     private func amountView(_ text: String) -> some View {
-        let color: Color = snapshot.direction == .incoming ? LedgerColors.moneyIn : LedgerColors.moneyOut
+        let color: Color
+        if snapshot.possibleDuplicate {
+            color = .secondary
+        } else if snapshot.transfer != nil {
+            color = .primary
+        } else {
+            color = snapshot.direction == .incoming ? LedgerColors.moneyIn : LedgerColors.moneyOut
+        }
         return AmountText(value: text)
             .font(AppFont.strong)
-            .foregroundStyle(snapshot.possibleDuplicate ? .secondary : color)
+            .foregroundStyle(color)
             .layoutPriority(1)
     }
 
@@ -134,7 +162,15 @@ struct TransactionRow: View {
 
     private var voiceOverLabel: String {
         var parts: [String] = []
-        if let amountText, let direction = snapshot.direction {
+        if let transferCaption {
+            parts.append(transferCaption)
+            if let amountText {
+                parts.append(amountText)
+            }
+            if let memo = snapshot.singleLineMemo {
+                parts.append(memo)
+            }
+        } else if let amountText, let direction = snapshot.direction {
             parts.append(direction == .incoming ? "Tiền vào" : "Tiền ra")
             parts.append(amountText)
             if let memo = snapshot.singleLineMemo {
@@ -143,7 +179,7 @@ struct TransactionRow: View {
         } else {
             parts.append(snapshot.rowTitle)
         }
-        if let categoryName = snapshot.categoryName, !categoryName.isEmpty {
+        if snapshot.transfer == nil, let categoryName = snapshot.categoryName, !categoryName.isEmpty {
             parts.append(categoryName)
         }
         if showsDate {

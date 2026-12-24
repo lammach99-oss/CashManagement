@@ -15,6 +15,7 @@ struct TransactionDetailView: View {
     @State private var showRawNotice: Bool
     @State private var reprocessError: String?
     @State private var showingCategoryPicker = false
+    @State private var showingCreditLinkPicker = false
     @State private var quickEntryTarget: QuickEntryTarget?
     @State private var confirmingDelete = false
     @State private var actionError: String?
@@ -69,6 +70,9 @@ struct TransactionDetailView: View {
                 calendar: calendar,
                 onPickCategory: {
                     showingCategoryPicker = true
+                },
+                onPickCreditLink: {
+                    showingCreditLinkPicker = true
                 }
             )
 
@@ -96,7 +100,7 @@ struct TransactionDetailView: View {
         .navigationTitle("Chi tiết")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if displaySnapshot.isManual {
+            if displaySnapshot.isManual && displaySnapshot.transfer == nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Sửa") {
                         quickEntryTarget = QuickEntryTarget(mode: .edit(displaySnapshot.id))
@@ -118,6 +122,16 @@ struct TransactionDetailView: View {
                     onSelect: handleSetCategory
                 )
             }
+        }
+        .sheet(isPresented: $showingCreditLinkPicker) {
+            CreditLinkPickerSheet(
+                noticeID: displaySnapshot.id,
+                selectedCreditID: displaySnapshot.creditID,
+                onSelect: handleLinkCredit
+            )
+        }
+        .onReceive(NotificationCenter.default.publisher(for: CreditStore.didChange)) { _ in
+            refreshLocalSnapshot()
         }
         .sheet(item: $quickEntryTarget) { target in
             QuickEntrySheet(target: target) {
@@ -173,6 +187,16 @@ struct TransactionDetailView: View {
     }
 
     @MainActor
+    private func handleLinkCredit(_ creditID: PersistentIdentifier?) {
+        do {
+            try CreditStore.link(notice: displaySnapshot.id, to: creditID, in: context)
+            refreshLocalSnapshot()
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    @MainActor
     private func handleCountDuplicate() {
         do {
             try EntryStore.countDuplicate(id: displaySnapshot.id, in: context)
@@ -207,14 +231,31 @@ private struct DetailAmountHeader: View {
         Section {
             VStack(spacing: 6) {
                 if let amount = snapshot.amount, let direction = snapshot.direction {
-                    AmountText(value: LedgerFormat.signedAmount(amount, direction: direction))
-                        .font(AppFont.hero)
-                        .foregroundStyle(direction == .incoming ? LedgerColors.moneyIn : LedgerColors.moneyOut)
-                        .multilineTextAlignment(.center)
+                    if let transferCaption = CreditFormat.transferCaption(for: snapshot) {
+                        AmountText(value: LedgerFormat.signedAmount(amount, direction: direction))
+                            .font(AppFont.hero)
+                            .foregroundStyle(.primary)
+                            .multilineTextAlignment(.center)
 
-                    Text(direction == .incoming ? "Tiền vào" : "Tiền ra")
-                        .font(AppFont.label)
-                        .foregroundStyle(.secondary)
+                        CategoryIcon(
+                            categoryID: nil,
+                            symbol: "arrow.left.arrow.right",
+                            caption: transferCaption,
+                            placement: .beside,
+                            size: 24,
+                            captionFont: AppFont.labelMedium,
+                            captionColor: .secondary
+                        )
+                    } else {
+                        AmountText(value: LedgerFormat.signedAmount(amount, direction: direction))
+                            .font(AppFont.hero)
+                            .foregroundStyle(direction == .incoming ? LedgerColors.moneyIn : LedgerColors.moneyOut)
+                            .multilineTextAlignment(.center)
+
+                        Text(direction == .incoming ? "Tiền vào" : "Tiền ra")
+                            .font(AppFont.label)
+                            .foregroundStyle(.secondary)
+                    }
                 } else {
                     Text("Chưa đọc được số tiền")
                         .font(AppFont.heading)
@@ -327,10 +368,15 @@ private struct DetailInfoSection: View {
     let snapshot: NoticeSnapshot
     let calendar: Calendar
     let onPickCategory: () -> Void
+    let onPickCreditLink: () -> Void
+
+    private var canLinkBankNotice: Bool {
+        !snapshot.isManual && snapshot.isParsed && !snapshot.needsReview
+    }
 
     var body: some View {
         Section {
-            if snapshot.direction != nil {
+            if snapshot.direction != nil && snapshot.transfer == nil {
                 let displayCategory = (snapshot.categoryName?.isEmpty == false)
                     ? snapshot.categoryName
                     : nil
@@ -355,6 +401,33 @@ private struct DetailInfoSection: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("Chạm để chọn hoặc bỏ danh mục")
+            }
+
+            if canLinkBankNotice {
+                let linkedText = CreditFormat.transferCaption(for: snapshot)
+                    ?? snapshot.creditName
+                    ?? "Không"
+                Button(action: onPickCreditLink) {
+                    LabeledContent("Khoản vay nợ") {
+                        HStack(spacing: 6) {
+                            Text(verbatim: linkedText)
+                                .font(AppFont.body)
+                                .foregroundStyle(snapshot.creditID == nil ? .secondary : .primary)
+                            Image(systemName: "chevron.right")
+                                .font(AppFont.caption)
+                                .foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Khoản vay nợ: \(linkedText)")
+                .accessibilityHint("Chạm để gắn hoặc bỏ gắn khoản vay nợ")
+            } else if let transferCaption = CreditFormat.transferCaption(for: snapshot) {
+                LabeledContent("Khoản vay nợ", value: transferCaption)
+            } else if let creditName = snapshot.creditName, !creditName.isEmpty {
+                LabeledContent("Thẻ tín dụng", value: creditName)
             }
 
             if !snapshot.sourceName.isEmpty {

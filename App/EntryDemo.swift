@@ -68,36 +68,6 @@ enum EntryDemo {
         if let backupFixture { try checkBackup(backupFixture, in: context) }
     }
 
-    static func populateCredits(in context: ModelContext) throws {
-        let calendar = LedgerFormat.calendar
-        let now = Date()
-        func date(_ days: Int) -> Date { calendar.date(byAdding: .day, value: days, to: now) ?? now }
-        func monthly(_ days: Int) -> CreditSchedule {
-            .monthly(dueDay: calendar.component(.day, from: date(days)), statementDay: nil)
-        }
-        let card = try CreditStore.save(CreditDraft(kind: .card, name: "VIB", amount: 3_700_000,
-                                                     schedule: monthly(3), limit: 50_000_000), editing: nil, in: context)
-        try EntryStore.save(EntryDraft(amount: 500_000, categoryID: "mua-sam", content: "Mua sách",
-                                       date: date(-4), card: .credit(card)), editing: nil, accepting: [], in: context)
-        let wallet = try EntryStore.newDraft(in: context).card
-        try CreditStore.record(CreditMoveDraft(creditID: card, transfer: .payDebt, amount: 1_000_000,
-                                                card: wallet, date: date(-2)), accepting: [], in: context)
-        let plan = InstallmentPlan(price: 15_000_000, cashPrice: 14_500_000, downPayment: 3_000_000,
-                                   months: 12, monthlyRate: 1, method: .flat, upfrontFee: .amount(0), monthlyFee: 0)
-        try CreditStore.save(CreditDraft(kind: .loan, name: "Máy tính", schedule: monthly(10), plan: plan,
-                                         paidPeriods: 3, paymentsAreSpending: true, spendingCategoryID: "mua-sam"),
-                             editing: nil, in: context)
-        let minh = try CreditStore.save(CreditDraft(kind: .lent, name: "Minh", amount: 5_000_000,
-                                                     schedule: .once(date(5))), editing: nil, in: context)
-        for day in [-10, -3] {
-            try CreditStore.record(CreditMoveDraft(creditID: minh, transfer: .collect, amount: 750_000,
-                                                    card: wallet, date: date(day)), accepting: [], in: context)
-        }
-        try CreditStore.save(CreditDraft(kind: .lent, name: "Lan", amount: 2_000_000, schedule: .once(date(-2))),
-                             editing: nil, in: context)
-        try CreditStore.save(CreditDraft(kind: .lent, name: "An", amount: 0), editing: nil, in: context)
-    }
-
     private static func checkCredits(wallet: PersistentIdentifier, in context: ModelContext) throws {
         try AssetStore.setAmount(10_000, id: wallet, in: context)
         let base = try CreditStore.totals(in: context)
