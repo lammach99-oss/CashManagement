@@ -667,6 +667,7 @@ private struct WalletPocketView: View {
             VStack(spacing: 3) {
                 Image(systemName: symbol)
                     .font(AppFont.labelStrong)
+                    .frame(minHeight: 18)
                     .accessibilityHidden(true)
                 Text(title)
                     .font(isPrimary ? AppFont.captionStrong : AppFont.caption)

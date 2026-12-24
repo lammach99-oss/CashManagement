@@ -705,6 +705,8 @@ private struct QuickEntryAmountHeader: View {
 
 private struct QuickEntryCategoryGrid: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .body) private var scaledIcon: CGFloat = 36
+    private var iconSize: CGFloat { min(scaledIcon, 48) }
 
     let categories: [SpendingCategory]
     let selectedID: String?
@@ -749,7 +751,7 @@ private struct QuickEntryCategoryGrid: View {
                 symbol: category.symbol,
                 caption: category.name,
                 placement: placement,
-                size: 36,
+                size: iconSize,
                 isSelected: isSelected,
                 showsSelectionRing: true,
                 captionFont: isSelected ? AppFont.captionStrong : AppFont.caption,
@@ -807,14 +809,14 @@ private struct QuickEntryCategoryGrid: View {
 
     private var addIconBadge: some View {
         Image(systemName: "plus")
-            .font(AppFont.strong)
+            .font(.system(size: iconSize * 0.45, weight: .semibold))
             .foregroundStyle(LedgerColors.accent)
-            .frame(width: 36, height: 36)
+            .frame(width: iconSize, height: iconSize)
             .background(
                 LedgerColors.accent.opacity(0.14),
                 in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
-            .frame(width: 42, height: 42)
+            .frame(width: iconSize + 6, height: iconSize + 6)
             .accessibilityHidden(true)
     }
 }
@@ -850,6 +852,7 @@ private struct QuickEntryWalletNotesRow: View {
                         .padding(.bottom, 10)
                         .padding(.horizontal, 2)
                     }
+                    .scrollClipDisabled()
                     .onAppear {
                         Task { @MainActor in
                             proxy.scrollTo(selectedCard, anchor: .center)

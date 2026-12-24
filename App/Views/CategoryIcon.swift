@@ -2,7 +2,7 @@ import CashCore
 import SwiftUI
 
 /// Single category icon component: white symbol on a filled rounded square from `LedgerColors.note`,
-/// paired with its caption beside or below (or as a badge inside rows that show the caption beside it).
+/// paired with its caption beside or below (or as a badge insize rows that show the caption beside it).
 struct CategoryIcon: View {
     enum CaptionPlacement {
         case below
@@ -48,16 +48,6 @@ struct CategoryIcon: View {
         Self.color(for: categoryID)
     }
 
-    private var iconFont: Font {
-        if size >= 34 {
-            return AppFont.strong
-        }
-        if size <= 24 {
-            return AppFont.caption
-        }
-        return AppFont.labelStrong
-    }
-
     private var cornerRadius: CGFloat {
         (size * 0.28).rounded()
     }
@@ -101,7 +91,8 @@ struct CategoryIcon: View {
 
     private var badge: some View {
         Image(systemName: symbol)
-            .font(iconFont)
+            // Sized from the tile, not from Dynamic Type, so the symbol never outgrows it.
+            .font(.system(size: size * 0.45, weight: .semibold))
             .foregroundStyle(LedgerColors.onNote)
             .frame(width: size, height: size)
             .background(
