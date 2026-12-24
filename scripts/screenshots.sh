@@ -6,9 +6,11 @@ import json, re, sys
 
 choices = []
 for runtime, devices in json.load(sys.stdin)["devices"].items():
-    if ".iOS-" not in runtime:
+    # Device-specific runtimes add a suffix after the version numbers.
+    parsed = re.search(r"\.iOS-(\d+(?:-\d+)*)(?:-|$)", runtime)
+    if not parsed:
         continue
-    version = tuple(map(int, runtime.split(".iOS-")[-1].split("-")))
+    version = tuple(map(int, parsed[1].split("-")))
     for device in devices:
         match = re.fullmatch(r"iPhone (\d+) Pro Max", device["name"])
         if match:
