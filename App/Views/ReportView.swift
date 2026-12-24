@@ -249,16 +249,20 @@ struct ReportView: View {
         return Button {
             showingSheetSync = true
         } label: {
-            Image(systemName: "tablecells")
-                .overlay(alignment: .topTrailing) {
-                    if isFailed {
-                        Circle()
-                            .fill(LedgerColors.attention)
-                            .frame(width: 8, height: 8)
-                            .offset(x: 2, y: -2)
-                            .accessibilityHidden(true)
+            HStack(spacing: 5) {
+                Image(systemName: "tablecells")
+                    .overlay(alignment: .topTrailing) {
+                        if isFailed {
+                            Circle()
+                                .fill(LedgerColors.attention)
+                                .frame(width: 8, height: 8)
+                                .offset(x: 3, y: -3)
+                                .accessibilityHidden(true)
+                        }
                     }
-                }
+                Text("Google Sheet")
+                    .font(AppFont.labelStrong)
+            }
         }
         .accessibilityLabel("Google Sheet")
         .accessibilityValue(isFailed ? "Lỗi đồng bộ" : "")
@@ -323,7 +327,7 @@ struct ReportView: View {
                 return ReportCategoryRow(
                     categoryID: id,
                     name: fallbackName,
-                    symbol: "tag",
+                    symbol: "tag.fill",
                     amount: total.amount,
                     percent: total.percent
                 )
@@ -331,7 +335,7 @@ struct ReportView: View {
             return ReportCategoryRow(
                 categoryID: nil,
                 name: "Chưa phân loại",
-                symbol: "tag",
+                symbol: "tag.slash.fill",
                 amount: total.amount,
                 percent: total.percent
             )

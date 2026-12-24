@@ -76,12 +76,18 @@ struct ReportCategoryCard: View {
     private func rowContent(_ row: ReportCategoryRow) -> some View {
         let ratio = proportion(for: row.amount)
         let shareText = row.percent > 0 ? "\(row.percent)%" : (row.amount > 0 ? "<1%" : "0%")
+        let barColor = CategoryIcon.color(for: row.categoryID)
 
         return VStack(alignment: .leading, spacing: 8) {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 10) {
-                        symbolBadge(row.symbol)
+                        CategoryIcon(
+                            categoryID: row.categoryID,
+                            symbol: row.symbol,
+                            placement: .none,
+                            size: badgeSize
+                        )
                         Text(verbatim: row.name)
                             .font(AppFont.strong)
                             .foregroundStyle(.primary)
@@ -103,7 +109,12 @@ struct ReportCategoryCard: View {
                 }
             } else {
                 HStack(alignment: .center, spacing: 12) {
-                    symbolBadge(row.symbol)
+                    CategoryIcon(
+                        categoryID: row.categoryID,
+                        symbol: row.symbol,
+                        placement: .none,
+                        size: badgeSize
+                    )
 
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -125,7 +136,7 @@ struct ReportCategoryCard: View {
                                 .frame(minWidth: 32, alignment: .trailing)
                         }
 
-                        proportionalBar(ratio: ratio)
+                        proportionalBar(ratio: ratio, color: barColor)
                     }
 
                     Image(systemName: "chevron.right")
@@ -136,7 +147,7 @@ struct ReportCategoryCard: View {
             }
 
             if dynamicTypeSize.isAccessibilitySize {
-                proportionalBar(ratio: ratio)
+                proportionalBar(ratio: ratio, color: barColor)
             }
         }
         .padding(.horizontal, 16)
@@ -145,23 +156,14 @@ struct ReportCategoryCard: View {
         .contentShape(Rectangle())
     }
 
-    private func symbolBadge(_ symbol: String) -> some View {
-        Image(systemName: symbol)
-            .font(AppFont.labelStrong)
-            .foregroundStyle(LedgerColors.accent)
-            .frame(width: badgeSize, height: badgeSize)
-            .background(LedgerColors.accent.opacity(0.12), in: Circle())
-            .accessibilityHidden(true)
-    }
-
-    private func proportionalBar(ratio: CGFloat) -> some View {
+    private func proportionalBar(ratio: CGFloat, color: Color) -> some View {
         GeometryReader { proxy in
             let fillWidth = max(ratio > 0 ? 4 : 0, proxy.size.width * ratio)
             ZStack(alignment: .leading) {
                 Capsule()
                     .fill(Color.primary.opacity(0.08))
                 Capsule()
-                    .fill(LedgerColors.accent)
+                    .fill(color)
                     .frame(width: min(proxy.size.width, fillWidth))
             }
         }

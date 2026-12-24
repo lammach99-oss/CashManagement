@@ -209,13 +209,6 @@ struct GoldTradeFormSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 priceInputRow
 
-                if let parsedPrice {
-                    Text(verbatim: LedgerFormat.unsignedAmount(parsedPrice) + "/chỉ")
-                        .font(AppFont.labelMedium)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
-
                 if priceIsSuggested, suggestedPrice != nil {
                     Text(isBuy
                          ? "Đang điền theo giá tiệm bán ra gần nhất."
@@ -225,7 +218,7 @@ struct GoldTradeFormSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                 } else if let suggestedPrice, parsedPrice != suggestedPrice {
                     Button {
-                        priceText = String(suggestedPrice)
+                        priceText = LedgerFormat.plainAmount(suggestedPrice)
                         priceIsSuggested = true
                         storeError = nil
                     } label: {
@@ -320,8 +313,12 @@ struct GoldTradeFormSheet: View {
             )
             .accessibilityLabel("Giá mỗi chỉ")
             .onChange(of: priceText) { _, newValue in
+                let formatted = Self.formatPriceText(newValue)
+                if formatted != newValue {
+                    priceText = formatted
+                }
                 storeError = nil
-                if let suggested = suggestedPrice, Self.parsePrice(newValue) == suggested {
+                if let suggested = suggestedPrice, Self.parsePrice(formatted) == suggested {
                     return
                 }
                 priceIsSuggested = false
@@ -455,7 +452,7 @@ struct GoldTradeFormSheet: View {
                 note = draft.note
                 suggestedPrice = draft.pricePerChi
                 if let price = draft.pricePerChi {
-                    priceText = String(price)
+                    priceText = LedgerFormat.plainAmount(price)
                     priceIsSuggested = true
                 } else {
                     priceText = ""
@@ -469,7 +466,7 @@ struct GoldTradeFormSheet: View {
             isBuy = trade.isBuy
             kind = trade.kind
             chiText = Quantity.text(trade.chi)
-            priceText = String(trade.pricePerChi)
+            priceText = LedgerFormat.plainAmount(trade.pricePerChi)
             date = trade.date
             note = trade.note
             priceIsSuggested = false
@@ -483,7 +480,7 @@ struct GoldTradeFormSheet: View {
         suggestedPrice = fetched
         if replaceFieldIfSuggested && priceIsSuggested {
             if let fetched {
-                priceText = String(fetched)
+                priceText = LedgerFormat.plainAmount(fetched)
                 priceIsSuggested = true
             } else {
                 priceText = ""
@@ -510,6 +507,14 @@ struct GoldTradeFormSheet: View {
         } catch {
             storeError = error.localizedDescription
         }
+    }
+
+    private static func formatPriceText(_ raw: String) -> String {
+        let digits = raw.filter { $0 >= "0" && $0 <= "9" }
+        guard !digits.isEmpty else { return "" }
+        let capped = String(digits.prefix(12))
+        guard let value = Int64(capped) else { return capped }
+        return LedgerFormat.plainAmount(value)
     }
 
     private static func parsePrice(_ text: String) -> Int64? {

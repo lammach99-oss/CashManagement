@@ -63,9 +63,9 @@ capture() {
 xcrun simctl ui "$udid" appearance light
 xcrun simctl ui "$udid" content_size large
 launch list 10
-for screen in wallet entry walletEmpty manyAssets goldEntry coinEntry goldHistory goldRing list detail review duplicate empty guide migrate report reportQuarter reportYear sheetOff sheetOn quickEntry quickReview detailManual reportCategory goldTrades goldTradeForm; do capture "$screen" light; done
+for screen in wallet entry walletEmpty manyAssets goldEntry coinEntry goldHistory goldRing list detail review duplicate empty guide migrate report reportQuarter reportYear sheetOff sheetOn quickEntry quickCalc quickReview entrySaved detailManual reportCategory goldTrades goldTradeForm; do capture "$screen" light; done
 xcrun simctl ui "$udid" appearance dark
-for screen in wallet entry walletEmpty goldEntry goldHistory list detail report sheetOn quickEntry reportCategory goldTrades; do capture "$screen" dark; done
+for screen in wallet entry walletEmpty goldEntry goldHistory list detail report sheetOn quickEntry quickCalc reportCategory goldTrades; do capture "$screen" dark; done
 xcrun simctl ui "$udid" appearance light
 xcrun simctl ui "$udid" content_size accessibility-large
-for screen in wallet entry goldHistory list detail report quickEntry goldTradeForm; do capture "$screen" light-accessibility-large; done
+for screen in wallet entry goldHistory list detail report quickEntry quickCalc goldTradeForm; do capture "$screen" light-accessibility-large; done

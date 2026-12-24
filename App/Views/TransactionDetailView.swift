@@ -337,9 +337,14 @@ private struct DetailInfoSection: View {
                 Button(action: onPickCategory) {
                     LabeledContent("Danh mục") {
                         HStack(spacing: 6) {
-                            Text(verbatim: displayCategory ?? "Chưa phân loại")
-                                .font(AppFont.body)
-                                .foregroundStyle(displayCategory == nil ? .secondary : .primary)
+                            CategoryIcon(
+                                categoryID: displayCategory == nil ? nil : snapshot.categoryID,
+                                caption: displayCategory ?? "Chưa phân loại",
+                                placement: .beside,
+                                size: 24,
+                                captionFont: AppFont.body,
+                                captionColor: displayCategory == nil ? .secondary : .primary
+                            )
                             Image(systemName: "chevron.right")
                                 .font(AppFont.caption)
                                 .foregroundStyle(.tertiary)

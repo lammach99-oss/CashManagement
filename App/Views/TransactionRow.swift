@@ -48,13 +48,22 @@ struct TransactionRow: View {
         }
     }
 
+    @ViewBuilder
     private var leadingBadge: some View {
-        Image(systemName: badgeSymbol)
-            .font(AppFont.labelStrong)
-            .foregroundStyle(badgeForeground)
-            .frame(width: badgeSize, height: badgeSize)
-            .background(badgeFill, in: Circle())
-            .accessibilityHidden(true)
+        if !snapshot.needsReview, let categoryID = snapshot.categoryID {
+            CategoryIcon(
+                categoryID: categoryID,
+                placement: .none,
+                size: badgeSize
+            )
+        } else {
+            Image(systemName: badgeSymbol)
+                .font(AppFont.labelStrong)
+                .foregroundStyle(badgeForeground)
+                .frame(width: badgeSize, height: badgeSize)
+                .background(badgeFill, in: Circle())
+                .accessibilityHidden(true)
+        }
     }
 
     private var textColumn: some View {
@@ -81,7 +90,7 @@ struct TransactionRow: View {
 
     private var subtitleText: String {
         let timestamp = showsDate
-            ? LedgerFormat.shortDate(snapshot.receivedAt, calendar: calendar)
+            ? LedgerFormat.dayMonth(snapshot.receivedAt, calendar: calendar)
             : LedgerFormat.time(snapshot.receivedAt, calendar: calendar)
         if let categoryName = snapshot.categoryName, !categoryName.isEmpty {
             return "\(snapshot.sourceName) · \(categoryName) · \(timestamp)"

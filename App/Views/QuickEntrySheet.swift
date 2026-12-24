@@ -6,13 +6,13 @@ struct QuickEntrySheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let target: QuickEntryTarget
     let onSaved: (@MainActor () -> Void)?
 
     @State private var draft: EntryDraft? = nil
-    @State private var entry = AmountEntry()
+    @State private var expression = AmountExpression()
+    @State private var editingCardContext: EditingCardContext? = nil
     @State private var categories: [SpendingCategory] = []
     @State private var cards: [AssetSnapshot] = []
     @State private var maxDate = Date()
@@ -24,7 +24,7 @@ struct QuickEntrySheet: View {
     @State private var showingWarningsConfirm = false
     @State private var errorMessage: String? = nil
     @State private var didLoad = false
-    @State private var saveFeedbackCount = 0
+    @State private var editSaveFeedbackCount = 0
     @FocusState private var isContentFocused: Bool
 
     init(
@@ -46,7 +46,7 @@ struct QuickEntrySheet: View {
         case .review:
             return "Bổ sung giao dịch"
         #if DEBUG
-        case .demoNew:
+        case .demoNew, .demoCalc:
             return "Nhập giao dịch"
         #endif
         }
@@ -61,7 +61,7 @@ struct QuickEntrySheet: View {
         case .review(let snapshot):
             return snapshot.id
         #if DEBUG
-        case .demoNew:
+        case .demoNew, .demoCalc:
             return nil
         #endif
         }
@@ -75,7 +75,7 @@ struct QuickEntrySheet: View {
     }
 
     private var canSave: Bool {
-        guard draft != nil, let amount = entry.value else { return false }
+        guard draft != nil, expression.problem == nil, let amount = expression.value else { return false }
         return amount > 0
     }
 
@@ -98,7 +98,7 @@ struct QuickEntrySheet: View {
             VStack(spacing: 0) {
                 if let currentDraft = draft {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 8) {
                             WalletSegmentedControl(
                                 options: [Direction.outgoing, Direction.incoming],
                                 selection: currentDraft.direction,
@@ -107,7 +107,12 @@ struct QuickEntrySheet: View {
                                 switchDirection(to: newDirection)
                             }
 
-                            heroAmountButton(direction: currentDraft.direction)
+                            QuickEntryAmountHeader(
+                                direction: currentDraft.direction,
+                                expression: expression
+                            ) {
+                                isContentFocused = false
+                            }
 
                             contentInputRow
 
@@ -118,28 +123,54 @@ struct QuickEntrySheet: View {
                                 )
                             }
 
-                            categorySection(selectedID: currentDraft.categoryID)
+                            QuickEntryCategoryGrid(
+                                categories: categories,
+                                selectedID: currentDraft.categoryID,
+                                builtInIDs: Self.builtInIDs,
+                                onSelect: { categoryID in
+                                    isContentFocused = false
+                                    draft?.categoryID = categoryID
+                                },
+                                onAdd: {
+                                    isContentFocused = false
+                                    newCategoryName = ""
+                                    showingAddCategoryAlert = true
+                                },
+                                onRequestDelete: { category in
+                                    pendingCategoryDeletion = category
+                                }
+                            )
 
-                            cardSection(
+                            QuickEntryWalletNotesRow(
                                 direction: currentDraft.direction,
-                                selectedCard: currentDraft.card
+                                cards: cards,
+                                selectedCard: currentDraft.card,
+                                previewForCard: { card in
+                                    cardPreview(for: card, direction: currentDraft.direction)
+                                },
+                                onSelect: { choice in
+                                    isContentFocused = false
+                                    draft?.card = choice
+                                }
                             )
 
                             dateRow
                         }
                         .padding(.horizontal, 16)
-                        .padding(.top, 8)
-                        .padding(.bottom, 10)
+                        .padding(.top, 6)
+                        .padding(.bottom, 8)
                     }
                     .scrollBounceBehavior(.basedOnSize)
                     .scrollDismissesKeyboard(.interactively)
 
                     VStack(spacing: 8) {
                         if !isContentFocused {
-                            AmountKeypad(
-                                keyHeight: dynamicTypeSize.isAccessibilitySize ? 52 : 46,
-                                onKey: { key in entry.append(key) },
-                                onDelete: { entry.deleteLast() }
+                            CalculatorKeypad(
+                                keyHeight: dynamicTypeSize.isAccessibilitySize ? 52 : 44,
+                                onKey: { key in expression.append(key) },
+                                onOperation: { op in expression.append(op) },
+                                onDelete: { expression.deleteLast() },
+                                onClear: { expression.clear() }
                             )
                         }
 
@@ -147,7 +178,7 @@ struct QuickEntrySheet: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 6)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 10)
                 } else {
                     Spacer()
                 }
@@ -208,7 +239,7 @@ struct QuickEntrySheet: View {
                 Text(errorMessage ?? "")
             }
         }
-        .sensoryFeedback(.impact(weight: .light), trigger: saveFeedbackCount)
+        .sensoryFeedback(.success, trigger: editSaveFeedbackCount)
         .onAppear {
             loadInitialState()
         }
@@ -217,36 +248,6 @@ struct QuickEntrySheet: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in reloadCards() }
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
-    }
-
-    private func heroAmountButton(direction: Direction) -> some View {
-        let amountColor: Color = direction == .incoming ? LedgerColors.moneyIn : LedgerColors.moneyOut
-        let displayValue: String
-        let foreground: Color
-        if let value = entry.value, value > 0 {
-            displayValue = LedgerFormat.signedAmount(value, direction: direction)
-            foreground = amountColor
-        } else {
-            displayValue = LedgerFormat.unsignedAmount(0)
-            foreground = Color.secondary.opacity(0.6)
-        }
-
-        return Button {
-            isContentFocused = false
-        } label: {
-            AmountText(value: displayValue)
-                .font(AppFont.hero)
-                .foregroundStyle(foreground)
-                .contentTransition(reduceMotion ? .identity : .numericText())
-                .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: displayValue)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.vertical, 2)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Số tiền \(direction == .incoming ? "thu" : "chi")")
-        .accessibilityValue(displayValue)
-        .accessibilityHint("Chạm để hiện bàn phím số")
     }
 
     private var contentBinding: Binding<String> {
@@ -288,133 +289,11 @@ struct QuickEntrySheet: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.vertical, 8)
         .background(
             LedgerColors.surface,
             in: RoundedRectangle(cornerRadius: 12, style: .continuous)
         )
-    }
-
-    private func categorySection(selectedID: String?) -> some View {
-        WrappingFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
-            ForEach(categories) { category in
-                let isSelected = selectedID == category.id
-                let isCustom = !Self.builtInIDs.contains(category.id)
-                CategoryChipButton(
-                    symbol: category.symbol,
-                    title: category.name,
-                    isSelected: isSelected
-                ) {
-                    isContentFocused = false
-                    draft?.categoryID = isSelected ? nil : category.id
-                }
-                .contextMenu {
-                    if isCustom {
-                        Button(role: .destructive) {
-                            pendingCategoryDeletion = category
-                        } label: {
-                            Label("Xóa danh mục", systemImage: "trash")
-                        }
-                    }
-                }
-            }
-
-            Button {
-                isContentFocused = false
-                newCategoryName = ""
-                showingAddCategoryAlert = true
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "plus")
-                        .font(AppFont.caption)
-                        .accessibilityHidden(true)
-                    Text("Thêm")
-                        .font(AppFont.labelMedium)
-                }
-                .foregroundStyle(LedgerColors.accent)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(
-                    LedgerColors.accent.opacity(0.12),
-                    in: Capsule()
-                )
-                .contentShape(Capsule())
-            }
-            .buttonStyle(TactilePressStyle(pressedScale: 0.96, pressedOpacity: 0.85))
-            .accessibilityLabel("Thêm danh mục mới")
-        }
-    }
-
-    private func cardSection(direction: Direction, selectedCard: CardChoice) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(direction == .outgoing ? "Trừ từ thẻ" : "Cộng vào thẻ")
-                .font(AppFont.labelStrong)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 2)
-
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 8) {
-                    cardChipsContent(selectedCard: selectedCard, fullWidth: true)
-                }
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        cardChipsContent(selectedCard: selectedCard, fullWidth: false)
-                    }
-                    .padding(.vertical, 2)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func cardChipsContent(selectedCard: CardChoice, fullWidth: Bool) -> some View {
-        ForEach(cards) { card in
-            let isSelected = selectedCard == .asset(card.id)
-            WalletCardChipButton(
-                card: card,
-                isSelected: isSelected,
-                fullWidth: fullWidth
-            ) {
-                isContentFocused = false
-                draft?.card = .asset(card.id)
-            }
-        }
-
-        let isNoneSelected = selectedCard == .none
-        Button {
-            isContentFocused = false
-            draft?.card = .none
-        } label: {
-            HStack(spacing: 5) {
-                if isNoneSelected {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(AppFont.caption)
-                        .accessibilityHidden(true)
-                }
-                Text("Không đổi ví")
-                    .font(AppFont.labelStrong)
-                    .fixedSize(horizontal: !fullWidth, vertical: true)
-            }
-            .foregroundStyle(isNoneSelected ? LedgerColors.onAccent : .primary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: fullWidth ? .infinity : nil, alignment: .leading)
-            .background(
-                isNoneSelected ? LedgerColors.accent : LedgerColors.surface,
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-            )
-            .overlay {
-                if !isNoneSelected {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        }
-        .buttonStyle(TactilePressStyle(pressedScale: 0.96, pressedOpacity: 0.88))
-        .accessibilityLabel("Không đổi ví")
-        .accessibilityAddTraits(isNoneSelected ? .isSelected : [])
     }
 
     private var dateRow: some View {
@@ -452,7 +331,7 @@ struct QuickEntrySheet: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .padding(.vertical, 5)
         .background(
             LedgerColors.surface,
             in: RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -466,7 +345,7 @@ struct QuickEntrySheet: View {
             Text("Lưu")
                 .font(AppFont.strong)
                 .foregroundStyle(LedgerColors.onAccent)
-                .frame(maxWidth: .infinity, minHeight: 50, maxHeight: 50)
+                .frame(maxWidth: .infinity, minHeight: 48, maxHeight: 48)
                 .background(
                     canSave ? LedgerColors.action : LedgerColors.action.opacity(0.45),
                     in: RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -501,6 +380,41 @@ struct QuickEntrySheet: View {
         }.joined(separator: "\n")
     }
 
+    private func cardPreview(for card: AssetSnapshot, direction: Direction) -> WalletNotePreview? {
+        guard expression.problem == nil, let amount = expression.value, amount > 0 else {
+            return nil
+        }
+        var previous: Int64 = 0
+        var shortfall: Int64 = 0
+        if let editCtx = editingCardContext, editCtx.cardID == card.id {
+            if editCtx.isCorrected {
+                return nil
+            }
+            previous = editCtx.delta
+            shortfall = editCtx.shortfall
+        }
+        let baseBalance: Int64 = card.updatedAt != nil ? card.amount : 0
+        guard let effect = CardEffect(
+            balance: baseBalance,
+            amount: amount,
+            direction: direction,
+            replacing: previous,
+            shortfall: shortfall
+        ) else {
+            return nil
+        }
+        if effect.notEnough {
+            let missing: Int64
+            if direction == .outgoing {
+                missing = Int64(clamping: Int128(amount) + Int128(effect.delta) + Int128(effect.shortfall))
+            } else {
+                missing = effect.shortfall
+            }
+            return .shortfall(missing)
+        }
+        return .remaining(effect.balance)
+    }
+
     @MainActor
     private func reloadCards() {
         guard let draft else { return }
@@ -522,11 +436,13 @@ struct QuickEntrySheet: View {
 
         do {
             var loadedDraft: EntryDraft
+            var initialExpression = AmountExpression()
             switch target.mode {
             case .new:
                 loadedDraft = try EntryStore.newDraft(in: context)
             case .edit(let id):
                 loadedDraft = try EntryStore.draft(for: id, in: context)
+                editingCardContext = loadEditingCardContext(for: id)
             case .review(let snapshot):
                 loadedDraft = try EntryStore.draft(for: snapshot.id, in: context)
             #if DEBUG
@@ -537,6 +453,21 @@ struct QuickEntrySheet: View {
                 loadedDraft.categoryID = "an-uong"
                 loadedDraft.content = "Cơm trưa cùng đồng nghiệp"
                 loadedDraft.date = maxDate
+            case .demoCalc:
+                loadedDraft = try EntryStore.newDraft(in: context)
+                loadedDraft.direction = .outgoing
+                loadedDraft.categoryID = "an-uong"
+                loadedDraft.content = "Bữa trưa cùng đồng nghiệp"
+                loadedDraft.date = maxDate
+                initialExpression.append("8")
+                initialExpression.append("5")
+                initialExpression.append("000")
+                initialExpression.append(.multiply)
+                initialExpression.append("2")
+                initialExpression.append(.add)
+                initialExpression.append("1")
+                initialExpression.append("0")
+                initialExpression.append("000")
             #endif
             }
 
@@ -544,21 +475,40 @@ struct QuickEntrySheet: View {
                 loadedDraft.date = maxDate
             }
 
-            var initialEntry = AmountEntry()
-            if let existingAmount = loadedDraft.amount, existingAmount > 0 {
+            if !initialExpression.isCalculation, let existingAmount = loadedDraft.amount, existingAmount > 0 {
                 guard existingAmount <= Portfolio.maximumAmount else { throw EntryError.amount }
-                for ch in String(existingAmount) {
-                    initialEntry.append(String(ch))
-                }
+                initialExpression = AmountExpression(existingAmount)
             }
 
-            entry = initialEntry
+            expression = initialExpression
             draft = loadedDraft
             cards = try EntryStore.cards(in: context)
             categories = try EntryStore.categories(loadedDraft.direction, in: context)
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    @MainActor
+    private func loadEditingCardContext(for id: PersistentIdentifier) -> EditingCardContext? {
+        guard let record = try? NoticeSnapshotQueries.fetchRecord(id: id, in: context),
+              record.isManual,
+              let card = record.card else {
+            return nil
+        }
+        let bank = card.isAutomatic ? (try? AssetStore.bankBalance(in: context)) : nil
+        let isCorrected: Bool
+        if let entered = record.enteredAt {
+            isCorrected = CardEffect.corrected(since: entered, typedAt: card.lastTypedAt, bankAt: bank?.date)
+        } else {
+            isCorrected = true
+        }
+        return EditingCardContext(
+            cardID: card.persistentModelID,
+            delta: record.cardDelta,
+            shortfall: card.shortfall,
+            isCorrected: isCorrected
+        )
     }
 
     @MainActor
@@ -611,7 +561,10 @@ struct QuickEntrySheet: View {
 
     @MainActor
     private func handleSaveTapped() {
-        guard var finalDraft = draft, let amount = entry.value, amount > 0 else { return }
+        guard var finalDraft = draft,
+              expression.problem == nil,
+              let amount = expression.value,
+              amount > 0 else { return }
         isContentFocused = false
         finalDraft.amount = amount
         let now = Date()
@@ -628,8 +581,18 @@ struct QuickEntrySheet: View {
     private func commitSave(accepting: [EntryWarning]) {
         guard let draft else { return }
         do {
-            try EntryStore.save(draft, editing: editingID, accepting: accepting, in: context)
-            saveFeedbackCount += 1
+            let savedID = try EntryStore.save(draft, editing: editingID, accepting: accepting, in: context)
+            if editingID == nil, let amount = draft.amount {
+                let categoryName = categories.first(where: { $0.id == draft.categoryID })?.name
+                QuickEntryRouter.shared.notifyNewEntrySaved(
+                    noticeID: savedID,
+                    amount: amount,
+                    direction: draft.direction,
+                    categoryName: categoryName
+                )
+            } else {
+                editSaveFeedbackCount += 1
+            }
             onSaved?()
             dismiss()
         } catch EntryError.confirm {
@@ -653,48 +616,295 @@ struct QuickEntrySheet: View {
     }
 }
 
-private struct CategoryChipButton: View {
-    let symbol: String
-    let title: String
-    let isSelected: Bool
-    let action: () -> Void
+private struct EditingCardContext {
+    let cardID: PersistentIdentifier
+    let delta: Int64
+    let shortfall: Int64
+    let isCorrected: Bool
+}
+
+private enum WalletNotePreview: Equatable {
+    case remaining(Int64)
+    case shortfall(Int64)
+}
+
+private struct QuickEntryAmountHeader: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let direction: Direction
+    let expression: AmountExpression
+    let onTap: () -> Void
+
+    private var problemMessage: String? {
+        guard let problem = expression.problem else { return nil }
+        switch problem {
+        case .divisionByZero: return "Không chia được cho 0"
+        case .negative: return "Kết quả nhỏ hơn 0"
+        case .tooLarge: return "Số quá lớn"
+        }
+    }
+
+    private var displayValue: String {
+        if expression.problem != nil {
+            return "\u{2013}"
+        }
+        if let value = expression.value, value > 0 {
+            return LedgerFormat.signedAmount(value, direction: direction)
+        }
+        return LedgerFormat.unsignedAmount(0)
+    }
+
+    private var heroColor: Color {
+        if expression.problem != nil {
+            return Color.secondary
+        }
+        if let value = expression.value, value > 0 {
+            return direction == .incoming ? LedgerColors.moneyIn : LedgerColors.moneyOut
+        }
+        return Color.secondary.opacity(0.6)
+    }
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: symbol)
-                    .font(AppFont.caption)
-                    .foregroundStyle(isSelected ? LedgerColors.onAccent : LedgerColors.accent)
-                    .accessibilityHidden(true)
-
-                Text(verbatim: title)
-                    .font(isSelected ? AppFont.labelStrong : AppFont.labelMedium)
-                    .foregroundStyle(isSelected ? LedgerColors.onAccent : .primary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(
-                isSelected ? LedgerColors.accent : LedgerColors.surface,
-                in: Capsule()
-            )
-            .overlay {
-                if !isSelected {
-                    Capsule()
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        Button(action: onTap) {
+            VStack(spacing: 2) {
+                if let problemMessage {
+                    Text(verbatim: problemMessage)
+                        .font(AppFont.caption)
+                        .foregroundStyle(LedgerColors.attention)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                        .minimumScaleFactor(0.85)
+                        .multilineTextAlignment(.center)
+                } else if expression.isCalculation {
+                    Text(verbatim: expression.text(LedgerFormat.plainAmount))
+                        .font(AppFont.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                        .truncationMode(.head)
+                        .minimumScaleFactor(0.85)
+                        .multilineTextAlignment(.center)
                 }
+
+                AmountText(value: displayValue)
+                    .font(AppFont.hero)
+                    .foregroundStyle(heroColor)
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: displayValue)
             }
-            .contentShape(Capsule())
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(TactilePressStyle(pressedScale: 0.96, pressedOpacity: 0.88))
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .buttonStyle(.plain)
+        .accessibilityLabel("Số tiền \(direction == .incoming ? "thu" : "chi")")
+        .accessibilityValue(problemMessage ?? displayValue)
+        .accessibilityHint("Chạm để hiện bàn phím số")
     }
 }
 
-private struct WalletCardChipButton: View {
+private struct QuickEntryCategoryGrid: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    let categories: [SpendingCategory]
+    let selectedID: String?
+    let builtInIDs: Set<String>
+    let onSelect: (String?) -> Void
+    let onAdd: () -> Void
+    let onRequestDelete: (SpendingCategory) -> Void
+
+    private var columns: [GridItem] {
+        let count = dynamicTypeSize.isAccessibilitySize ? 2 : 6
+        return Array(repeating: GridItem(.flexible(), spacing: dynamicTypeSize.isAccessibilitySize ? 8 : 4), count: count)
+    }
+
+    var body: some View {
+        LazyVGrid(columns: columns, alignment: .center, spacing: 8) {
+            ForEach(categories) { category in
+                let isSelected = selectedID == category.id
+                let isCustom = !builtInIDs.contains(category.id)
+                categoryCell(category, isSelected: isSelected)
+                    .contextMenu {
+                        if isCustom {
+                            Button(role: .destructive) {
+                                onRequestDelete(category)
+                            } label: {
+                                Label("Xóa danh mục", systemImage: "trash")
+                            }
+                        }
+                    }
+            }
+
+            addCategoryCell
+        }
+    }
+
+    private func categoryCell(_ category: SpendingCategory, isSelected: Bool) -> some View {
+        let placement: CategoryIcon.CaptionPlacement = dynamicTypeSize.isAccessibilitySize ? .beside : .below
+        return Button {
+            onSelect(isSelected ? nil : category.id)
+        } label: {
+            CategoryIcon(
+                categoryID: category.id,
+                symbol: category.symbol,
+                caption: category.name,
+                placement: placement,
+                size: 36,
+                isSelected: isSelected,
+                showsSelectionRing: true,
+                captionFont: isSelected ? AppFont.captionStrong : AppFont.caption,
+                captionColor: .primary
+            )
+            .frame(maxWidth: .infinity, alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .center)
+            .padding(dynamicTypeSize.isAccessibilitySize ? 6 : 0)
+            .background {
+                if dynamicTypeSize.isAccessibilitySize {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(LedgerColors.surface)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(TactilePressStyle(pressedScale: 0.96, pressedOpacity: 0.9))
+        .accessibilityLabel(category.name)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var addCategoryCell: some View {
+        Button(action: onAdd) {
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    HStack(spacing: 10) {
+                        addIconBadge
+                        Text("Thêm")
+                            .font(AppFont.caption)
+                            .foregroundStyle(LedgerColors.accent)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(6)
+                    .background(
+                        LedgerColors.surface,
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+                } else {
+                    VStack(spacing: 4) {
+                        addIconBadge
+                        Text("Thêm")
+                            .font(AppFont.caption)
+                            .foregroundStyle(LedgerColors.accent)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(TactilePressStyle(pressedScale: 0.96, pressedOpacity: 0.85))
+        .accessibilityLabel("Thêm danh mục mới")
+    }
+
+    private var addIconBadge: some View {
+        Image(systemName: "plus")
+            .font(AppFont.strong)
+            .foregroundStyle(LedgerColors.accent)
+            .frame(width: 36, height: 36)
+            .background(
+                LedgerColors.accent.opacity(0.14),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            .frame(width: 42, height: 42)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct QuickEntryWalletNotesRow: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let direction: Direction
+    let cards: [AssetSnapshot]
+    let selectedCard: CardChoice
+    let previewForCard: (AssetSnapshot) -> WalletNotePreview?
+    let onSelect: (CardChoice) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(direction == .outgoing ? "Trả bằng" : "Nhận vào")
+                .font(AppFont.labelStrong)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 2)
+
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 10) {
+                    notesContent(fullWidth: true)
+                }
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            notesContent(fullWidth: false)
+                        }
+                        .padding(.top, 8)
+                        .padding(.bottom, 10)
+                        .padding(.horizontal, 2)
+                    }
+                    .onAppear {
+                        Task { @MainActor in
+                            proxy.scrollTo(selectedCard, anchor: .center)
+                        }
+                    }
+                    .onChange(of: cards) { _, _ in
+                        proxy.scrollTo(selectedCard, anchor: .center)
+                    }
+                    .onChange(of: selectedCard) { _, newChoice in
+                        if reduceMotion {
+                            proxy.scrollTo(newChoice, anchor: .center)
+                        } else {
+                            withAnimation(.easeInOut(duration: 0.25)) {
+                                proxy.scrollTo(newChoice, anchor: .center)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func notesContent(fullWidth: Bool) -> some View {
+        ForEach(cards) { card in
+            let choice = CardChoice.asset(card.id)
+            let isSelected = selectedCard == choice
+            WalletNoteButton(
+                card: card,
+                isSelected: isSelected,
+                preview: isSelected ? previewForCard(card) : nil,
+                fullWidth: fullWidth
+            ) {
+                onSelect(choice)
+            }
+            .id(choice)
+        }
+
+        let isNoneSelected = selectedCard == .none
+        RecordOnlyNoteButton(
+            isSelected: isNoneSelected,
+            fullWidth: fullWidth
+        ) {
+            onSelect(.none)
+        }
+        .id(CardChoice.none)
+    }
+}
+
+private struct WalletNoteButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let card: AssetSnapshot
     let isSelected: Bool
+    let preview: WalletNotePreview?
     let fullWidth: Bool
     let action: () -> Void
 
@@ -702,49 +912,204 @@ private struct WalletCardChipButton: View {
         card.updatedAt != nil ? LedgerFormat.unsignedAmount(card.amount) : "Chưa nhập"
     }
 
+    private var voiceOverValue: String {
+        switch preview {
+        case .remaining(let remaining):
+            return "Còn \(LedgerFormat.unsignedAmount(remaining))"
+        case .shortfall(let missing):
+            return "Thiếu \(LedgerFormat.unsignedAmount(missing))"
+        case nil:
+            return balanceText
+        }
+    }
+
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .center, spacing: 4) {
+                    Text(verbatim: card.name)
+                        .font(AppFont.labelStrong)
+                        .foregroundStyle(LedgerColors.onNote)
+                        .lineLimit(fullWidth ? nil : 1)
+                        .minimumScaleFactor(0.85)
+                        .fixedSize(horizontal: false, vertical: fullWidth)
+
+                    Spacer(minLength: 4)
+
                     if isSelected {
                         Image(systemName: "checkmark.circle.fill")
                             .font(AppFont.caption)
                             .foregroundStyle(LedgerColors.onNote)
                             .accessibilityHidden(true)
                     }
-                    Text(verbatim: card.name)
-                        .font(AppFont.labelStrong)
-                        .foregroundStyle(LedgerColors.onNote)
-                        .lineLimit(fullWidth ? nil : 1)
-                        .fixedSize(horizontal: !fullWidth, vertical: true)
                 }
 
-                Text(verbatim: balanceText)
-                    .font(AppFont.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(LedgerColors.onNote.opacity(0.9))
-                    .lineLimit(fullWidth ? nil : 1)
-                    .fixedSize(horizontal: !fullWidth, vertical: true)
+                Spacer(minLength: 0)
+
+                bottomLine
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 7)
-            .frame(maxWidth: fullWidth ? .infinity : nil, alignment: .leading)
-            .background(
-                LedgerColors.note(card.colorIndex),
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
+            .frame(
+                width: fullWidth ? nil : 136,
+                height: fullWidth ? nil : 64,
+                alignment: .leading
             )
-            .overlay {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(LedgerColors.onNote, lineWidth: 2)
-                        .padding(1)
+            .frame(
+                maxWidth: fullWidth ? .infinity : nil,
+                minHeight: 64,
+                alignment: .leading
+            )
+            .background {
+                ZStack {
+                    LedgerColors.note(card.colorIndex)
+                    GuillochePattern(colorIndex: card.colorIndex)
                 }
             }
-            .opacity(isSelected ? 1 : 0.78)
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(LedgerColors.onNote.opacity(0.9), lineWidth: 1.5)
+                }
+            }
+            .shadow(
+                color: isSelected ? LedgerColors.noteShadow : .clear,
+                radius: isSelected ? 8 : 0,
+                x: 0,
+                y: isSelected ? 6 : 0
+            )
+            .offset(y: (isSelected && !fullWidth && !reduceMotion) ? -6 : 0)
+            .animation(
+                reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.25),
+                value: isSelected
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .buttonStyle(TactilePressStyle(pressedScale: 0.96, pressedOpacity: 0.9))
-        .accessibilityLabel("\(card.name), \(balanceText)")
+        .buttonStyle(TactilePressStyle(pressedScale: 0.97, pressedOpacity: 0.92))
+        .accessibilityLabel("\(card.name), \(voiceOverValue)")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private var bottomLine: some View {
+        switch preview {
+        case .remaining(let remaining):
+            let text = "Còn \(LedgerFormat.unsignedAmount(remaining))"
+            Text(verbatim: text)
+                .font(AppFont.captionStrong)
+                .monospacedDigit()
+                .foregroundStyle(LedgerColors.onNote)
+                .lineLimit(fullWidth ? nil : 1)
+                .minimumScaleFactor(0.75)
+                .fixedSize(horizontal: false, vertical: fullWidth)
+                .contentTransition(reduceMotion ? .identity : .numericText())
+                .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: text)
+
+        case .shortfall(let missing):
+            let text = "Thiếu \(LedgerFormat.unsignedAmount(missing))"
+            HStack(spacing: 4) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(AppFont.axis)
+                    .accessibilityHidden(true)
+                Text(verbatim: text)
+                    .font(AppFont.captionStrong)
+                    .monospacedDigit()
+                    .lineLimit(fullWidth ? nil : 1)
+                    .minimumScaleFactor(0.75)
+                    .fixedSize(horizontal: false, vertical: fullWidth)
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: text)
+            }
+            .foregroundStyle(LedgerColors.onNote)
+
+        case nil:
+            Text(verbatim: balanceText)
+                .font(AppFont.caption)
+                .monospacedDigit()
+                .foregroundStyle(LedgerColors.onNote.opacity(0.9))
+                .lineLimit(fullWidth ? nil : 1)
+                .minimumScaleFactor(0.8)
+                .fixedSize(horizontal: false, vertical: fullWidth)
+        }
+    }
+}
+
+private struct RecordOnlyNoteButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let isSelected: Bool
+    let fullWidth: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .center, spacing: 4) {
+                    Text("Chỉ ghi lại")
+                        .font(AppFont.labelStrong)
+                        .foregroundStyle(isSelected ? LedgerColors.accent : .primary)
+                        .lineLimit(fullWidth ? nil : 1)
+                        .minimumScaleFactor(0.85)
+                        .fixedSize(horizontal: false, vertical: fullWidth)
+
+                    Spacer(minLength: 4)
+
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(AppFont.caption)
+                            .foregroundStyle(LedgerColors.accent)
+                            .accessibilityHidden(true)
+                    }
+                }
+
+                Spacer(minLength: 0)
+
+                Text("Ví giữ nguyên")
+                    .font(AppFont.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(fullWidth ? nil : 1)
+                    .minimumScaleFactor(0.8)
+                    .fixedSize(horizontal: false, vertical: fullWidth)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
+            .frame(
+                width: fullWidth ? nil : 136,
+                height: fullWidth ? nil : 64,
+                alignment: .leading
+            )
+            .frame(
+                maxWidth: fullWidth ? .infinity : nil,
+                minHeight: 64,
+                alignment: .leading
+            )
+            .background(
+                LedgerColors.surface,
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(
+                        isSelected ? LedgerColors.accent : Color.primary.opacity(0.18),
+                        style: StrokeStyle(lineWidth: isSelected ? 1.5 : 1, dash: [5, 4])
+                    )
+            }
+            .shadow(
+                color: isSelected ? LedgerColors.noteShadow : .clear,
+                radius: isSelected ? 8 : 0,
+                x: 0,
+                y: isSelected ? 6 : 0
+            )
+            .offset(y: (isSelected && !fullWidth && !reduceMotion) ? -6 : 0)
+            .animation(
+                reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.25),
+                value: isSelected
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(TactilePressStyle(pressedScale: 0.97, pressedOpacity: 0.92))
+        .accessibilityLabel("Chỉ ghi lại, ví giữ nguyên")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

@@ -20,6 +20,7 @@ struct WalletView: View {
     @State private var newAssetName = ""
     @State private var errorMessage: String?
     @State private var saveFeedbackCount = 0
+    @State private var hasSettled = false
     #if DEBUG
     @State private var didApplyDemoScreen = false
     #endif
@@ -54,24 +55,6 @@ struct WalletView: View {
                 .navigationDestination(for: GoldTradesRoute.self) { route in
                     GoldTradesView(autoOpenNewForm: route.autoOpenForm)
                 }
-                .toolbar {
-                    ToolbarItemGroup(placement: .topBarTrailing) {
-                        Button {
-                            goldHistoryTarget = GoldHistorySheetTarget(kind: .sjc)
-                        } label: {
-                            Image(systemName: "chart.line.uptrend.xyaxis")
-                        }
-                        .accessibilityLabel("Giá vàng")
-
-                        Button {
-                            newAssetName = ""
-                            showingAddAlert = true
-                        } label: {
-                            Image(systemName: "plus")
-                        }
-                        .accessibilityLabel("Thêm danh mục")
-                    }
-                }
                 .alert("Thêm danh mục", isPresented: $showingAddAlert) {
                     TextField("Tên danh mục", text: $newAssetName)
                     Button("Thêm") {
@@ -101,6 +84,11 @@ struct WalletView: View {
         .sensoryFeedback(.impact(weight: .light), trigger: saveFeedbackCount)
         .onAppear {
             reload(animate: false)
+            if !hasSettled {
+                Task { @MainActor in
+                    hasSettled = true
+                }
+            }
             #if DEBUG
             applyDemoScreenIfNeeded()
             #endif
@@ -159,6 +147,9 @@ struct WalletView: View {
                     ) {
                         sheetTarget = AmountSheetTarget(asset: asset)
                     }
+                    .opacity(hasSettled ? 1 : 0)
+                    .offset(y: (hasSettled || reduceMotion) ? 0 : 8)
+                    .animation(settleAnimation(for: index), value: hasSettled)
                     .zIndex(Double(index))
                 }
             }
@@ -190,7 +181,7 @@ struct WalletView: View {
     private func accessibilityWalletScroll(calendar: Calendar) -> some View {
         ScrollView {
             VStack(spacing: 12) {
-                ForEach(assets) { asset in
+                ForEach(Array(assets.enumerated()), id: \.element.id) { index, asset in
                     WalletCardButton(
                         asset: asset,
                         isStacked: false,
@@ -199,6 +190,9 @@ struct WalletView: View {
                     ) {
                         sheetTarget = AmountSheetTarget(asset: asset)
                     }
+                    .opacity(hasSettled ? 1 : 0)
+                    .offset(y: (hasSettled || reduceMotion) ? 0 : 8)
+                    .animation(settleAnimation(for: index), value: hasSettled)
                     .padding(.horizontal, 16)
                 }
 
@@ -215,6 +209,13 @@ struct WalletView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             priceErrorBanner
         }
+    }
+
+    private func settleAnimation(for index: Int) -> Animation {
+        if reduceMotion {
+            return .easeOut(duration: 0.2)
+        }
+        return .easeOut(duration: 0.28).delay(Double(index) * 0.03)
     }
 
     @ViewBuilder
@@ -247,6 +248,13 @@ struct WalletView: View {
             incoming: monthSummary?.incoming ?? 0,
             onQuickEntry: {
                 QuickEntryRouter.shared.openNew()
+            },
+            onGoldPrice: {
+                goldHistoryTarget = GoldHistorySheetTarget(kind: .sjc)
+            },
+            onAddCard: {
+                newAssetName = ""
+                showingAddAlert = true
             }
         )
     }
@@ -397,7 +405,7 @@ private enum AssetRenameLookupError: LocalizedError {
 
 private struct WalletCardButton: View {
     static let cornerRadius: CGFloat = 16
-    static let headerMinHeight: CGFloat = 72
+    static let headerMinHeight: CGFloat = 64
     static let skirtHeight: CGFloat = 56
 
     let asset: AssetSnapshot
@@ -451,7 +459,7 @@ private struct WalletCardButton: View {
                         .layoutPriority(1)
                 }
                 .padding(.horizontal, 18)
-                .padding(.vertical, 10)
+                .padding(.vertical, 8)
                 .frame(minHeight: Self.headerMinHeight)
 
                 Color.clear
@@ -562,6 +570,8 @@ private struct WalletPocketView: View {
     let outgoing: Int64
     let incoming: Int64
     let onQuickEntry: () -> Void
+    let onGoldPrice: () -> Void
+    let onAddCard: () -> Void
 
     var body: some View {
         PocketContainer {
@@ -591,28 +601,90 @@ private struct WalletPocketView: View {
                 }
                 .padding(.top, 18)
 
-                Button(action: onQuickEntry) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "plus")
-                            .font(AppFont.labelStrong)
-                            .accessibilityHidden(true)
-                        Text("Nhập giao dịch")
-                            .font(AppFont.labelStrong)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .foregroundStyle(LedgerColors.onPocket)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .padding(.horizontal, 12)
-                    .background(
-                        LedgerColors.onPocket.opacity(0.14),
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-                .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.88))
-                .padding(.top, 14)
+                actionRow
+                    .padding(.top, 14)
             }
         }
+    }
+
+    @ViewBuilder
+    private var actionRow: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(spacing: 8) {
+                pocketActionButton(
+                    symbol: "plus",
+                    title: "Nhập giao dịch",
+                    isPrimary: true,
+                    action: onQuickEntry
+                )
+                pocketActionButton(
+                    symbol: "chart.line.uptrend.xyaxis",
+                    title: "Giá vàng",
+                    isPrimary: false,
+                    action: onGoldPrice
+                )
+                pocketActionButton(
+                    symbol: "rectangle.stack.badge.plus",
+                    title: "Thêm thẻ",
+                    isPrimary: false,
+                    action: onAddCard
+                )
+            }
+        } else {
+            HStack(spacing: 8) {
+                pocketActionButton(
+                    symbol: "plus",
+                    title: "Nhập giao dịch",
+                    isPrimary: true,
+                    action: onQuickEntry
+                )
+                pocketActionButton(
+                    symbol: "chart.line.uptrend.xyaxis",
+                    title: "Giá vàng",
+                    isPrimary: false,
+                    action: onGoldPrice
+                )
+                pocketActionButton(
+                    symbol: "rectangle.stack.badge.plus",
+                    title: "Thêm thẻ",
+                    isPrimary: false,
+                    action: onAddCard
+                )
+            }
+        }
+    }
+
+    private func pocketActionButton(
+        symbol: String,
+        title: String,
+        isPrimary: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        let foreground: Color = isPrimary ? LedgerColors.pocket : LedgerColors.onPocket
+        let background: Color = isPrimary ? LedgerColors.onPocket : LedgerColors.onPocket.opacity(0.14)
+
+        return Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: symbol)
+                    .font(AppFont.labelStrong)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(isPrimary ? AppFont.captionStrong : AppFont.caption)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                    .minimumScaleFactor(0.8)
+                    .multilineTextAlignment(.center)
+            }
+            .foregroundStyle(foreground)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 6)
+            .background(
+                background,
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(TactilePressStyle(pressedScale: 0.97, pressedOpacity: 0.88))
     }
 
     @ViewBuilder
