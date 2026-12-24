@@ -427,6 +427,9 @@ struct QuickEntrySheet: View {
             switch target.mode {
             case .new:
                 loadedDraft = try EntryStore.newDraft(in: context)
+                if let id = target.cardID, try EntryStore.cards(in: context).contains(where: { $0.id == id }) {
+                    loadedDraft.card = .asset(id)
+                }
             case .edit(let id):
                 loadedDraft = try EntryStore.draft(for: id, in: context)
             case .review(let snapshot):

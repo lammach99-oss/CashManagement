@@ -17,6 +17,7 @@ struct QuickEntryTarget: Identifiable {
 
     let id = UUID()
     let mode: Mode
+    var cardID: PersistentIdentifier? = nil
 }
 
 struct SavedEntrySnapshot: Equatable {
@@ -125,9 +126,9 @@ final class QuickEntryRouter {
         }
     }
 
-    func openNew() {
+    func openNew(cardID: PersistentIdentifier? = nil) {
         if case .new = target?.mode { return }
-        present(QuickEntryTarget(mode: .new))
+        present(QuickEntryTarget(mode: .new, cardID: cardID))
     }
 
     func openReview(_ snapshot: NoticeSnapshot) {
