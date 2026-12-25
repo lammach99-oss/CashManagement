@@ -422,7 +422,10 @@ enum DemoScreen: String {
         let stored = try CreditStore.find(id, in: context)
         let typedAt = stored.typedAt
         let move = CreditMoveDraft(creditID: id, transfer: .payDebt, amount: 100_000)
-        let payment = try CreditStore.record(move, accepting: [], in: context)
+        // The bank notice of the same amount above must ask before this payment is saved.
+        let warnings = try CreditStore.warnings(for: move, in: context)
+        guard case .possibleDuplicate? = warnings.first, warnings.count == 1 else { fatalError("Missed a repeated payment") }
+        let payment = try CreditStore.record(move, accepting: warnings, in: context)
         var edit = try CreditStore.draft(for: id, in: context)
         let original = try plan(0).result().get().open(afterPaid: 0)
         guard edit.firstDue == first, edit.plan == plan(0), edit.amount == original - 100_000,
