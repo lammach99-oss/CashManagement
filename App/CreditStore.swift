@@ -23,11 +23,12 @@ struct CreditDraft {
     var originalAmount: Int64?
     var originalPaidPeriods: Int?
 
+    var opening = EntryDraft()
+
     var openingEntry: EntryDraft? {
         guard openingCard != .none else { return nil }
-        // A new credit cannot own any of the notices already on file.
-        return EntryDraft(direction: kind == .lent ? .outgoing : .incoming, amount: amount,
-                          card: openingCard, moveCreditID: UUID().uuidString, isCreditOpening: true)
+        return opening.creditEntry(direction: kind == .lent ? .outgoing : .incoming, amount: amount,
+                                   card: openingCard, creditID: nil)
     }
 }
 
@@ -58,6 +59,7 @@ struct CreditMoveDraft {
     var card: CardChoice = .none
     var date = Date()
     var note = ""
+    let entry = EntryDraft()
 }
 
 enum CreditError: LocalizedError {
@@ -278,9 +280,12 @@ enum CreditStore {
         let direction = move.transfer.direction
         guard Transfer.move(for: credit.kind, direction: direction) == move.transfer else { throw CreditError.move }
         let spending = move.transfer.isSpending(for: credit.kind, paymentsAreSpending: credit.paymentsAreSpending)
-        let category = spending ? credit.spendingCategoryID : nil
-        return EntryDraft(direction: direction, amount: move.amount, categoryID: category,
-                          content: move.note, date: move.date, card: move.card, moveCreditID: credit.reminderID)
+        var entry = move.entry.creditEntry(direction: direction, amount: move.amount, card: move.card,
+                                           creditID: credit.reminderID)
+        entry.categoryID = spending ? credit.spendingCategoryID : nil
+        entry.content = move.note
+        entry.date = move.date
+        return entry
     }
 
     static func preview(for move: CreditMoveDraft, in context: ModelContext) throws -> WalletPreview? {

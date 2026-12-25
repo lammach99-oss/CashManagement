@@ -4,11 +4,22 @@ public struct BalanceReading {
     public let account: String?
     public let balance: Int64
     public let date: Date
+    private let amount: Int64?
 
-    public init(account: String?, balance: Int64, date: Date) {
+    public init(account: String?, balance: Int64, date: Date, amount: Int64? = nil) {
+        self.amount = amount
         self.account = account
         self.balance = balance
         self.date = date
+    }
+
+    fileprivate func effectiveBalance(after earlier: Self?) -> Int64 {
+        guard let earlier, let amount, let priorAmount = earlier.amount,
+              let account, !account.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              date.timeIntervalSince(earlier.date) <= MissingNotices.reorderWindow,
+              Int128(earlier.balance) + Int128(amount) != Int128(balance),
+              Int128(balance) + Int128(priorAmount) == Int128(earlier.balance) else { return balance }
+        return earlier.balance
     }
 }
 
@@ -48,13 +59,21 @@ public enum Portfolio {
     /// Use anonymous readings only if there are no known accounts.
     public static func bankBalance(_ readings: [BalanceReading]) -> BankBalance? {
         var latest: [String: BalanceReading] = [:]
+        var previous: [String: BalanceReading] = [:]
         for reading in readings {
             guard let account = reading.account else { continue }
-            if let previous = latest[account], previous.date >= reading.date { continue }
-            latest[account] = reading
+            if let last = latest[account], last.date >= reading.date {
+                if let prior = previous[account], prior.date >= reading.date { continue }
+                previous[account] = reading
+            } else {
+                previous[account] = latest[account]
+                latest[account] = reading
+            }
         }
         if let date = latest.values.map(\.date).max() {
-            return BankBalance(amount: total(latest.values.map(\.balance)), date: date)
+            // Reordering changes the amount, while the latest receipt still covers both postings.
+            let amounts = latest.map { account, last in last.effectiveBalance(after: previous[account]) }
+            return BankBalance(amount: total(amounts), date: date)
         }
         guard let newest = readings.max(by: { $0.date < $1.date }) else { return nil }
         return BankBalance(amount: newest.balance, date: newest.date)

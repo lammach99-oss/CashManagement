@@ -172,10 +172,14 @@ public struct PeriodFigures<ID: Hashable> {
         guard now >= start else { return nil }
         let previous = Report.shift(start, by: -1, period: period, calendar: calendar)
         var previousEnd = start
+        var current = totals
         var days: Int?
         if now < end {
             // Whole local days, today included. A shorter previous period counts in full.
             let elapsed = calendar.dateComponents([.day], from: start, to: calendar.startOfDay(for: now)).day ?? 0
+            if let cutoff = calendar.date(byAdding: .day, value: elapsed + 1, to: start) {
+                current = PeriodTotals(rows.filter { $0.date < cutoff })
+            }
             if let cutoff = calendar.date(byAdding: .day, value: elapsed + 1, to: previous), cutoff < start {
                 previousEnd = cutoff
                 days = elapsed + 1
@@ -183,7 +187,7 @@ public struct PeriodFigures<ID: Hashable> {
         }
         let prior = PeriodTotals(items.filter { $0.date >= previous && $0.date < previousEnd })
         guard prior.hasCountedItems else { return nil }
-        return SpendingComparison(previousStart: previous, days: days, outgoing: totals.outgoing,
+        return SpendingComparison(previousStart: previous, days: days, outgoing: current.outgoing,
                                   previousOutgoing: prior.outgoing)
     }
 }

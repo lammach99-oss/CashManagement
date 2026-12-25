@@ -16,6 +16,7 @@ public struct LedgerItem<ID: Hashable> {
     public let needsReview: Bool
     public let possibleDuplicate: Bool
     public let categoryID: String?
+    let categoryName: String?
     public let transfer: Transfer?
     public var isTransfer: Bool { transfer != nil }
 
@@ -32,14 +33,15 @@ public struct LedgerItem<ID: Hashable> {
 
     public init(id: ID, date: Date, direction: Direction?, amount: Int64?, needsReview: Bool,
                 possibleDuplicate: Bool, categoryID: String? = nil, transfer: Transfer? = nil,
-                creditKind: CreditKind? = nil) {
+                creditKind: CreditKind? = nil, categoryName: String? = nil) {
         self.id = id
         self.date = date
         self.direction = direction
         self.amount = amount
         self.needsReview = needsReview
         self.possibleDuplicate = possibleDuplicate
-        self.categoryID = categoryID
+        self.categoryID = transfer == .betweenCards ? nil : categoryID
+        self.categoryName = transfer == .betweenCards ? nil : categoryName
         self.transfer = transfer
         self.creditKind = creditKind
     }

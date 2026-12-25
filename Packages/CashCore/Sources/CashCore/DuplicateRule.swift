@@ -38,11 +38,14 @@ enum DuplicateRule {
         let legacyRepeat: Bool
         let creditID: String?
         let hasTransfer: Bool
+        let matchesEntry: Bool
         let isMove: Bool
+        var hasOwner: Bool { creditID != nil || hasTransfer || matchesEntry || isMove }
 
         init(_ notice: BankNotice, balance: Int64?, group: String?,
              arrivedAt: Date? = nil, countedByUser: Bool = false, legacyRepeat: Bool = false,
-             creditID: String? = nil, hasTransfer: Bool = false, isMove: Bool = false, key: String? = nil) {
+             creditID: String? = nil, hasTransfer: Bool = false, matchesEntry: Bool = false,
+             isMove: Bool = false, key: String? = nil) {
             self.key = key ?? String(describing: notice.receivedAt.timeIntervalSince1970)
             self.notice = notice
             self.balance = balance
@@ -52,6 +55,7 @@ enum DuplicateRule {
             self.legacyRepeat = legacyRepeat
             self.creditID = creditID
             self.hasTransfer = hasTransfer
+            self.matchesEntry = matchesEntry
             self.isMove = isMove
         }
     }
@@ -108,7 +112,13 @@ enum DuplicateRule {
         for members in chains(banks) {
             let group = members.compactMap { banks[$0].group }.first ?? banks[members[0]].key
             guard let first = members.map({ banks[$0].notice.receivedAt }).min() else { continue }
-            let original = members.first { $0 != deleting && !banks[$0].countedByUser }
+            // Explicit counts stay independent. Among the rest, keep a linked or matched
+            // notice ahead of a plain repeat, retaining arrival order within each tier.
+            let eligible = members.filter { !banks[$0].countedByUser }
+            func owner(excluding removed: Int?) -> Int? {
+                eligible.first { $0 != removed && banks[$0].hasOwner } ?? eligible.first { $0 != removed }
+            }
+            let original = owner(excluding: deleting)
             // Keep the earliest reading on the first survivor even if overridden.
             // A temporary original displaced by a delayed notice reverts to its arrival.
             let survivor = members.first { $0 != deleting }
@@ -117,7 +127,7 @@ enum DuplicateRule {
                 result[i] = Decision(group: group, receivedAt: date, isRepeat: i != original && !banks[i].countedByUser)
             }
             if let original {
-                result[original].promoted = deleting != nil && members.first(where: { !banks[$0].countedByUser }) == deleting
+                result[original].promoted = deleting != nil && owner(excluding: nil) == deleting
                 originals.append(original)
             }
         }

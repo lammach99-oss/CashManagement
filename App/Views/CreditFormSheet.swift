@@ -29,6 +29,7 @@ struct CreditFormSheet: View {
     @State private var onceDate = Date()
 
     @State private var openingCard: CardChoice = .none
+    @State private var opening = EntryDraft()
     @State private var walletCards: [AssetSnapshot] = []
 
     @State private var paymentsAreSpending = false
@@ -709,7 +710,7 @@ struct CreditFormSheet: View {
 
     private func openingPreview(for choice: CardChoice, direction: Direction) -> WalletPreview? {
         guard let amount = parsedAmount, amount > 0 else { return nil }
-        let draft = EntryDraft(direction: direction, amount: amount, card: choice, moveCreditID: UUID().uuidString)
+        let draft = opening.creditEntry(direction: direction, amount: amount, card: choice, creditID: nil)
         return try? EntryStore.preview(draft, editing: nil, in: context)
     }
 
@@ -799,6 +800,7 @@ struct CreditFormSheet: View {
         focusedField = nil
 
         var draft = CreditDraft(kind: kind)
+        draft.opening = opening
         draft.name = trimmedName
         draft.amount = amount
         draft.originalAmount = originalAmount

@@ -81,6 +81,26 @@ final class MissingNoticesTests: XCTestCase {
         XCTAssertEqual(gaps.map(\.previousID), ["e"])
     }
 
+    func testReorderedIntervalsCanSpendEachManualDebitOnlyOnce() {
+        let rows = [row("a", 0, 100, 100), row("b", 3, -3, 75), row("c", 6, -2, 88)]
+        let debit = Entry(date: date(4), amount: -10)
+        XCTAssertEqual(MissingNotices.gaps(account: "mist", readings: rows, manual: [debit]).map(\.difference), [-10])
+        XCTAssertTrue(MissingNotices.gaps(account: "mist", readings: rows, manual: [debit, debit]).isEmpty)
+        let split = [Entry(date: date(4), amount: -4), Entry(date: date(5), amount: -6)]
+        XCTAssertEqual(MissingNotices.gaps(account: "mist", readings: rows, manual: split).map(\.difference), [-10])
+    }
+
+    func testDisconnectedBurstFallsBackToChronologicalGaps() {
+        let rows = (10...33).map { row("item-\($0)", 0, 1, Int64($0 - 9) * 10) }
+        let gaps = MissingNotices.gaps(account: "mist", readings: rows)
+        XCTAssertEqual(gaps.map(\.difference), Array(repeating: 9, count: 23))
+        XCTAssertEqual(gaps.first?.previousID, "item-10")
+        XCTAssertEqual(gaps.last?.nextID, "item-33")
+        let reversed = [row("later", 60, 15, 265), row("earlier", 65, 10, 250)]
+        XCTAssertEqual(MissingNotices.gaps(account: "mist", readings: rows + reversed).suffix(2).map(\.difference),
+                       [10, -25])
+    }
+
     func testBurstOfDelayedReadingsCanCloseInReverseOrder() {
         let rows = (1...24).map { index in
             row("item-\(index)", 0, 1, Int64(25 - index))
