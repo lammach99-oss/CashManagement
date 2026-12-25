@@ -403,7 +403,7 @@ struct WaitingForRestoreSection: View {
 
     var body: some View {
         Section {
-            Text("Google Sheet có dữ liệu sao lưu. Ứng dụng chỉ đọc và chưa ghi gì lên Google Sheet.")
+            Text("Google Sheet này đã có dữ liệu. Ứng dụng chỉ đọc và chưa ghi gì lên đó. Nếu chưa từng bật sao lưu, sẽ không có bản nào để khôi phục.")
                 .font(AppFont.body)
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)

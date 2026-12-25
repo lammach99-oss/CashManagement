@@ -340,6 +340,8 @@ enum CreditStore {
         else { throw CreditError.move }
         let rows = try EntryStore.peers(amount, in: context)
         let credit = try creditID.map { try find($0, in: context) }
+        // Choosing the same credit again must keep an inherited payment date.
+        if let credit, row.credit === credit { return }
         let now = Date()
         if let credit {
             guard let transfer = Transfer.move(for: credit.kind, direction: direction) else { throw CreditError.move }

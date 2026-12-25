@@ -1,4 +1,5 @@
 import CashCore
+import CryptoKit
 import Foundation
 import SwiftData
 import UIKit
@@ -27,14 +28,20 @@ enum RestoreFiles {
         return try exists(next) || exists(live.appendingPathComponent(marker))
     }
 
-    // Only the live directory keeps this half of the start-fresh permission.
-    private static let fresh = live.appendingPathComponent("sheet.fresh")
+    // The Sheet this store may overwrite. It lives and disappears with the store.
+    private static let sheetName = "sheet.known"
 
-    static func startFresh(_ id: UUID) throws {
-        try Data(id.uuidString.utf8).write(to: fresh, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    private static func sheetID(_ url: URL) -> Data { Data(SHA256.hash(data: Data(url.absoluteString.utf8))) }
+
+    static func allowSheet(_ url: URL) throws {
+        try sheetID(url).write(to: live.appendingPathComponent(sheetName),
+                               options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
-    static func freshConnection() throws -> UUID? { try connectionID(at: fresh) }
+    static func allowsSheet(_ url: URL) throws -> Bool {
+        let file = live.appendingPathComponent(sheetName)
+        return try exists(file) && Data(contentsOf: file) == sheetID(url)
+    }
 
     static func completedConnection() throws -> UUID? { try connectionID(at: finished) }
 
@@ -134,6 +141,12 @@ enum RestoreFiles {
         try BackupArchive.check(destination)
         let waitingID = SheetSync.shared.waitingID?.uuidString ?? ""
         try Data(waitingID.utf8).write(to: candidate.appendingPathComponent(marker), options: .completeFileProtection)
+        // A restore on this phone keeps writing to the Sheet it already used.
+        let sheet = live.appendingPathComponent(sheetName)
+        if try exists(sheet) {
+            try Data(contentsOf: sheet).write(to: candidate.appendingPathComponent(sheetName),
+                                              options: .completeFileProtectionUntilFirstUserAuthentication)
+        }
         try files.moveItem(at: candidate, to: next)
     }
 

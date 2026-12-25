@@ -11,10 +11,6 @@ public enum RestoreState {
 }
 
 public enum SheetRestore {
-    public static func shouldProbe(hasLocalData: Bool, freshID: UUID?, localID: UUID?) -> Bool {
-        !hasLocalData && (freshID == nil || freshID != localID)
-    }
-
     public static func shouldWait(hasBackups: Bool, hasData: Bool) -> Bool {
         hasBackups || hasData
     }

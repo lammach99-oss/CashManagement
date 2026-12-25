@@ -177,10 +177,11 @@ enum EntryStore {
                     row.transferKind = deleting.transferKind
                     row.categoryID = deleting.categoryID
                     row.categoryName = deleting.categoryName
-                    // Keep the wallet delta only when the bank reading does not already include it.
-                    if let card = deleting.card, !card.isAutomatic || deleting.coveredAt == nil {
+                    // The covered date tells the wallet whether a bank reading already includes it.
+                    if let card = deleting.card {
                         row.card = card
                         row.enteredAt = deleting.enteredAt
+                        row.coveredAt = deleting.coveredAt
                         row.cardDelta = deleting.cardDelta
                     }
                 } else if released, deleting.credit == nil, row.categoryID == nil, row.categoryName == nil {
@@ -210,6 +211,7 @@ enum EntryStore {
         var delta: Int64 = 0
         var preview: WalletPreview?
         var available: Int64 = 0
+        var match: StoredNotice?
     }
 
     private static func prepare(_ draft: EntryDraft, editing id: PersistentIdentifier?,
@@ -251,6 +253,11 @@ enum EntryStore {
             }
             change.card = card
         }
+        let rows = try peers(amount, in: context)
+        let entry = DuplicateRule.Manual(draft.date, creditID: change.moveCreditID)
+        let result = matches(amount, direction: draft.direction.rawValue, in: rows, excluding: row, adding: entry)
+        let decision = result.decisions.firstIndex { $0.matchedEntry == result.manual.count }
+        change.match = decision.map { result.notices[$0] }
         let bank = change.card?.isAutomatic == true ? try AssetStore.bankBalance(in: context) : nil
         if let row, row.card === change.card, row.amount == amount, row.direction == draft.direction.rawValue,
            bank == nil || row.receivedAt == draft.date {
@@ -260,15 +267,10 @@ enum EntryStore {
             return change
         }
         guard let card = change.card else { return change }
-        let wallet = card.wallet(bank: bank, excluding: row)
+        // Saving hides the matched notice together with any wallet posting it inherited.
+        let wallet = card.wallet(bank: bank, excluding: [row, change.match].compactMap { $0 })
         let date = (row?.card === card ? row?.enteredAt : nil) ?? Date()
-        var coveredAt: Date?
-        if bank != nil {
-            let rows = try peers(amount, in: context)
-            let entry = DuplicateRule.Manual(draft.date, creditID: change.moveCreditID)
-            let result = matches(amount, direction: draft.direction.rawValue, in: rows, excluding: row, adding: entry)
-            coveredAt = result.decisions.first { $0.coveredEntry == result.manual.count }?.receivedAt
-        }
+        let coveredAt = bank == nil ? nil : result.decisions.first { $0.coveredEntry == result.manual.count }?.receivedAt
         guard let posting = wallet.posting(amount, draft.direction, at: date, coveredAt: coveredAt)
         else { throw AssetError.invalidAmount }
         change.enteredAt = date
@@ -286,7 +288,8 @@ enum EntryStore {
     private static func warnings(_ draft: EntryDraft, change: Change, peers: [StoredNotice],
                                  in context: ModelContext) throws -> [EntryWarning] {
         var warnings: [EntryWarning] = []
-        if change.purchase == nil, let bank = peers.filter({
+        // Name the notice this entry will hide. One already matched still deserves a warning.
+        if change.purchase == nil, let bank = change.match ?? peers.filter({
             !$0.isManual && !$0.countedByUser && (!$0.possibleDuplicate || $0.matchesEntry) &&
             $0.amount == change.amount && $0.direction == draft.direction.rawValue &&
             DuplicateRule.compatible(change.moveCreditID, $0.credit?.reminderID) &&

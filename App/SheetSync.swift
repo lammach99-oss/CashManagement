@@ -47,7 +47,6 @@ enum SheetSyncError: LocalizedError {
     var waitingForRestore: Bool { waitingID != nil }
 
     @ObservationIgnored private var connection: SheetConnection?
-    @ObservationIgnored private var freshID: UUID?
     @ObservationIgnored private var debounce: Task<Void, Never>?
     @ObservationIgnored private var session: URLSession?
     @ObservationIgnored private var pending = false
@@ -88,8 +87,7 @@ enum SheetSyncError: LocalizedError {
             guard let saved = try SavedSheet.read() else { return }
             guard let target = SheetConnection(code: saved.code) else { throw SheetSyncError.invalidCode }
             waitingID = saved.waitingID
-            freshID = saved.freshID
-            try checkCompletedRestore()
+            try checkCompletedRestore(for: target)
             connection = target
             spreadsheetName = saved.name
             lastSuccess = saved.date
@@ -99,9 +97,10 @@ enum SheetSyncError: LocalizedError {
         }
     }
 
-    private func checkCompletedRestore() throws {
+    private func checkCompletedRestore(for target: SheetConnection) throws {
         guard let waitingID else { return }
         if try !SheetRestore.waiting(waitingID, completed: RestoreFiles.completedConnection()) {
+            try RestoreFiles.allowSheet(target.url)
             self.waitingID = nil
         }
     }
@@ -124,11 +123,10 @@ enum SheetSyncError: LocalizedError {
     }
 
     func startFresh() async throws {
-        guard let id = waitingID, let connection, let name = spreadsheetName,
+        guard waitingForRestore, let connection, let name = spreadsheetName,
               !BackupStore.shared.isWorking, try !BackupStore.shared.captureBlocked else { throw SheetSyncError.busy }
-        try RestoreFiles.startFresh(id)
-        try SavedSheet(code: connection.url.absoluteString + "#" + connection.token, name: name, date: nil, freshID: id).save()
-        freshID = id
+        try RestoreFiles.allowSheet(connection.url)
+        try SavedSheet(code: connection.url.absoluteString + "#" + connection.token, name: name, date: nil).save()
         waitingID = nil
         try await send(to: connection)
     }
@@ -140,7 +138,6 @@ enum SheetSyncError: LocalizedError {
             BackupStore.shared.resetHistory()
         }
         waitingID = nil
-        freshID = nil
         debounce?.cancel()
         pending = false
         session?.invalidateAndCancel()
@@ -157,7 +154,7 @@ enum SheetSyncError: LocalizedError {
             return
         }
         if connection == nil { restore() }
-        do { try checkCompletedRestore() }
+        do { if let connection { try checkCompletedRestore(for: connection) } }
         catch {
             status = .failed(BackupError.storage.localizedDescription)
             return
@@ -218,10 +215,8 @@ enum SheetSyncError: LocalizedError {
             let context = try NoticeStore.container().mainContext
             let code = target.url.absoluteString + "#" + target.token
             let sameConnection = connection?.url == target.url && connection?.token == target.token
-            let permission = sameConnection ? freshID : nil
-            let hasLocalData = try Self.hasLocalData(in: context)
-            let localID = permission == nil || hasLocalData ? nil : (try RestoreFiles.freshConnection())
-            if SheetRestore.shouldProbe(hasLocalData: hasLocalData, freshID: permission, localID: localID) {
+            // Ask before the first write, even if a few notices arrived before connecting.
+            if try !RestoreFiles.allowsSheet(target.url) {
                 probing = true
                 defer { probing = false }
                 let probe = BackupRequest(action: "list", token: target.token)
@@ -236,13 +231,13 @@ enum SheetSyncError: LocalizedError {
                     try SavedSheet(code: code, name: name, date: nil, waitingID: id).save()
                     BackupStore.shared.resetHistory()
                     waitingID = id
-                    freshID = nil
                     connection = target
                     spreadsheetName = name
                     lastSuccess = nil
                     status = .idle
                     return
                 }
+                try RestoreFiles.allowSheet(target.url)
             }
             if probeOnly {
                 status = .idle
@@ -255,8 +250,7 @@ enum SheetSyncError: LocalizedError {
             guard let name = reply.spreadsheetName else { throw SheetSyncError.response }
             guard status == .syncing, try !BackupStore.shared.captureBlocked else { throw SheetSyncError.network }
             let date = Date()
-            try SavedSheet(code: code, name: name, date: date, freshID: permission).save()
-            freshID = permission
+            try SavedSheet(code: code, name: name, date: date).save()
             if !sameConnection { BackupStore.shared.resetHistory() }
             connection = target
             spreadsheetName = name
@@ -323,11 +317,10 @@ enum SheetSyncError: LocalizedError {
 
     var backupConnection: SheetConnection? { demo ? nil : connection }
 
-    // A manual backup can be the first network operation after a reinstall.
+    // A manual backup can be the first write from this store.
     func prepareBackup(on target: SheetConnection) async throws {
         guard !waitingForRestore else { throw SheetSyncError.waiting }
-        guard session == nil else { throw SheetSyncError.busy }
-        if try !Self.hasLocalData(in: NoticeStore.container().mainContext) {
+        if try !RestoreFiles.allowsSheet(target.url) {
             try await send(to: target, probeOnly: true)
             guard !waitingForRestore else { throw SheetSyncError.waiting }
         }
@@ -398,7 +391,6 @@ private struct SavedSheet: Codable {
     let name: String
     let date: Date?
     var waitingID: UUID? = nil
-    var freshID: UUID? = nil
 
     // A keychain item can survive uninstall. Only this installation can opt in.
     private static let connectedKey = "CashManagement.GoogleSheet.connected"
