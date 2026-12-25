@@ -10,18 +10,6 @@ extension SyncKey {
     }
 }
 
-extension SyncChange {
-    // Any prefix can become visible if a call fails midway. Remove dependants first.
-    static func precedes(_ a: Self, _ b: Self) -> Bool {
-        switch (a, b) {
-        case (.upsert, .delete): return true
-        case (.delete, .upsert): return false
-        case (.upsert, .upsert): return a.key.precedes(b.key)
-        case (.delete, .delete): return b.key.precedes(a.key)
-        }
-    }
-}
-
 public enum SyncUpload {
     /// Measures each encrypted base64 body once, in the order it will be sent.
     public static func batches(_ changes: [SyncChange], bodySize: (SyncChange) throws -> Int) throws -> [[SyncChange]] {
@@ -29,7 +17,7 @@ public enum SyncUpload {
         var result: [[SyncChange]] = []
         var batch: [SyncChange] = []
         var characters = 0
-        for change in changes.sorted(by: SyncChange.precedes) {
+        for change in changes.sorted(by: { $0.key.precedes($1.key) }) {
             try change.key.validate()
             guard change.key.kind.isKnown else { throw SyncError.invalidRecord }
             guard seen.insert(change.key).inserted else { throw SyncError.duplicate(change.key) }
@@ -54,30 +42,21 @@ public struct SyncPull: Sendable {
     public private(set) var cursor: Int
     public private(set) var finished = false
     private var previousHead: Int
-    private var count = 0
 
     public init(after: Int) {
         cursor = after
         previousHead = after
     }
 
-    /// Check every page before merging anything. Sequences may have gaps when rows are replaced.
-    /// A row another device replaces between two pages comes again: the later one counts.
-    public mutating func accept(head: Int, more: Bool, rows: [(name: String, sequence: Int)]) throws {
+    public mutating func accept(head: Int, more: Bool, sequences: [Int]) throws {
         guard !finished, cursor >= 0, head >= previousHead else { throw SyncError.invalidPage }
-        guard rows.count <= Self.rowLimit - count else { throw SyncError.pullLimit }
-        var page = Set<String>()
+        guard head <= Self.rowLimit else { throw SyncError.pullLimit }
         var last = cursor
-        for (name, sequence) in rows {
-            guard sequence > last, sequence <= head, page.insert(name).inserted,
-                  name.utf8.count == 43, name.utf8.allSatisfy({
-                      (65...90).contains($0) || (97...122).contains($0) ||
-                      (48...57).contains($0) || $0 == 45 || $0 == 95
-                  }) else { throw SyncError.invalidPage }
+        for sequence in sequences {
+            guard last < head, sequence == last + 1 else { throw SyncError.invalidPage }
             last = sequence
         }
-        guard more ? (!rows.isEmpty && last < head) : last == head else { throw SyncError.invalidPage }
-        count += rows.count
+        guard more == (last < head), !more || !sequences.isEmpty else { throw SyncError.invalidPage }
         cursor = last
         previousHead = head
         finished = !more
