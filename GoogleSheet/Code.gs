@@ -714,7 +714,7 @@ function syncAction_(data, props) {
   const { action, epoch, salt, check, replacing } = data;
   const book = SpreadsheetApp.openById(props.getProperty('book'));
   if (action === 'syncPull' && upToDate_(findSheet_(book, props, SYNC), epoch, data.after)) {
-    return { ok: true, head: data.after, more: false, rows: [] };
+    return { ok: true, head: data.after, more: false, rows: [], landed: false };
   }
   const history = history_(book, props);
   const { sheet, sync } = history;
@@ -738,6 +738,7 @@ function syncAction_(data, props) {
     }
     if (tab.getLastRow() !== (sync ? sync.count + 1 : 0)) throw BUSY;
     tab.getRange(1, 1, values.length, 5).setValues(values);
+    props.deleteProperty('sync:landed');
     SpreadsheetApp.flush();
     return { ok: true };
   }
@@ -745,13 +746,21 @@ function syncAction_(data, props) {
   if (action === 'syncStop') {
     book.deleteSheet(sheet);
     props.deleteProperty('sheet:' + SYNC);
+    props.deleteProperty('sync:landed');
     SpreadsheetApp.flush();
     return { ok: true };
   }
   if (!Number.isSafeInteger(data.after) || data.after < 0) return invalid;
-  if (action === 'syncPull') return pull_(history.rows, data.after, sync.head);
+  // The reply to an accepted upload can get lost. The app then asks whether it landed.
+  const landed = JSON.parse(props.getProperty('sync:landed') || '[]');
+  if (action === 'syncPull') {
+    return { ...pull_(history.rows, data.after, sync.head), landed: landed.includes(data.sent) };
+  }
+  if (typeof data.id !== 'string' || !/^[\w-]{36}$/.test(data.id)) return invalid;
   if (data.after !== sync.head) return STALE;
-  return push_(history, data.rows);
+  const reply = push_(history, data.rows);
+  if (reply.ok) props.setProperty('sync:landed', JSON.stringify([data.id, ...landed].slice(0, 50)));
+  return reply;
 }
 
 // A–E are a small index. Column F contains only encrypted base64, one part per row.

@@ -1152,7 +1152,7 @@ const check = '+123';
 const start = { action: 'syncStart', epoch, salt, check, replacing: null };
 const info = { action: 'syncInfo' };
 const pull = (after = 0) => ({ action: 'syncPull', epoch, after });
-const push = (after, rows) => ({ action: 'syncPush', epoch, after, rows });
+const push = (after, rows, id = randomUUID()) => ({ action: 'syncPush', epoch, after, rows, id });
 const stop = { action: 'syncStop', epoch };
 const rowName = i => String(i).padStart(43, '0');
 
@@ -1218,7 +1218,7 @@ test('push replaces in place, keeps text literal and pulls in sequence order aft
   const tab = sheet('Đồng bộ');
   tab.name = 'Lịch sử';
   const a = rowName(1), b = '-' + 'b'.repeat(42), c = rowName(3), d = rowName(4);
-  assert.deepEqual(post(pull()), { version: 4, ok: true, head: 0, more: false, rows: [] });
+  assert.deepEqual(post(pull()), { version: 4, ok: true, head: 0, more: false, rows: [], landed: false });
   assert.deepEqual(post(push(0, [[a, '0001'], [b, '+002'], [c, '1/12']])),
     { version: 4, ok: true, head: 3 });
   for (const i of [1, 2, 3]) {
@@ -1237,7 +1237,7 @@ test('push replaces in place, keeps text literal and pulls in sequence order aft
   tab.rows[3][0] = b;
   tab.rows[3][2] = '+002';
   assert.deepEqual(post(pull(2)), { version: 4, ok: true, head: 6, more: false,
-    rows: [[d, 4, '1e10'], [c, 5, '=1+1'], [a, 6, ' @x']] });
+    rows: [[d, 4, '1e10'], [c, 5, '=1+1'], [a, 6, ' @x']], landed: false });
   assert.deepEqual(post(pull(6)).rows, []);
   assert.deepEqual(post(info).sync, { epoch, salt, check, format: 1, head: 6, count: 4 });
   assert.equal(post({ ...start, epoch: 'second', replacing: 'wrong' }).code, 'stale');
@@ -1282,7 +1282,7 @@ test('body limits apply per row and to each page, including exactly 700000 chara
   assert.equal(first.more, true);
   assert.equal(first.rows.length, 16);
   assert.equal(first.rows.at(-1)[1], 16);
-  assert.deepEqual(post(pull(16)), { version: 4, ok: true, head: 17, more: false, rows: [[rowName(16), 17, 'c']] });
+  assert.deepEqual(post(pull(16)), { version: 4, ok: true, head: 17, more: false, rows: [[rowName(16), 17, 'c']], landed: false });
 });
 
 test('visible writes require the active epoch and exact cursor before creating or changing any tab', () => {
@@ -1350,7 +1350,7 @@ test('a partial push leaves a recoverable head even when physical and sequence o
   assert.equal(post(push(3, batch)).code, 'write');
   assert.ok(flushed);
   assert.equal(post(push(3, batch)).code, 'stale');
-  assert.deepEqual(post(pull(3)), { version: 4, ok: true, head: 5, rows: [[a, 5, 'new one']], more: false });
+  assert.deepEqual(post(pull(3)), { version: 4, ok: true, head: 5, rows: [[a, 5, 'new one']], more: false, landed: false });
   assert.equal(post(info).sync.head, 5);
   assert.equal(post(push(5, [batch[0]])).head, 6);
   assert.deepEqual(post(pull()).rows, [[b, 2, 'two'], [a, 5, 'new one'], [c, 6, 'new three']]);
@@ -1394,10 +1394,27 @@ test('pulling 5000 rows and pushing 1000 use a few ranges each', () => {
   assert.deepEqual(updated.rows.at(-1), [rowName(4995), 6000, '+111']);
 });
 
+test('a pull tells whether an upload without a reply landed, also after another device replaced its rows', () => {
+  const { post } = setup();
+  assert.ok(post(start).ok);
+  const id = randomUUID(), refused = randomUUID();
+  assert.ok(post(push(0, [[rowName(1), '0001']], id)).ok);
+  assert.equal(post(push(0, [[rowName(1), '0003']], refused)).code, 'stale');
+  assert.ok(post(push(1, [[rowName(1), '0002']])).ok);
+  const page = post({ ...pull(), sent: id });
+  assert.equal(page.landed, true);
+  assert.deepEqual(page.rows, [[rowName(1), 2, '0002']]);
+  assert.equal(post({ ...pull(), sent: refused }).landed, false);
+  assert.equal(post(pull()).landed, false);
+  assert.equal(post({ ...push(2, []), id: 'x' }).code, 'data');
+  assert.ok(post({ ...start, epoch: 'second', replacing: epoch }).ok);
+  assert.equal(post({ ...pull(), epoch: 'second', sent: id }).landed, false);
+});
+
 test('a pull with nothing new does not read the bodies', () => {
   const { post, sheet } = setup();
   assert.ok(post(start).ok);
-  assert.deepEqual(post(pull()), { version: 4, ok: true, head: 0, more: false, rows: [] });
+  assert.deepEqual(post(pull()), { version: 4, ok: true, head: 0, more: false, rows: [], landed: false });
   assert.equal(post(push(0, [[rowName(1), '0001'], [rowName(2), '0002']])).head, 2);
   const tab = sheet('Đồng bộ');
   const getRange = tab.getRange;
@@ -1405,7 +1422,7 @@ test('a pull with nothing new does not read the bodies', () => {
     assert.ok(row === 1 || column + width - 1 < 3, 'read a body');
     return getRange.call(this, row, column, height, width);
   };
-  assert.deepEqual(post(pull(2)), { version: 4, ok: true, head: 2, more: false, rows: [] });
+  assert.deepEqual(post(pull(2)), { version: 4, ok: true, head: 2, more: false, rows: [], landed: false });
   tab.getRange = getRange;
   assert.equal(post({ ...pull(2), epoch: 'other' }).code, 'epoch');
   assert.equal(post(pull(1)).rows.length, 1);
