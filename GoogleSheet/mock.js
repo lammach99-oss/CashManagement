@@ -1,13 +1,16 @@
 const url = 'https://script.google.com/macros/s/demo/exec';
 
 class Sheet {
-  constructor(name, id) {
+  constructor(name, id, track) {
+    Object.defineProperty(this, 'track', { value: track });
+    Object.defineProperty(this, 'charactersRead', { value: 0, writable: true });
     this.name = name;
     this.id = id;
     Object.defineProperty(this, 'rangeCalls', { value: 0, writable: true });
     this.rows = [];
     this.charts = [];
     this.capacity = 20;
+    this.columns = 26;
     this.writes = [];
     this.formats = [];
     this.deletions = [];
@@ -20,8 +23,10 @@ class Sheet {
   }
   getLastColumn() { return this.rows.reduce((n, row) => Math.max(n, row.length), 0); }
   getMaxRows() { return this.capacity; }
-  getMaxColumns() { return 26; }
+  getMaxColumns() { return this.columns; }
+  insertColumnsAfter(after, count) { this.columns += count; }
   insertRowsAfter(after, count) { this.capacity += count; }
+  protect() { return this.track({ setWarningOnly: value => { this.warningOnly = value; } }, ['setWarningOnly']); }
   hideSheet() { this.isHidden = true; }
   hideColumns(column) { this.hidden = column; }
   setFrozenRows() {}
@@ -44,13 +49,19 @@ class Sheet {
   }
   getRange(row, column, height = 1, width = 1) {
     this.rangeCalls++;
-    if (height <= 0 || row + height - 1 > this.capacity) throw Error('Range out of bounds');
+    if (height <= 0 || row + height - 1 > this.capacity || column + width - 1 > this.columns) {
+      throw Error('Range out of bounds');
+    }
     const { rows, writes, formats } = this;
     const values = () => Array.from({ length: height }, (_, i) =>
       Array.from({ length: width }, (_, j) => rows[row - 1 + i]?.[column - 1 + j] ?? ''));
-    return {
+    return this.track({
       isBlank: () => values().every(line => line.every(cell => cell === '')),
-      getValues: values,
+      getValues: () => {
+        const result = values();
+        for (const line of result) for (const cell of line) this.charactersRead += String(cell).length;
+        return result;
+      },
       getFormulas: () => values().map(line => line.map(cell =>
         typeof cell === 'string' && cell.startsWith('=') ? cell : '')),
       clearContent() {
@@ -77,11 +88,23 @@ class Sheet {
         return this;
       },
       setFontWeight() { return this; }
-    };
+    }, ['clearContent', 'setValues', 'setNumberFormat', 'setFontWeight']);
   }
 }
 
 function createMock(now) {
+  function track(target, names) {
+    for (const name of names) {
+      const original = target[name];
+      target[name] = function (...args) {
+        book.onWrite?.('before', name);
+        const result = original.apply(this, args);
+        book.onWrite?.('after', name);
+        return result;
+      };
+    }
+    return target;
+  }
   let sequence = 0;
   const sheets = [];
   const book = {
@@ -91,13 +114,17 @@ function createMock(now) {
     getSheetByName: name => sheets.find(s => s.name === name),
     insertSheet(name) {
       if (this.getSheetByName(name)) throw Error('Duplicate sheet');
-      const sheet = new Sheet(name, ++sequence);
+      const sheet = track(new Sheet(name, ++sequence, track), [
+        'insertRowsAfter', 'insertColumnsAfter', 'hideSheet', 'protect', 'hideColumns', 'setFrozenRows',
+        'setColumnWidth', 'clearContents', 'deleteRows', 'insertChart'
+      ]);
       sheets.push(sheet);
       return sheet;
     },
     deleteSheet(sheet) { sheets.splice(sheets.indexOf(sheet), 1); },
     setActiveSheet() {}
   };
+  track(book, ['insertSheet', 'deleteSheet', 'setActiveSheet']);
   const properties = new Map();
   const ui = {
     ButtonSet: { OK_CANCEL: 1 }, Button: { OK: 1 },
@@ -112,11 +139,11 @@ function createMock(now) {
       getUi: () => ui, getActiveSpreadsheet: () => book,
       openById: id => { if (id !== 'book') throw Error('Unknown book'); return book; }, flush() {}
     },
-    PropertiesService: { getScriptProperties: () => ({
+    PropertiesService: { getScriptProperties: () => track({
       getProperty: key => properties.get(key) ?? null,
       setProperty: (key, value) => properties.set(key, String(value)),
       deleteProperty: key => properties.delete(key)
-    }) },
+    }, ['setProperty', 'deleteProperty']) },
     LockService: { getScriptLock: () => ({
       tryLock() { if (locked) return false; return locked = true; },
       releaseLock() { if (!locked) throw Error('Lock already released'); locked = false; }
@@ -140,6 +167,7 @@ function createMock(now) {
       text, setMimeType() { return this; }
     }) }
   };
+  track(app.SpreadsheetApp, ['flush']);
   return { app, book, sheets, isLocked: () => locked };
 }
 
