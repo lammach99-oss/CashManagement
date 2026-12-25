@@ -593,7 +593,7 @@ private struct DetailInfoSection: View {
                 .listRowBackground(LedgerColors.canvas)
             }
 
-            if let memo = snapshot.trimmedMemo {
+            if let memo = snapshot.trimmedMemo.map(LedgerFormat.displayNote) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Nội dung")
                         .font(AppFont.label)

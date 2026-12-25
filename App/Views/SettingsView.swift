@@ -449,7 +449,7 @@ struct SettingsView: View {
         switch DemoScreen.current {
         case .backup, .backupRestore:
             return [.backup]
-        case .recurring, .waiting:
+        case .recurring:
             return [.recurring]
         case .categoryRules:
             return [.categoryRules]

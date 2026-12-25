@@ -17,7 +17,7 @@ struct CreditFormSheet: View {
 
     @State private var name = ""
     @State private var amountText = ""
-    @State private var originalAmount: Int64?
+    @State private var originalAmounts: [FormField: Int64] = [:]
     @State private var pendingWarnings: [EntryWarning] = []
     @State private var showingWarningsConfirm = false
     @State private var limitText = ""
@@ -93,7 +93,9 @@ struct CreditFormSheet: View {
 
     private var parsedAmount: Int64? {
         guard let kind = chosenKind else { return nil }
-        if let originalAmount, amountText == LedgerFormat.plainAmount(originalAmount) { return originalAmount }
+        if let originalAmount = originalAmounts[.amount], amountText == LedgerFormat.plainAmount(originalAmount) {
+            return originalAmount
+        }
         let allowZero = (kind == .card) || isEditing
         let trimmed = amountText.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty && kind == .card {
@@ -631,7 +633,10 @@ struct CreditFormSheet: View {
         field: FormField,
         alignment: TextAlignment
     ) -> some View {
-        TextField(placeholder, text: text)
+        let masked = LedgerFormat.hidesAmounts && focusedField != field
+            && originalAmounts[field].map(LedgerFormat.plainAmount) == text.wrappedValue
+        let displayed = Binding(get: { masked ? "" : text.wrappedValue }, set: { text.wrappedValue = $0 })
+        return TextField(masked ? LedgerFormat.maskedAmount : placeholder, text: displayed)
             .keyboardType(.numberPad)
             .multilineTextAlignment(alignment)
             .font(AppFont.strong)
@@ -643,6 +648,7 @@ struct CreditFormSheet: View {
                 LedgerColors.controlFill,
                 in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
+            .accessibilityValue(masked ? LedgerFormat.maskedAmountSpoken : text.wrappedValue)
             .onChange(of: text.wrappedValue) { _, _ in
                 errorMessage = nil
             }
@@ -757,7 +763,9 @@ struct CreditFormSheet: View {
                 chosenKind = draft.kind
                 startedWithKind = true
                 name = draft.name
-                originalAmount = draft.amount
+                originalAmounts[.amount] = draft.amount
+                originalAmounts[.limit] = draft.limit
+                originalAmounts[.installment] = draft.installment
                 if let amount = draft.amount {
                     amountText = LedgerFormat.plainAmount(amount)
                 }
@@ -803,7 +811,7 @@ struct CreditFormSheet: View {
         draft.opening = opening
         draft.name = trimmedName
         draft.amount = amount
-        draft.originalAmount = originalAmount
+        draft.originalAmount = originalAmounts[.amount]
         draft.schedule = effectiveSchedule
         draft.limit = kind == .card ? parsedLimit : nil
         draft.installment = (kind != .card && scheduleMode == .monthly) ? parsedInstallment : nil

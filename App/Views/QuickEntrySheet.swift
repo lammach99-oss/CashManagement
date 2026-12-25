@@ -19,6 +19,8 @@ struct QuickEntrySheet: View {
     @State private var initialDraft: EntryDraft? = nil
     @State private var initialEntryKind: EntryKind = .outgoing
     @State private var initialExpression = AmountExpression()
+    @State private var amountFocused = false
+    @State private var isSaving = false
     @State private var categories: [SpendingCategory] = []
     @State private var cards: [AssetSnapshot] = []
     @State private var creditCards: [CreditSnapshot] = []
@@ -78,8 +80,15 @@ struct QuickEntrySheet: View {
         return nil
     }
 
+    private var masksAmount: Bool {
+        guard case .edit = target.mode else { return false }
+        return LedgerFormat.hidesAmounts && !amountFocused && initialExpression.value != nil
+            && expression == initialExpression
+    }
+
     private var canSave: Bool {
-        guard let draft, expression.problem == nil, let amount = expression.value, amount > 0 else {
+        guard !isSaving, let draft,
+              expression.problem == nil, let amount = expression.value, amount > 0 else {
             return false
         }
         if entryKind == .move {
@@ -164,9 +173,11 @@ struct QuickEntrySheet: View {
                             ExpressionAmountHeader(
                                 expression: expression,
                                 activeColor: amountHeaderColor,
-                                accessibilityLabel: amountHeaderAccessibilityLabel
+                                accessibilityLabel: amountHeaderAccessibilityLabel,
+                                masksAmount: masksAmount
                             ) {
                                 isContentFocused = false
+                                amountFocused = true
                             }
                             .padding(.vertical, 12)
 
@@ -305,10 +316,11 @@ struct QuickEntrySheet: View {
                 titleVisibility: .visible
             ) {
                 Button(confirmWarningButtonTitle) {
-                    commitSave(accepting: pendingWarnings)
+                    confirmSave()
                 }
                 Button("Hủy", role: .cancel) {
                     pendingWarnings = []
+                    isSaving = false
                 }
             } message: {
                 Text(warningMessage)
@@ -322,6 +334,9 @@ struct QuickEntrySheet: View {
         .sensoryFeedback(.success, trigger: editSaveFeedbackCount)
         .onLedgerRefresh {
             if didLoad { reloadChoices() } else { loadInitialState() }
+        }
+        .onChange(of: isContentFocused) { _, focused in
+            if focused { amountFocused = false }
         }
         .interactiveDismissDisabled(hasUnsavedChanges)
         .presentationDetents([.large])
@@ -771,6 +786,7 @@ struct QuickEntrySheet: View {
               expression.problem == nil,
               let amount = expression.value,
               amount > 0 else { return }
+        isSaving = true
         isContentFocused = false
         finalDraft.amount = amount
         if entryKind == .move {
@@ -787,6 +803,14 @@ struct QuickEntrySheet: View {
         draft = finalDraft
 
         commitSave(accepting: [])
+    }
+
+    @MainActor
+    private func confirmSave() {
+        guard isSaving, !pendingWarnings.isEmpty else { return }
+        let accepted = pendingWarnings
+        pendingWarnings = []
+        commitSave(accepting: accepted)
     }
 
     @MainActor
@@ -825,13 +849,22 @@ struct QuickEntrySheet: View {
             dismiss()
         } catch EntryError.confirm {
             do {
-                pendingWarnings = try EntryStore.warnings(for: draft, editing: editingID, in: context)
+                let warnings = try EntryStore.warnings(for: draft, editing: editingID, in: context)
+                guard !warnings.isEmpty else {
+                    isSaving = false
+                    return
+                }
                 // Let the previous confirmation dismiss before presenting a changed warning.
-                Task { @MainActor in showingWarningsConfirm = true }
+                Task { @MainActor in
+                    pendingWarnings = warnings
+                    showingWarningsConfirm = true
+                }
             } catch {
+                isSaving = false
                 errorMessage = error.localizedDescription
             }
         } catch {
+            isSaving = false
             errorMessage = error.localizedDescription
         }
     }

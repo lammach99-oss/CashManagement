@@ -185,7 +185,7 @@ private struct DemoScreenPresenter: ViewModifier {
         guard !didApply, let screen = DemoScreen.current else { return }
         didApply = true
         switch screen {
-        case .recurring, .waiting, .categoryRules:
+        case .recurring, .categoryRules:
             showDemoSettings = true
         case .recurringForm:
             showDemoRecurringForm = true

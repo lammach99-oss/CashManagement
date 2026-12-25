@@ -6,13 +6,14 @@ struct CreditPaySheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let credit: CreditSnapshot
     let explicitTransfer: Transfer?
 
     @State private var move: CreditMoveDraft?
     @State private var expression = AmountExpression()
+    @State private var initialAmount: Int64?
+    @State private var amountFocused = false
     @State private var walletCards: [AssetSnapshot] = []
     @State private var maxDate = Date()
     @State private var pendingWarnings: [EntryWarning] = []
@@ -189,58 +190,19 @@ struct CreditPaySheet: View {
     }
 
     private var amountHeader: some View {
-        let problemText: String? = expression.problem.map { problem in
-            switch problem {
-            case .divisionByZero: return "Không chia được cho 0"
-            case .negative: return "Kết quả nhỏ hơn 0"
-            case .tooLarge: return "Số quá lớn"
-            }
-        }
-        let displayValue: String
-        if expression.problem != nil {
-            displayValue = "\u{2013}"
-        } else if let value = expression.value, value > 0 {
-            displayValue = LedgerFormat.unsignedAmount(value)
-        } else {
-            displayValue = LedgerFormat.unsignedAmount(0)
-        }
-        let heroColor: Color = (expression.problem == nil && (expression.value ?? 0) > 0)
-            ? .primary
-            : LedgerColors.secondaryText.opacity(0.6)
-
-        return Button {
+        ExpressionAmountHeader(
+            expression: expression,
+            activeColor: .primary,
+            accessibilityLabel: "Số tiền \(sheetTitle)",
+            masksAmount: LedgerFormat.hidesAmounts && !amountFocused && initialAmount != nil
+                && expression.value == initialAmount && !expression.isCalculation
+        ) {
             isNoteFocused = false
-        } label: {
-            VStack(spacing: 4) {
-                if let problemText {
-                    Text(verbatim: problemText)
-                        .font(AppFont.label)
-                        .foregroundStyle(LedgerColors.moneyOut)
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                        .multilineTextAlignment(.center)
-                } else if expression.isCalculation {
-                    Text(verbatim: expression.text(LedgerFormat.plainAmount))
-                        .font(AppFont.label)
-                        .monospacedDigit()
-                        .foregroundStyle(LedgerColors.expressionText)
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                        .truncationMode(.head)
-                        .multilineTextAlignment(.center)
-                }
-
-                AmountText(value: displayValue, smallerCurrency: true)
-                    .font(AppFont.hero)
-                    .foregroundStyle(heroColor)
-                    .contentTransition(reduceMotion ? .identity : .numericText())
-                    .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: displayValue)
-            }
-            .frame(maxWidth: .infinity, alignment: .center)
-            .contentShape(Rectangle())
+            amountFocused = true
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Số tiền \(sheetTitle)")
-        .accessibilityValue(problemText ?? displayValue)
-        .accessibilityHint("Chạm để hiện bàn phím số")
+        .onChange(of: isNoteFocused) { _, focused in
+            if focused { amountFocused = false }
+        }
     }
 
     private var dateRow: some View {
@@ -353,6 +315,7 @@ struct CreditPaySheet: View {
                 loaded.date = maxDate
             }
             if let amount = loaded.amount, amount > 0, amount <= Portfolio.maximumAmount {
+                initialAmount = amount
                 expression = AmountExpression(amount)
             } else {
                 expression = AmountExpression()

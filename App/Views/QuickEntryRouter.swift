@@ -79,6 +79,7 @@ final class QuickEntryRouter {
     private static let autoDismissDuration: TimeInterval = 5
 
     var target: QuickEntryTarget?
+    var shortcutPending = false
     var savedToast: SavedEntryToast?
     var saveFeedbackCount = 0
     var undoErrorMessage: String?
