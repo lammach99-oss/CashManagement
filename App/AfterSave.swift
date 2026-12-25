@@ -7,7 +7,7 @@ import UIKit
 
 @MainActor
 enum AfterSave {
-    @Observable private final class Signal {
+    @Observable fileprivate final class Signal {
         var revision = 0
     }
 
