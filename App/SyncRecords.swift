@@ -271,7 +271,10 @@ final class SyncRecords {
         index: @escaping (String, T) -> Void = { _, _ in }, removing: @escaping (T) throws -> Void = { _ in }) throws {
         // Every persistent property must be mapped or explicitly accounted for.
         let properties = fields.map(\.name) + other
-        guard Set(properties).count == properties.count, Set(T.schemaMetadata.map(\.name)) == Set(properties)
+        let name = Schema.entityName(for: T.self)
+        guard let entity = context.container.schema.entities.first(where: { $0.name == name }),
+              Set(properties).count == properties.count,
+              Set(entity.attributes.map(\.name)).union(entity.relationships.map(\.name)) == Set(properties)
         else { throw SyncError.invalidRecord }
         var rows = [String: T]()
         for row in try context.fetch(FetchDescriptor<T>()) where include(row) {
