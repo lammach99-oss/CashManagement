@@ -991,6 +991,29 @@ test('a sorted row with a receipt cannot be cleared under a stale ID', () => {
   assert.equal(tab.rows[2][0], 'a');
 });
 
+test('refunds offset spending within each local period, keeping purchases by category', () => {
+  const { sync, sheet } = setup(Date.parse('2026-02-10'));
+  const feb = Date.parse('2026-01-31T17:00:00Z');
+  const row = (id, amount, fields) => notice(id, amount, { bank: 'Nhập tay', time: feb, ...fields });
+  sync({ timeZone: 'Asia/Ho_Chi_Minh', notices: [
+    row('jan', 100, { direction: 'outgoing', time: feb - 1000 }),
+    row('pay', 200, { category: 'Lương' }),
+    row('meal', 40, { direction: 'outgoing', category: 'Ăn uống' }),
+    row('other', 10, { direction: 'outgoing' }),
+    row('refund', 30, { category: 'Hoàn tiền' }),
+    row('card', 40, { category: 'Hoàn tiền' }),
+    row('repeat', 80, { category: 'Hoàn tiền', status: 'Có thể trùng' }),
+    row('move', 90, { category: 'Thu nợ', status: 'Thu nợ' })
+  ] });
+  const report = sheet('Báo cáo');
+  assert.deepEqual(report.rows[1].slice(0, 4), ['02/2026', 220, 0, 220]);
+  assert.deepEqual(report.rows[2].slice(0, 4), ['01/2026', 0, 100, -100]);
+  assert.deepEqual(report.rows[1].slice(5, 9), ['Q1/2026', 200, 80, 120]);
+  assert.deepEqual(report.rows[1].slice(10, 14), ['2026', 200, 80, 120]);
+  assert.deepEqual(report.getRange(13, 17, 1, 2).getValues(), [[220, 0]]);
+  assert.deepEqual(report.getRange(2, 20, 2, 2).getValues(), [['Ăn uống', 40], ['Chưa phân loại', 10]]);
+});
+
 test('all transfers stay in the ledger and out of every report', () => {
   const { sync, sheet } = setup(Date.parse('2026-01-10'));
   const moves = ['Trả nợ', 'Cho vay', 'Thu nợ', 'Vay thêm'].map((status, i) =>

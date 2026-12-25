@@ -6,7 +6,7 @@ import SwiftData
 struct CardHistory {
     let entries: [StoredNotice]
     let hasMore: Bool
-    let month: MonthSummary
+    let month: PeriodTotals
 
     static func load(_ card: PersistentIdentifier, limit: Int, now: Date, calendar: Calendar,
                      in context: ModelContext) throws -> CardHistory {

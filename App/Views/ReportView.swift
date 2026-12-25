@@ -52,29 +52,11 @@ struct ReportView: View {
             currentStart: currentStart,
             calendar: calendar
         )
-        let isRunningPeriod = effectiveStart == currentStart
-        let ledgerItems = snapshots.map(\.ledgerItem)
-        let report = Report.make(ledgerItems, period: period, start: effectiveStart, calendar: calendar)
-        let chartBuckets: [ReportBucket] = period == .month
-            ? Report.dailyBuckets(ledgerItems, month: effectiveStart, calendar: calendar)
-            : report.buckets
-        let hasCountedItems = snapshots.contains {
-            $0.isCounted && $0.receivedAt >= report.start && $0.receivedAt < report.end
-        }
+        let report = PeriodFigures(snapshots.map(\.ledgerItem), period: period, start: effectiveStart, calendar: calendar)
         let snapshotsByID = Dictionary(uniqueKeysWithValues: snapshots.map { ($0.id, $0) })
-        let categoryRows = buildCategoryRows(
-            ledgerItems: ledgerItems,
-            from: report.start,
-            to: report.end
-        )
+        let categoryRows = buildCategoryRows(report.categories)
         let periodTitle = LedgerFormat.periodTitle(effectiveStart, period: period, calendar: calendar)
-        let topExpenses = Report.largestOutgoing(
-            ledgerItems,
-            from: report.start,
-            to: report.end,
-            limit: 5
-        ).compactMap { snapshotsByID[$0] }
-        let previousStart = Report.shift(effectiveStart, by: -1, period: period, calendar: calendar)
+        let topExpenses = report.largestOutgoing(limit: 5).compactMap { snapshotsByID[$0] }
         let currentMonthStart = Report.start(of: .month, containing: referenceNow, calendar: calendar)
         let earliestMonthStart = oldestDate.map {
             min(Report.start(of: .month, containing: $0, calendar: calendar), currentMonthStart)
@@ -114,37 +96,31 @@ struct ReportView: View {
                                 }
                             )
 
-                            heroSpendingSummary(
-                                report: report,
-                                effectiveStart: effectiveStart,
-                                previousStart: previousStart,
-                                isRunningPeriod: isRunningPeriod,
-                                calendar: calendar
-                            )
+                            heroSpendingSummary(report: report, calendar: calendar)
                         }
 
-                        if hasCountedItems {
+                        if report.totals.hasCountedItems {
                             VStack(alignment: .leading, spacing: 14) {
                                 ReportChartCard(
-                                    buckets: chartBuckets,
+                                    buckets: report.chartBuckets,
                                     period: period,
                                     calendar: calendar,
                                     chartKey: "\(period.rawValue)-\(effectiveStart.timeIntervalSinceReferenceDate)"
                                 )
 
                                 ReportFlowColumns(
-                                    incoming: report.incoming,
-                                    net: report.net
+                                    incoming: report.totals.incoming,
+                                    net: report.totals.net
                                 )
                             }
 
                             if !categoryRows.isEmpty {
                                 ReportCategoryCard(
                                     rows: categoryRows,
-                                    totalOutgoing: report.outgoing,
+                                    period: period,
+                                    hasRefunds: report.totals.refunds > 0,
                                     periodTitle: periodTitle,
-                                    start: report.start,
-                                    end: report.end
+                                    start: report.start
                                 )
                                 .id("report-category-card")
                                 .onAppear {
@@ -186,8 +162,8 @@ struct ReportView: View {
                         }
 
                         if let footer = LedgerFormat.exclusionFooter(
-                            reviewCount: report.reviewCount,
-                            duplicateCount: report.duplicateCount
+                            reviewCount: report.totals.reviewCount,
+                            duplicateCount: report.totals.duplicateCount
                         ) {
                             Text(footer)
                                 .font(AppFont.label)
@@ -265,30 +241,31 @@ struct ReportView: View {
     }
 
     private func heroSpendingSummary(
-        report: CashFlowReport,
-        effectiveStart: Date,
-        previousStart: Date,
-        isRunningPeriod: Bool,
+        report: PeriodFigures<PersistentIdentifier>,
         calendar: Calendar
     ) -> some View {
-        let outgoingText = LedgerFormat.displayAmount(report.outgoing)
+        let outgoingText = LedgerFormat.displayAmount(report.totals.outgoing)
         return VStack(alignment: .leading, spacing: 4) {
             AmountText(value: outgoingText, smallerCurrency: true)
                 .font(AppFont.hero)
                 .foregroundStyle(.primary)
                 .contentTransition(reduceMotion ? .identity : .numericText())
-                .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: report.outgoing)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: report.totals.outgoing)
                 .accessibilityLabel("Tiền ra, \(LedgerFormat.spoken(outgoingText))")
 
-            if let previousOutgoing = report.previousOutgoing {
+            if report.totals.refunds > 0 {
+                let refund = "Đã trừ hoàn tiền \(LedgerFormat.displayAmount(report.totals.refunds))"
+                Text(verbatim: refund)
+                    .font(AppFont.label)
+                    .monospacedDigit()
+                    .foregroundStyle(LedgerColors.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(LedgerFormat.spoken(refund))
+            }
+
+            if let figures = report.comparison(asOf: referenceNow) {
                 let comparison = LedgerFormat.spendingComparison(
-                    outgoing: report.outgoing,
-                    previousOutgoing: previousOutgoing,
-                    previousStart: previousStart,
-                    currentStart: effectiveStart,
-                    period: period,
-                    isRunningPeriod: isRunningPeriod,
-                    calendar: calendar
+                    figures, currentStart: report.start, period: period, calendar: calendar
                 )
                 Text(verbatim: comparison)
                     .font(AppFont.label)
@@ -296,7 +273,7 @@ struct ReportView: View {
                     .foregroundStyle(LedgerColors.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel(LedgerFormat.spoken(comparison))
-            } else {
+            } else if report.totals.refunds == 0 {
                 Text("Đã chi")
                     .font(AppFont.label)
                     .foregroundStyle(LedgerColors.secondaryText)
@@ -383,9 +360,7 @@ struct ReportView: View {
     }
 
     private func buildCategoryRows(
-        ledgerItems: [LedgerItem<PersistentIdentifier>],
-        from start: Date,
-        to end: Date
+        _ totals: [CategoryTotal<PersistentIdentifier>]
     ) -> [ReportCategoryRow] {
         var lookup: [String: SpendingCategory] = Dictionary(
             uniqueKeysWithValues: Categories.builtIn.map { ($0.id, $0) }
@@ -394,7 +369,7 @@ struct ReportView: View {
             lookup[category.id] = category
         }
 
-        let mapped = Report.outgoingByCategory(ledgerItems, from: start, to: end).map { total -> ReportCategoryRow in
+        let mapped = totals.map { total -> ReportCategoryRow in
             if let id = total.categoryID, let category = lookup[id] {
                 return ReportCategoryRow(
                     categoryID: id,
@@ -416,7 +391,7 @@ struct ReportView: View {
                 )
             }
             return ReportCategoryRow(
-                categoryID: nil,
+                categoryID: total.categoryID,
                 name: "Chưa phân loại",
                 symbol: "ellipsis",
                 amount: total.amount,

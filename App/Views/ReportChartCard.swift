@@ -208,9 +208,7 @@ struct ReportChartCard: View {
         case .quarter, .year:
             title = "Tháng \(calendar.component(.month, from: bucket.start))"
         }
-        let amount = LedgerFormat.hidesAmounts
-            ? LedgerFormat.maskedAmountSpoken
-            : LedgerFormat.unsignedAmount(bucket.outgoing)
+        let amount = LedgerFormat.spoken(LedgerFormat.displayAmount(bucket.outgoing))
         return "\(title), tiền ra \(amount)"
     }
 }

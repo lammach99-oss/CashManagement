@@ -16,21 +16,24 @@ final class EntryTests: XCTestCase {
                      item(5, nil, date: end), item(6, nil, date: start.addingTimeInterval(-1)),
                      item(7, nil, direction: .incoming), item(8, nil, review: true),
                      item(9, nil, duplicate: true), item(10, "ignored", nil)]
-        let rows = Report.outgoingByCategory(items, from: start, to: end)
+        func figures(_ rows: [LedgerItem<Int>]) -> PeriodFigures<Int> {
+            PeriodFigures(rows, period: .month, start: start, calendar: calendar)
+        }
+        let report = figures(items)
+        let rows = report.categories
         XCTAssertEqual(rows.map(\.categoryID), ["di-lai", "own", nil])
         XCTAssertEqual(rows.map(\.amount), [4, 2, 1])
         XCTAssertEqual(rows.map(\.percent), [57, 29, 14])
-        let report = Report.make(items, period: .month, start: start, calendar: calendar)
-        XCTAssertEqual(rows.map(\.amount).reduce(0, +), report.outgoing)
+        XCTAssertEqual(rows.map(\.amount).reduce(0, +), report.totals.outgoing)
         let equal = [item(1, "b"), item(2, "a"), item(3, "c")]
-        let tied = Report.outgoingByCategory(equal, from: start, to: end)
+        let tied = figures(equal).categories
         XCTAssertEqual(tied.map(\.categoryID), ["a", "b", "c"])
         XCTAssertEqual(tied.map(\.percent), [34, 33, 33])
         let huge = [item(1, "a", .max), item(2, nil)]
-        let capped = Report.outgoingByCategory(huge, from: start, to: end)
+        let capped = figures(huge).categories
         XCTAssertEqual(capped.map(\.amount).reduce(0, +), Int64.max)
         XCTAssertEqual(capped.map(\.percent).reduce(0, +), 100)
-        XCTAssertTrue(Report.outgoingByCategory(items, from: end, to: end).isEmpty)
+        XCTAssertTrue(figures([item(11, nil, date: end)]).categories.isEmpty)
     }
 
     func testBuiltInCategoriesHaveStableDistinctIDs() {

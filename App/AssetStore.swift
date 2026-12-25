@@ -105,7 +105,7 @@ enum AssetStore {
         })
     }
 
-    static func monthSummary(now: Date, calendar: Calendar, in context: ModelContext) throws -> MonthSummary {
+    static func monthSummary(now: Date, calendar: Calendar, in context: ModelContext) throws -> PeriodTotals {
         let month = Ledger.month(of: now, calendar: calendar)
         let end = calendar.dateInterval(of: .month, for: now)?.end ?? Date.distantFuture
         let notices = try context.fetch(FetchDescriptor<StoredNotice>(predicate: #Predicate {

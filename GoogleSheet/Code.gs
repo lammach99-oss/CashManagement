@@ -374,13 +374,26 @@ function writeReport_(sheet, rows, zone) {
     if (status !== 'Đã tính' || !(date instanceof Date)) continue;
     const key = Utilities.formatDate(date, zone, 'yyyy-MM');
     const year = key.slice(0, 4);
-    add(months, key, incoming, outgoing);
-    add(quarters, year + '-Q' + Math.ceil(Number(key.slice(5)) / 3), incoming, outgoing);
-    add(years, year, incoming, outgoing);
+    const refund = typeof incoming === 'number' && cellValue_(category) === 'Hoàn tiền';
+    const income = refund ? 0 : incoming;
+    const spending = refund ? -incoming : outgoing;
+    add(months, key, income, spending);
+    add(quarters, year + '-Q' + Math.ceil(Number(key.slice(5)) / 3), income, spending);
+    add(years, year, income, spending);
     if (typeof outgoing === 'number' && year === current.slice(0, 4)) {
       const name = cellValue_(category) || 'Chưa phân loại';
       add(byYear, name, null, outgoing);
       if (key === current) add(byMonth, name, null, outgoing);
+    }
+  }
+
+  // Chỉ chuyển phần hoàn vượt số đã chi sang tiền vào sau khi cộng đủ cả kỳ.
+  for (const table of [months, quarters, years]) {
+    for (const pair of table.values()) {
+      if (pair[1] < 0) {
+        pair[0] -= pair[1];
+        pair[1] = 0;
+      }
     }
   }
 

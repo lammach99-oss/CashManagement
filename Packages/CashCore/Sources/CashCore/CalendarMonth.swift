@@ -48,6 +48,7 @@ public struct CalendarDayCell: Equatable, Hashable, Identifiable {
 
 public struct MonthGrid: Equatable {
     public let monthStart: Date
+    public let summary: PeriodTotals
     public let weeks: [[CalendarDayCell]]
     public let defaultSelectedDay: Date
 
@@ -66,7 +67,7 @@ public struct MonthGrid: Equatable {
         calendar: Calendar
     ) -> MonthGrid {
         let monthStart = Ledger.month(of: month, calendar: calendar)
-        let monthEnd = calendar.date(byAdding: .month, value: 1, to: monthStart) ?? monthStart
+        let figures = PeriodFigures(items, period: .month, start: monthStart, calendar: calendar)
         let todayStart = calendar.startOfDay(for: now)
         let dayCount = calendar.range(of: .day, in: .month, for: monthStart)?.count ?? 28
 
@@ -75,21 +76,7 @@ public struct MonthGrid: Equatable {
         let trailing = (7 - ((leading + dayCount) % 7)) % 7
         let totalCells = leading + dayCount + trailing
 
-        var incomingByDay: [Date: Int64] = [:]
-        var outgoingByDay: [Date: Int64] = [:]
-        var countByDay: [Date: Int] = [:]
-
-        for item in items where item.date >= monthStart && item.date < monthEnd {
-            let dayStart = calendar.startOfDay(for: item.date)
-            countByDay[dayStart, default: 0] += 1
-            guard item.countsInTotals, let amount = item.amount, let direction = item.direction else { continue }
-            switch direction {
-            case .incoming:
-                incomingByDay[dayStart] = adding(incomingByDay[dayStart] ?? 0, amount)
-            case .outgoing:
-                outgoingByDay[dayStart] = adding(outgoingByDay[dayStart] ?? 0, amount)
-            }
-        }
+        let days = Dictionary(uniqueKeysWithValues: figures.chartBuckets.map { ($0.start, $0) })
 
         var cells: [CalendarDayCell] = []
         cells.reserveCapacity(totalCells)
@@ -104,6 +91,7 @@ public struct MonthGrid: Equatable {
             let isToday = dayDate == todayStart
             let isFuture = dayDate > todayStart
 
+            let bucket = days[dayDate]
             cells.append(CalendarDayCell(
                 date: dayDate,
                 day: dayNumber,
@@ -111,9 +99,9 @@ public struct MonthGrid: Equatable {
                 isSunday: isSunday,
                 isToday: isToday,
                 isFuture: isFuture,
-                incoming: isInMonth ? (incomingByDay[dayDate] ?? 0) : 0,
-                outgoing: isInMonth ? (outgoingByDay[dayDate] ?? 0) : 0,
-                itemCount: isInMonth ? (countByDay[dayDate] ?? 0) : 0
+                incoming: bucket?.incoming ?? 0,
+                outgoing: bucket?.outgoing ?? 0,
+                itemCount: bucket?.itemCount ?? 0
             ))
         }
 
@@ -136,13 +124,9 @@ public struct MonthGrid: Equatable {
 
         return MonthGrid(
             monthStart: monthStart,
+            summary: figures.totals,
             weeks: weeks,
             defaultSelectedDay: defaultSelectedDay
         )
-    }
-
-    private static func adding(_ total: Int64, _ amount: Int64) -> Int64 {
-        let (sum, overflow) = total.addingReportingOverflow(amount)
-        return overflow ? (amount < 0 ? .min : .max) : sum
     }
 }

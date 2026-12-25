@@ -25,6 +25,7 @@ struct NoticeSnapshot: Identifiable, Hashable {
     let cardName: String?
     let creditID: PersistentIdentifier?
     let creditName: String?
+    let creditKind: CreditKind?
     let transfer: Transfer?
 
     init(_ record: StoredNotice) {
@@ -49,6 +50,7 @@ struct NoticeSnapshot: Identifiable, Hashable {
         cardName = record.card?.name
         creditID = record.credit?.persistentModelID
         creditName = record.credit?.name
+        creditKind = record.credit?.kind
         transfer = record.transferKind.flatMap(Transfer.init(rawValue:))
     }
 
@@ -65,7 +67,7 @@ struct NoticeSnapshot: Identifiable, Hashable {
     }
 
     var isCounted: Bool {
-        !needsReview && !possibleDuplicate && isParsed && transfer == nil
+        ledgerItem.isCounted
     }
 
     var hidesUnrecognizedNotice: Bool {
@@ -118,7 +120,7 @@ struct NoticeSnapshot: Identifiable, Hashable {
             amount: amount,
             needsReview: needsReview,
             possibleDuplicate: possibleDuplicate,
-            categoryID: categoryID, transfer: transfer
+            categoryID: categoryID, transfer: transfer, creditKind: creditKind
         )
     }
 

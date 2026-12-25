@@ -282,30 +282,26 @@ enum LedgerFormat {
     }
 
     static func spendingComparison(
-        outgoing: Int64,
-        previousOutgoing: Int64,
-        previousStart: Date,
+        _ comparison: SpendingComparison,
         currentStart: Date,
         period: ReportPeriod,
-        isRunningPeriod: Bool,
         calendar: Calendar
     ) -> String {
-        let previousName = previousPeriodName(
-            previousStart,
+        let name = previousPeriodName(
+            comparison.previousStart,
             relativeTo: currentStart,
             period: period,
             calendar: calendar
         )
-        let suffix = isRunningPeriod ? ", tính đến hôm nay." : "."
-        if outgoing > previousOutgoing {
-            let diff = outgoing - previousOutgoing
-            return "Chi nhiều hơn \(previousName) là \(displayAmount(diff))\(suffix)"
+        let previous = comparison.days.map { "\($0) ngày đầu \(name)" } ?? name
+        let difference = comparison.difference
+        if difference > 0 {
+            return "Chi nhiều hơn \(previous) là \(displayAmount(difference))."
         }
-        if outgoing < previousOutgoing {
-            let diff = previousOutgoing - outgoing
-            return "Chi ít hơn \(previousName) là \(displayAmount(diff))\(suffix)"
+        if difference < 0 {
+            return "Chi ít hơn \(previous) là \(displayAmount(-difference))."
         }
-        return "Chi bằng \(previousName)\(suffix)"
+        return "Chi bằng \(previous)."
     }
 
     private static func previousPeriodName(
@@ -354,8 +350,8 @@ enum LedgerFormat {
             let month = calendar.component(.month, from: bucket.start)
             title = "Tháng \(month)"
         }
-        let incomingText = hidesAmounts ? maskedAmountSpoken : unsignedAmount(bucket.incoming)
-        let outgoingText = hidesAmounts ? maskedAmountSpoken : unsignedAmount(bucket.outgoing)
+        let incomingText = spoken(displayAmount(bucket.incoming))
+        let outgoingText = spoken(displayAmount(bucket.outgoing))
         return "\(title), tiền vào \(incomingText), tiền ra \(outgoingText)"
     }
 

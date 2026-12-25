@@ -18,10 +18,20 @@ public struct LedgerItem<ID: Hashable> {
     public let transfer: Transfer?
     public var isTransfer: Bool { transfer != nil }
 
-    var countsInTotals: Bool { !needsReview && !possibleDuplicate && !isTransfer }
+    private let creditKind: CreditKind?
+
+    public var isCounted: Bool {
+        !needsReview && !possibleDuplicate && !isTransfer && amount != nil && direction != nil
+    }
+
+    public var isRefund: Bool {
+        isCounted && direction == .incoming
+            && (categoryID == "hoan-tien" || (categoryID == nil && creditKind == .card))
+    }
 
     public init(id: ID, date: Date, direction: Direction?, amount: Int64?, needsReview: Bool,
-                possibleDuplicate: Bool, categoryID: String? = nil, transfer: Transfer? = nil) {
+                possibleDuplicate: Bool, categoryID: String? = nil, transfer: Transfer? = nil,
+                creditKind: CreditKind? = nil) {
         self.id = id
         self.date = date
         self.direction = direction
@@ -30,19 +40,14 @@ public struct LedgerItem<ID: Hashable> {
         self.possibleDuplicate = possibleDuplicate
         self.categoryID = categoryID
         self.transfer = transfer
+        self.creditKind = creditKind
     }
-}
-
-public struct MonthSummary: Equatable {
-    public let incoming: Int64
-    public let outgoing: Int64
-    public let reviewCount: Int
-    public let duplicateCount: Int
 }
 
 public struct LedgerDay<ID: Hashable> {
     public let day: Date
     public let ids: [ID]
+    public let net: Int64?
 }
 
 public enum Ledger {
@@ -56,31 +61,17 @@ public enum Ledger {
         return starts.sorted(by: >)
     }
 
-    public static func summary<ID>(_ items: [LedgerItem<ID>], month: Date, calendar: Calendar) -> MonthSummary {
-        var incoming: Int64 = 0
-        var outgoing: Int64 = 0
-        var reviews = 0
-        var duplicates = 0
-        for item in items where calendar.isDate(item.date, equalTo: month, toGranularity: .month) {
-            if item.needsReview { reviews += 1 }
-            if item.possibleDuplicate { duplicates += 1 }
-            guard item.countsInTotals, let direction = item.direction, let amount = item.amount else { continue }
-            switch direction {
-            case .incoming: incoming = adding(incoming, amount)
-            case .outgoing: outgoing = adding(outgoing, amount)
-            }
-        }
-        return MonthSummary(incoming: incoming, outgoing: outgoing, reviewCount: reviews, duplicateCount: duplicates)
-    }
-
-    private static func adding(_ total: Int64, _ amount: Int64) -> Int64 {
-        let (sum, overflow) = total.addingReportingOverflow(amount)
-        return overflow ? (amount < 0 ? .min : .max) : sum
+    public static func summary<ID>(_ items: [LedgerItem<ID>], month: Date, calendar: Calendar) -> PeriodTotals {
+        let start = self.month(of: month, calendar: calendar)
+        return PeriodFigures(items, period: .month, start: start, calendar: calendar).totals
     }
 
     public static func days<ID>(_ items: [LedgerItem<ID>], calendar: Calendar) -> [LedgerDay<ID>] {
         let newestFirst = items.sorted { $0.date > $1.date }
         let groups = Dictionary(grouping: newestFirst) { calendar.startOfDay(for: $0.date) }
-        return groups.sorted { $0.key > $1.key }.map { LedgerDay(day: $0.key, ids: $0.value.map(\.id)) }
+        return groups.sorted { $0.key > $1.key }.map { day, rows in
+            let totals = PeriodTotals(rows)
+            return LedgerDay(day: day, ids: rows.map(\.id), net: totals.hasCountedItems ? totals.net : nil)
+        }
     }
 }

@@ -40,6 +40,11 @@ final class CalendarMonthTests: XCTestCase {
         )
     }
 
+    private func dailyBuckets(_ items: [LedgerItem<Int>], month: Date, calendar: Calendar) -> [ReportBucket] {
+        let start = Ledger.month(of: month, calendar: calendar)
+        return PeriodFigures(items, period: .month, start: start, calendar: calendar).chartBuckets
+    }
+
     func testShortAmountFormattingAndBoundaries() {
         XCTAssertEqual(ShortAmount.format(0), "0")
         XCTAssertEqual(ShortAmount.format(5), "5")
@@ -96,7 +101,7 @@ final class CalendarMonthTests: XCTestCase {
         XCTAssertTrue(grid.weeks[3][6].isFuture)
         XCTAssertFalse(grid.weeks[3][6].isSelectable)
         XCTAssertTrue(grid.cell(for: calendar.startOfDay(for: now))?.isToday == true)
-        XCTAssertEqual(Report.dailyBuckets([LedgerItem<Int>](), month: feb, calendar: calendar).count, 28)
+        XCTAssertEqual(dailyBuckets([LedgerItem<Int>](), month: feb, calendar: calendar).count, 28)
     }
 
     func testLeapYearFebruary2024() {
@@ -117,7 +122,7 @@ final class CalendarMonthTests: XCTestCase {
         XCTAssertEqual(leapCell?.outgoing, 1_200_000)
         XCTAssertEqual(grid.defaultSelectedDay, calendar.startOfDay(for: leapDay))
 
-        let daily = Report.dailyBuckets(items, month: feb, calendar: calendar)
+        let daily = dailyBuckets(items, month: feb, calendar: calendar)
         XCTAssertEqual(daily.count, 29)
         XCTAssertEqual(daily[9].outgoing, 85_000)
         XCTAssertEqual(daily[28].outgoing, 1_200_000)
@@ -142,12 +147,12 @@ final class CalendarMonthTests: XCTestCase {
         // March 2026 (spring forward) and November 2026 (fall back) in America/New_York.
         let nyMarch = MonthGrid.make([LedgerItem<Int>](), month: date(2026, 3, 1, calendar: ny), now: date(2026, 4, 1, calendar: ny), calendar: ny)
         XCTAssertEqual(nyMarch.monthDays.map(\.day), Array(1...31))
-        let nyMarchDaily = Report.dailyBuckets([LedgerItem<Int>](), month: date(2026, 3, 1, calendar: ny), calendar: ny)
+        let nyMarchDaily = dailyBuckets([LedgerItem<Int>](), month: date(2026, 3, 1, calendar: ny), calendar: ny)
         XCTAssertEqual(nyMarchDaily.count, 31)
 
         let nyNovDays = MonthGrid.make([LedgerItem<Int>](), month: date(2026, 11, 1, calendar: ny), now: date(2026, 12, 1, calendar: ny), calendar: ny)
         XCTAssertEqual(nyNovDays.monthDays.map(\.day), Array(1...30))
-        let nyNovDaily = Report.dailyBuckets([LedgerItem<Int>](), month: date(2026, 11, 1, calendar: ny), calendar: ny)
+        let nyNovDaily = dailyBuckets([LedgerItem<Int>](), month: date(2026, 11, 1, calendar: ny), calendar: ny)
         XCTAssertEqual(nyNovDaily.count, 30)
     }
 
@@ -179,7 +184,7 @@ final class CalendarMonthTests: XCTestCase {
         XCTAssertEqual(cell10?.incoming, 50_000)
         XCTAssertEqual(cell10?.itemCount, 4)
 
-        let daily = Report.dailyBuckets(items, month: dec, calendar: calendar)
+        let daily = dailyBuckets(items, month: dec, calendar: calendar)
         XCTAssertEqual(daily[4].outgoing, Int64.max)
         XCTAssertEqual(daily[4].incoming, Int64.max)
         XCTAssertEqual(daily[9].outgoing, 0)
