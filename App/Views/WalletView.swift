@@ -4,16 +4,36 @@ import SwiftData
 import SwiftUI
 import UIKit
 
+enum WalletRoute: Hashable {
+    case goldTrades(GoldTradesRoute)
+    case transaction(NoticeSnapshot)
+}
+
 struct WalletView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .body) private var closedCardHeight: CGFloat = 122
+    @ScaledMetric(relativeTo: .body) private var stripStep: CGFloat = 56
+    @AccessibilityFocusState private var focusedCardID: PersistentIdentifier?
+
+    let reselectToken: Int
+    let onOpenReport: () -> Void
 
     @State private var assets: [AssetSnapshot] = []
-    @State private var navigationPath: [GoldTradesRoute] = []
+    @State private var navigationPath: [WalletRoute] = []
     @State private var monthSummary: MonthSummary?
+    @State private var creditTotals: CreditTotals?
+    @State private var hasCredits = false
     @State private var referenceNow = Date()
+    @State private var openedCardID: PersistentIdentifier?
+    @State private var detailVisible = false
+    @State private var openedScrollY: CGFloat = 0
+    @State private var scrollMetrics = WalletScrollMetrics(scrollY: 0, visibleHeight: 0)
+    @State private var stackOriginY: CGFloat = 0
+    @State private var dragOffset: CGFloat = 0
+    @State private var isDraggingCard = false
     @State private var sheetTarget: AmountSheetTarget?
     @State private var goldHistoryTarget: GoldHistorySheetTarget?
     @State private var showingSettings = false
@@ -25,6 +45,11 @@ struct WalletView: View {
     #if DEBUG
     @State private var didApplyDemoScreen = false
     #endif
+
+    init(reselectToken: Int = 0, onOpenReport: @escaping () -> Void = {}) {
+        self.reselectToken = reselectToken
+        self.onOpenReport = onOpenReport
+    }
 
     private var priceStore: PriceStore { PriceStore.shared }
     private var privacy: Privacy { Privacy.shared }
@@ -41,6 +66,30 @@ struct WalletView: View {
         LedgerFormat.calendar.component(.month, from: referenceNow)
     }
 
+    private var isCardOpen: Bool {
+        openedAsset != nil
+    }
+
+    private var openedAsset: AssetSnapshot? {
+        guard let openedCardID else { return nil }
+        return assets.first { $0.id == openedCardID }
+    }
+
+    private var openedCardHeight: CGFloat {
+        max(212, closedCardHeight + 90)
+    }
+
+    private var stackTotalHeight: CGFloat {
+        guard !assets.isEmpty else { return 0 }
+        return CGFloat(assets.count - 1) * stripStep + closedCardHeight
+    }
+
+    private var cardSpring: Animation {
+        reduceMotion
+            ? .easeInOut(duration: 0.22)
+            : .spring(duration: 0.45, bounce: 0.0)
+    }
+
     private var hasError: Binding<Bool> {
         Binding(
             get: { errorMessage != nil },
@@ -50,34 +99,58 @@ struct WalletView: View {
 
     var body: some View {
         NavigationStack(path: $navigationPath) {
-            walletScroll
+            walletContent
                 .background(LedgerColors.canvas.ignoresSafeArea())
                 .navigationTitle("Tài sản")
                 .navigationBarTitleDisplayMode(.large)
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarTrailing) {
-                        Button {
-                            #if DEBUG
-                            if DemoScreen.current != nil { return }
-                            #endif
-                            privacy.hidesAmounts.toggle()
-                        } label: {
-                            Image(systemName: LedgerFormat.hidesAmounts ? "eye.slash" : "eye")
-                                .symbolVariant(.none)
-                        }
-                        .accessibilityLabel(LedgerFormat.hidesAmounts ? "Hiện số tiền" : "Che số tiền")
+                        if isCardOpen {
+                            Button("Xong") {
+                                closeCard()
+                            }
+                            .fontWeight(.semibold)
+                        } else {
+                            Button {
+                                #if DEBUG
+                                if DemoScreen.current != nil { return }
+                                #endif
+                                privacy.hidesAmounts.toggle()
+                            } label: {
+                                Image(systemName: LedgerFormat.hidesAmounts ? "eye.slash" : "eye")
+                                    .symbolVariant(.none)
+                            }
+                            .accessibilityLabel(LedgerFormat.hidesAmounts ? "Hiện số tiền" : "Che số tiền")
 
-                        Button {
-                            showingSettings = true
-                        } label: {
-                            Image(systemName: "gearshape")
-                                .symbolVariant(.none)
+                            Button {
+                                showingSettings = true
+                            } label: {
+                                Image(systemName: "gearshape")
+                                    .symbolVariant(.none)
+                            }
+                            .accessibilityLabel("Cài đặt")
                         }
-                        .accessibilityLabel("Cài đặt")
                     }
                 }
-                .navigationDestination(for: GoldTradesRoute.self) { route in
-                    GoldTradesView(autoOpenNewForm: route.autoOpenForm)
+                .navigationDestination(for: WalletRoute.self) { route in
+                    switch route {
+                    case .goldTrades(let goldRoute):
+                        GoldTradesView(autoOpenNewForm: goldRoute.autoOpenForm)
+                    case .transaction(let initial):
+                        TransactionDetailView(
+                            initialSnapshot: initial,
+                            latestSnapshot: (try? NoticeSnapshotQueries.fetchRecord(id: initial.id, in: context)).map(NoticeSnapshot.init),
+                            calendar: LedgerFormat.calendar,
+                            onReprocess: { id in
+                                try NoticeSnapshotQueries.reprocess(id: id, in: context)
+                                reload(animate: true)
+                            },
+                            onDelete: { id in
+                                try NoticeSnapshotQueries.delete(id: id, in: context)
+                                reload(animate: true)
+                            }
+                        )
+                    }
                 }
                 .alert("Thêm thẻ", isPresented: $showingAddAlert) {
                     TextField("Tên thẻ", text: $newAssetName)
@@ -123,6 +196,14 @@ struct WalletView: View {
         .task {
             await refreshPrices(force: false)
         }
+        .onChange(of: reselectToken) { _, _ in
+            if !navigationPath.isEmpty {
+                navigationPath.removeAll()
+            }
+            if openedCardID != nil {
+                closeCard()
+            }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 reload(animate: false)
@@ -142,6 +223,9 @@ struct WalletView: View {
         .onReceive(NotificationCenter.default.publisher(for: NoticeStore.didChange)) { _ in
             reload(animate: true)
         }
+        .onReceive(NotificationCenter.default.publisher(for: CreditStore.didChange)) { _ in
+            reload(animate: true)
+        }
         .onReceive(Publishers.Merge3(
             NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange),
             NotificationCenter.default.publisher(for: .NSCalendarDayChanged),
@@ -152,43 +236,300 @@ struct WalletView: View {
         }
     }
 
-    private var walletScroll: some View {
+    @ViewBuilder
+    private var walletContent: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            accessibilityWalletScroll
+        } else {
+            standardWalletScroll
+        }
+    }
+
+    private var accessibilityWalletScroll: some View {
         let calendar = LedgerFormat.calendar
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                summaryHeader
+                if let opened = openedAsset,
+                   let openedIndex = assets.firstIndex(where: { $0.id == opened.id }) {
+                    WalletCardView(
+                        asset: opened,
+                        index: openedIndex,
+                        isStacked: false,
+                        isExpanded: true,
+                        referenceNow: referenceNow,
+                        calendar: calendar
+                    ) {
+                        closeCard()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
+                    .accessibilityFocused($focusedCardID, equals: opened.id)
 
-                if let priceError = priceStore.lastError {
-                    priceErrorRow(priceError)
-                        .padding(.top, 10)
+                    WalletCardDetail(
+                        asset: opened,
+                        referenceNow: referenceNow,
+                        embedsScrollView: false,
+                        onEditAmount: {
+                            sheetTarget = AmountSheetTarget(asset: opened)
+                        },
+                        onRefreshPrices: {
+                            await refreshPrices(force: true)
+                        },
+                        onMissingCard: {
+                            closeCard(animated: false)
+                        }
+                    )
+                    .padding(.top, 16)
+                } else {
+                    overviewHeader
+                        .padding(.horizontal, 20)
+
+                    if let priceError = priceStore.lastError {
+                        priceErrorRow(priceError)
+                            .padding(.horizontal, 20)
+                            .padding(.top, 10)
+                    }
+
+                    VStack(spacing: 12) {
+                        ForEach(Array(assets.enumerated()), id: \.element.id) { index, asset in
+                            WalletCardView(
+                                asset: asset,
+                                index: index,
+                                isStacked: false,
+                                isExpanded: false,
+                                referenceNow: referenceNow,
+                                calendar: calendar
+                            ) {
+                                openCard(asset)
+                            }
+                            .accessibilityFocused($focusedCardID, equals: asset.id)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 20)
+
+                    walletBottomActions
+                        .padding(.horizontal, 16)
+                        .padding(.top, 16)
                 }
-
-                cardsSection(calendar: calendar)
-                    .padding(.top, 20)
-
-                Rectangle()
-                    .fill(LedgerColors.separator)
-                    .frame(height: 0.5)
-                    .padding(.top, 20)
-
-                bottomActions
-                    .padding(.top, 8)
             }
-            .padding(.horizontal, 20)
             .padding(.top, 4)
             .padding(.bottom, 24)
         }
         .refreshable {
             await refreshPrices(force: true)
         }
+        .accessibilityAction(.escape) {
+            if isCardOpen {
+                closeCard()
+            }
+        }
     }
 
-    private var summaryHeader: some View {
-        let outgoing = monthSummary?.outgoing ?? 0
-        let incoming = monthSummary?.incoming ?? 0
-        let totalText = LedgerFormat.displayAmount(totalAmount)
+    private var standardWalletScroll: some View {
+        let calendar = LedgerFormat.calendar
+        return GeometryReader { viewport in
+            let effectiveViewportHeight = scrollMetrics.visibleHeight > 0
+                ? scrollMetrics.visibleHeight
+                : viewport.size.height
+            let openedCardTopY = openedScrollY + 4
+            let detailOriginY = openedCardTopY + openedCardHeight + 16
+            let detailHeight = max(180, effectiveViewportHeight - (openedCardHeight + 20))
+            let dragDetailFade: Double = isCardOpen ? Double(max(0, 1 - max(0, dragOffset) / 160)) : 1
 
-        return VStack(alignment: .leading, spacing: 6) {
+            ScrollView {
+                ZStack(alignment: .topLeading) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        overviewHeader
+                            .padding(.horizontal, 20)
+                            .opacity(isCardOpen ? 0 : 1)
+                            .allowsHitTesting(!isCardOpen)
+
+                        if let priceError = priceStore.lastError {
+                            priceErrorRow(priceError)
+                                .padding(.horizontal, 20)
+                                .padding(.top, 10)
+                                .opacity(isCardOpen ? 0 : 1)
+                                .allowsHitTesting(!isCardOpen)
+                        }
+
+                        Color.clear
+                            .frame(height: stackTotalHeight)
+                            .onGeometryChange(for: CGFloat.self) { proxy in
+                                proxy.frame(in: .named("walletScroll")).minY
+                            } action: { _, newY in
+                                stackOriginY = newY
+                            }
+                            .padding(.top, 20)
+
+                        walletBottomActions
+                            .padding(.horizontal, 16)
+                            .padding(.top, 16)
+                            .opacity(isCardOpen ? 0 : 1)
+                            .allowsHitTesting(!isCardOpen)
+                    }
+                    .padding(.top, 4)
+                    .padding(.bottom, 24)
+                    .accessibilityHidden(isCardOpen)
+
+                    if let opened = openedAsset {
+                        WalletCardDetail(
+                            asset: opened,
+                            referenceNow: referenceNow,
+                            embedsScrollView: true,
+                            onEditAmount: {
+                                sheetTarget = AmountSheetTarget(asset: opened)
+                            },
+                            onRefreshPrices: {
+                                await refreshPrices(force: true)
+                            },
+                            onMissingCard: {
+                                closeCard(animated: false)
+                            }
+                        )
+                        .frame(height: detailHeight)
+                        .padding(.top, detailOriginY)
+                        .opacity(detailVisible ? dragDetailFade : 0)
+                        .offset(y: (detailVisible ? 0 : (reduceMotion ? 0 : 24)) + max(0, dragOffset) * 0.3)
+                        .allowsHitTesting(isCardOpen)
+                        .transition(.opacity)
+                        .zIndex(20)
+                    }
+
+                    ForEach(Array(assets.enumerated()), id: \.element.id) { index, asset in
+                        let isThisOpen = openedCardID == asset.id
+                        let yPosition = cardOffsetY(
+                            index: index,
+                            isThisOpen: isThisOpen,
+                            openedCardTopY: openedCardTopY,
+                            viewportHeight: effectiveViewportHeight
+                        )
+                        let settleOffset: CGFloat = (hasSettled || reduceMotion || isCardOpen) ? 0 : 8
+
+                        WalletCardView(
+                            asset: asset,
+                            index: index,
+                            isStacked: !isCardOpen,
+                            isExpanded: isThisOpen,
+                            referenceNow: referenceNow,
+                            calendar: calendar
+                        ) {
+                            guard !isDraggingCard else { return }
+                            if isThisOpen {
+                                closeCard()
+                            } else {
+                                openCard(asset)
+                            }
+                        }
+                        .frame(height: isThisOpen ? openedCardHeight : closedCardHeight)
+                        .padding(.horizontal, 16)
+                        .opacity(cardOpacity(isThisOpen: isThisOpen))
+                        .offset(y: yPosition + settleOffset + (isThisOpen ? dragOffset : 0))
+                        .animation(isCardOpen ? nil : settleAnimation(for: index), value: hasSettled)
+                        .allowsHitTesting(!isCardOpen || isThisOpen)
+                        .zIndex(isThisOpen ? 100 : Double(index))
+                        .simultaneousGesture(
+                            cardDragGesture,
+                            including: isThisOpen ? .all : .subviews
+                        )
+                        .accessibilityHidden(isCardOpen && !isThisOpen)
+                        .accessibilityFocused($focusedCardID, equals: asset.id)
+                    }
+                }
+                .frame(
+                    minWidth: viewport.size.width,
+                    minHeight: isCardOpen ? (openedScrollY + effectiveViewportHeight) : effectiveViewportHeight,
+                    alignment: .topLeading
+                )
+                .coordinateSpace(name: "walletScroll")
+            }
+            .scrollDisabled(isCardOpen)
+            .onScrollGeometryChange(for: WalletScrollMetrics.self) { geo in
+                WalletScrollMetrics(
+                    scrollY: max(0, geo.contentOffset.y + geo.contentInsets.top),
+                    visibleHeight: max(0, geo.containerSize.height - geo.contentInsets.top - geo.contentInsets.bottom)
+                )
+            } action: { _, newMetrics in
+                scrollMetrics = newMetrics
+            }
+            .refreshable {
+                guard !isCardOpen else { return }
+                await refreshPrices(force: true)
+            }
+            .accessibilityAction(.escape) {
+                if isCardOpen {
+                    closeCard()
+                }
+            }
+        }
+    }
+
+    private func cardOpacity(isThisOpen: Bool) -> Double {
+        if isCardOpen {
+            return isThisOpen ? 1 : 0
+        }
+        return hasSettled ? 1 : 0
+    }
+
+    private func cardOffsetY(
+        index: Int,
+        isThisOpen: Bool,
+        openedCardTopY: CGFloat,
+        viewportHeight: CGFloat
+    ) -> CGFloat {
+        let closedY = stackOriginY + CGFloat(index) * stripStep
+        guard isCardOpen else {
+            return closedY
+        }
+        if isThisOpen {
+            return openedCardTopY
+        }
+        if reduceMotion {
+            return closedY
+        }
+        let openIndex = assets.firstIndex { $0.id == openedCardID } ?? 0
+        let sinkOrder = index < openIndex ? index : max(0, index - 1)
+        return openedCardTopY + viewportHeight + 48 + CGFloat(sinkOrder) * 4
+    }
+
+    private var cardDragGesture: some Gesture {
+        DragGesture(minimumDistance: 12, coordinateSpace: .local)
+            .onChanged { value in
+                let dy = value.translation.height
+                let dx = value.translation.width
+                if !isDraggingCard {
+                    guard abs(dy) > abs(dx) else { return }
+                    isDraggingCard = true
+                }
+                if reduceMotion {
+                    dragOffset = max(0, dy * 0.25)
+                } else {
+                    dragOffset = dy >= 0 ? dy : dy * 0.18
+                }
+            }
+            .onEnded { value in
+                let wasDragging = isDraggingCard
+                let dy = value.translation.height
+                let predicted = value.predictedEndTranslation.height
+                if wasDragging && (dy > 88 || predicted > 220) {
+                    closeCard()
+                } else {
+                    withAnimation(cardSpring) {
+                        dragOffset = 0
+                    }
+                }
+                Task { @MainActor in
+                    isDraggingCard = false
+                }
+            }
+    }
+
+    private var overviewHeader: some View {
+        let totalText = LedgerFormat.displayAmount(totalAmount)
+        let incoming = monthSummary?.incoming ?? 0
+        let outgoing = monthSummary?.outgoing ?? 0
+
+        return VStack(alignment: .leading, spacing: 0) {
             AmountText(value: totalText, smallerCurrency: true)
                 .font(AppFont.hero)
                 .foregroundStyle(.primary)
@@ -196,24 +537,64 @@ struct WalletView: View {
                 .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: totalAmount)
                 .accessibilityLabel("Tổng tài sản, \(LedgerFormat.spoken(totalText))")
 
-            if hasAnyEntered {
-                let line = "Tháng \(monthNumber) ra \(LedgerFormat.displayPlainAmount(outgoing)), vào \(LedgerFormat.displayPlainAmount(incoming))"
-                Text(verbatim: line)
-                    .font(AppFont.label)
-                    .monospacedDigit()
-                    .foregroundStyle(LedgerColors.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel(LedgerFormat.spoken(
-                        "Tháng \(monthNumber), tiền ra \(LedgerFormat.displayAmount(outgoing)), tiền vào \(LedgerFormat.displayAmount(incoming))"
-                    ))
-            } else {
+            if hasCredits, let creditTotals {
+                netAfterDebtLine(net: creditTotals.net)
+                    .padding(.top, 6)
+            }
+
+            if !hasAnyEntered {
                 Text("Chạm vào một thẻ để nhập số tiền.")
                     .font(AppFont.label)
                     .foregroundStyle(LedgerColors.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
             }
+
+            MonthOverviewButton(
+                monthNumber: monthNumber,
+                incoming: incoming,
+                outgoing: outgoing,
+                action: onOpenReport
+            )
+            .padding(.top, 16)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func netAfterDebtLine(net: Int64) -> some View {
+        let plainNet = LedgerFormat.netPlainAmount(net)
+        let spokenNet = LedgerFormat.spoken("Sau khi trừ nợ \(LedgerFormat.balanceAmount(net))")
+
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Sau khi trừ nợ")
+                        .font(AppFont.table)
+                        .foregroundStyle(LedgerColors.secondaryText)
+                    Text(verbatim: plainNet)
+                        .font(AppFont.tableStrong)
+                        .monospacedDigit()
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                }
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("Sau khi trừ nợ")
+                        .font(AppFont.table)
+                        .foregroundStyle(LedgerColors.secondaryText)
+                    Text(verbatim: plainNet)
+                        .font(AppFont.tableStrong)
+                        .monospacedDigit()
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spokenNet)
     }
 
     private func priceErrorRow(_ message: String) -> some View {
@@ -231,87 +612,88 @@ struct WalletView: View {
         .accessibilityElement(children: .combine)
     }
 
-    @ViewBuilder
-    private func cardsSection(calendar: Calendar) -> some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(spacing: 12) {
-                ForEach(Array(assets.enumerated()), id: \.element.id) { index, asset in
-                    WalletCardButton(
-                        asset: asset,
-                        index: index,
-                        isStacked: false,
-                        referenceNow: referenceNow,
-                        calendar: calendar
-                    ) {
-                        sheetTarget = AmountSheetTarget(asset: asset)
-                    }
-                    .opacity(hasSettled ? 1 : 0)
-                    .offset(y: (hasSettled || reduceMotion) ? 0 : 8)
-                    .animation(settleAnimation(for: index), value: hasSettled)
+    private var walletBottomActions: some View {
+        SecondaryButtonPair(
+            leading: .init(
+                title: "Giá vàng",
+                symbol: "chart.line.uptrend.xyaxis",
+                action: {
+                    goldHistoryTarget = GoldHistorySheetTarget(kind: .sjc)
                 }
+            ),
+            trailing: .init(
+                title: "Thêm thẻ",
+                symbol: "plus",
+                action: {
+                    newAssetName = ""
+                    showingAddAlert = true
+                }
+            )
+        )
+    }
+
+    private func openCard(_ asset: AssetSnapshot, animated: Bool = true) {
+        openedScrollY = scrollMetrics.scrollY
+        dragOffset = 0
+        if !animated || reduceMotion {
+            if animated {
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    openedCardID = asset.id
+                    detailVisible = true
+                }
+            } else {
+                openedCardID = asset.id
+                detailVisible = true
             }
         } else {
-            VStack(spacing: -WalletCardButton.skirtHeight) {
-                ForEach(Array(assets.enumerated()), id: \.element.id) { index, asset in
-                    WalletCardButton(
-                        asset: asset,
-                        index: index,
-                        isStacked: true,
-                        referenceNow: referenceNow,
-                        calendar: calendar
-                    ) {
-                        sheetTarget = AmountSheetTarget(asset: asset)
-                    }
-                    .opacity(hasSettled ? 1 : 0)
-                    .offset(y: (hasSettled || reduceMotion) ? 0 : 8)
-                    .animation(settleAnimation(for: index), value: hasSettled)
-                    .zIndex(Double(index))
+            detailVisible = false
+            withAnimation(cardSpring) {
+                openedCardID = asset.id
+            }
+            withAnimation(cardSpring.delay(0.10)) {
+                if openedCardID == asset.id {
+                    detailVisible = true
                 }
+            }
+        }
+        let targetID = asset.id
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(140))
+            if openedCardID == targetID {
+                focusedCardID = targetID
             }
         }
     }
 
-    @ViewBuilder
-    private var bottomActions: some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 4) {
-                plainActionButton(symbol: "chart.line.uptrend.xyaxis", title: "Giá vàng") {
-                    goldHistoryTarget = GoldHistorySheetTarget(kind: .sjc)
-                }
-                plainActionButton(symbol: "plus", title: "Thêm thẻ") {
-                    newAssetName = ""
-                    showingAddAlert = true
-                }
+    private func closeCard(animated: Bool = true) {
+        let previousID = openedCardID
+        if !animated {
+            detailVisible = false
+            openedCardID = nil
+            dragOffset = 0
+        } else if reduceMotion {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                detailVisible = false
+                openedCardID = nil
+                dragOffset = 0
             }
         } else {
-            HStack(spacing: 28) {
-                plainActionButton(symbol: "chart.line.uptrend.xyaxis", title: "Giá vàng") {
-                    goldHistoryTarget = GoldHistorySheetTarget(kind: .sjc)
-                }
-                plainActionButton(symbol: "plus", title: "Thêm thẻ") {
-                    newAssetName = ""
-                    showingAddAlert = true
-                }
-                Spacer(minLength: 0)
+            withAnimation(.easeOut(duration: 0.16)) {
+                detailVisible = false
+            }
+            withAnimation(cardSpring) {
+                openedCardID = nil
+                dragOffset = 0
             }
         }
-    }
-
-    private func plainActionButton(symbol: String, title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: symbol)
-                    .symbolVariant(.none)
-                    .font(AppFont.rowTitle)
-                    .accessibilityHidden(true)
-                Text(title)
-                    .font(AppFont.rowTitle)
+        if let previousID {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(180))
+                if openedCardID == nil {
+                    focusedCardID = previousID
+                }
             }
-            .foregroundStyle(.primary)
-            .frame(minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
     }
 
     private func settleAnimation(for index: Int) -> Animation {
@@ -334,15 +716,29 @@ struct WalletView: View {
         do {
             let loadedAssets = try AssetStore.load(in: context)
             let loadedSummary = try AssetStore.monthSummary(now: referenceNow, calendar: calendar, in: context)
-            let shouldAnimate = animate && !reduceMotion && loadedAssets != assets
-            if shouldAnimate {
-                withAnimation(.spring(duration: 0.35, bounce: 0.15)) {
-                    assets = loadedAssets
-                    monthSummary = loadedSummary
-                }
-            } else {
+            let creditCount = try context.fetchCount(FetchDescriptor<StoredCredit>())
+            let loadedCreditTotals: CreditTotals? = creditCount > 0 ? try CreditStore.totals(in: context) : nil
+            let openStillExists = openedCardID.map { id in loadedAssets.contains { $0.id == id } } ?? true
+
+            let applyState = {
                 assets = loadedAssets
                 monthSummary = loadedSummary
+                hasCredits = creditCount > 0
+                creditTotals = loadedCreditTotals
+                if !openStillExists {
+                    openedCardID = nil
+                    detailVisible = false
+                    dragOffset = 0
+                }
+            }
+
+            let shouldAnimate = animate && !reduceMotion && loadedAssets != assets && !isCardOpen
+            if shouldAnimate {
+                withAnimation(.spring(duration: 0.35, bounce: 0.15)) {
+                    applyState()
+                }
+            } else {
+                applyState()
             }
         } catch {
             presentError(error.localizedDescription)
@@ -390,6 +786,9 @@ struct WalletView: View {
     @MainActor
     private func deleteAsset(id: PersistentIdentifier) throws {
         try AssetStore.delete(id: id, in: context)
+        if openedCardID == id {
+            closeCard(animated: false)
+        }
         reload(animate: true)
     }
 
@@ -447,9 +846,25 @@ struct WalletView: View {
         case .goldRing:
             goldHistoryTarget = GoldHistorySheetTarget(kind: .ring)
         case .goldTrades:
-            navigationPath = [GoldTradesRoute(autoOpenForm: false)]
+            navigationPath = [.goldTrades(GoldTradesRoute(autoOpenForm: false))]
         case .goldTradeForm:
-            navigationPath = [GoldTradesRoute(autoOpenForm: true)]
+            navigationPath = [.goldTrades(GoldTradesRoute(autoOpenForm: true))]
+        case .cardOpen:
+            if let target = assets.first(where: { $0.isAutomatic }) ?? assets.first {
+                openCard(target, animated: false)
+            }
+        case .cardOpenGold:
+            let gold = assets.first(where: { $0.usesGoldTrades })
+                ?? assets.first(where: {
+                    $0.holdings.contains {
+                        if case .gold = $0 { return true }
+                        return false
+                    }
+                })
+                ?? assets.first(where: { $0.name == "Vàng" })
+            if let gold {
+                openCard(gold, animated: false)
+            }
         case .settings, .backup, .backupRestore:
             showingSettings = true
         default:
@@ -457,6 +872,11 @@ struct WalletView: View {
         }
     }
     #endif
+}
+
+private struct WalletScrollMetrics: Equatable {
+    var scrollY: CGFloat
+    var visibleHeight: CGFloat
 }
 
 private enum AssetRenameLookupError: LocalizedError {
@@ -467,26 +887,186 @@ private enum AssetRenameLookupError: LocalizedError {
     }
 }
 
-private struct WalletCardButton: View {
+private struct MonthOverviewButton: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    let monthNumber: Int
+    let incoming: Int64
+    let outgoing: Int64
+    let action: () -> Void
+
+    private var remaining: Int64 {
+        Int64(clamping: Int128(incoming) - Int128(outgoing))
+    }
+
+    private var hasActivity: Bool {
+        incoming > 0 || outgoing > 0
+    }
+
+    private var incomingText: String {
+        LedgerFormat.displayPlainAmount(incoming)
+    }
+
+    private var outgoingText: String {
+        LedgerFormat.displayPlainAmount(outgoing)
+    }
+
+    private var remainingText: String {
+        LedgerFormat.netPlainAmount(remaining)
+    }
+
+    private var incomingColor: Color {
+        incoming > 0 ? LedgerColors.moneyIn : LedgerColors.secondaryText
+    }
+
+    private var outgoingColor: Color {
+        outgoing > 0 ? LedgerColors.moneyOut : LedgerColors.secondaryText
+    }
+
+    private var remainingColor: Color {
+        guard hasActivity else { return LedgerColors.secondaryText }
+        return remaining < 0 ? LedgerColors.moneyOut : .primary
+    }
+
+    private var voiceOverSentence: String {
+        let sentence = "Tháng \(monthNumber), thu nhập \(LedgerFormat.displayAmount(incoming)), chi tiêu \(LedgerFormat.displayAmount(outgoing)), còn lại \(LedgerFormat.balanceAmount(remaining))."
+        return LedgerFormat.spoken(sentence)
+    }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 8) {
+                    Text(verbatim: "Tháng \(monthNumber)")
+                        .font(AppFont.strong)
+                        .foregroundStyle(.primary)
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(AppFont.caption.weight(.semibold))
+                        .foregroundStyle(LedgerColors.secondaryText)
+                        .accessibilityHidden(true)
+                }
+
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 8) {
+                        accessibilityRow(label: "Thu nhập", value: incomingText, color: incomingColor)
+                        Rectangle()
+                            .fill(LedgerColors.separator)
+                            .frame(height: 0.5)
+                        accessibilityRow(label: "Chi tiêu", value: outgoingText, color: outgoingColor)
+                        Rectangle()
+                            .fill(LedgerColors.separator)
+                            .frame(height: 0.5)
+                        accessibilityRow(label: "Còn lại", value: remainingText, color: remainingColor)
+                    }
+                } else {
+                    HStack(alignment: .top, spacing: 0) {
+                        metricColumn(label: "Thu nhập", value: incomingText, color: incomingColor)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.trailing, 10)
+
+                        Rectangle()
+                            .fill(LedgerColors.separator)
+                            .frame(width: 0.5)
+
+                        metricColumn(label: "Chi tiêu", value: outgoingText, color: outgoingColor)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 12)
+
+                        Rectangle()
+                            .fill(LedgerColors.separator)
+                            .frame(width: 0.5)
+
+                        metricColumn(label: "Còn lại", value: remainingText, color: remainingColor)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.leading, 12)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(TactilePressStyle(pressedScale: 0.99, pressedOpacity: 0.8))
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(voiceOverSentence)
+        .accessibilityHint("Mở Báo cáo")
+    }
+
+    private func metricColumn(label: String, value: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label)
+                .font(AppFont.label)
+                .foregroundStyle(LedgerColors.secondaryText)
+                .lineLimit(1)
+            Text(verbatim: value)
+                .font(AppFont.strong)
+                .monospacedDigit()
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.55)
+        }
+    }
+
+    private func accessibilityRow(label: String, value: String, color: Color) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(label)
+                .font(AppFont.label)
+                .foregroundStyle(LedgerColors.secondaryText)
+            Spacer(minLength: 8)
+            Text(verbatim: value)
+                .font(AppFont.strong)
+                .monospacedDigit()
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+        }
+    }
+}
+
+private struct WalletCardView: View {
     static let cornerRadius: CGFloat = 14
-    static let headerMinHeight: CGFloat = 60
-    static let skirtHeight: CGFloat = 56
 
     private static let coinSymbols: [String: String] = Dictionary(
         uniqueKeysWithValues: Coins.all.map { ($0.id, $0.symbol) }
     )
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     let asset: AssetSnapshot
     let index: Int
     let isStacked: Bool
+    let isExpanded: Bool
     let referenceNow: Date
     let calendar: Calendar
     let action: () -> Void
 
+    private var expandedAmountScale: CGFloat {
+        switch dynamicTypeSize {
+        case .xSmall, .small, .medium, .large:
+            return 1.65
+        case .xLarge:
+            return 1.5
+        case .xxLarge:
+            return 1.38
+        case .xxxLarge:
+            return 1.25
+        default:
+            return 1.0
+        }
+    }
+
     var body: some View {
         Button(action: action) {
             cardContent
-                .background(LedgerColors.note(asset.colorIndex))
+                .frame(maxWidth: .infinity, maxHeight: dynamicTypeSize.isAccessibilitySize ? nil : .infinity, alignment: .topLeading)
+                .background {
+                    ZStack {
+                        LedgerColors.note(asset.colorIndex)
+                        GuillochePattern(colorIndex: asset.colorIndex)
+                    }
+                }
                 .overlay {
                     RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
                         .strokeBorder(
@@ -508,54 +1088,23 @@ private struct WalletCardButton: View {
                 )
                 .contentShape(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
         }
-        .buttonStyle(TactilePressStyle(pressedScale: 0.985, pressedOpacity: 0.95))
+        .buttonStyle(TactilePressStyle(pressedScale: isExpanded ? 0.992 : 0.985, pressedOpacity: 0.96))
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(voiceOverLabel)
+        .accessibilityHint(isExpanded ? "Đóng thẻ" : "Mở thẻ")
     }
 
     @ViewBuilder
     private var cardContent: some View {
-        if isStacked {
-            VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text(verbatim: asset.name)
-                            .font(AppFont.strong)
-                            .foregroundStyle(LedgerColors.onNote)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                        trailingAmount
-                            .layoutPriority(1)
-                    }
-
-                    if let subtitle {
-                        Text(verbatim: subtitle)
-                            .font(AppFont.label)
-                            .monospacedDigit()
-                            .foregroundStyle(LedgerColors.onNote.opacity(0.92))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 12)
-                .padding(.bottom, 10)
-                .frame(minHeight: Self.headerMinHeight, alignment: .topLeading)
-
-                Color.clear
-                    .frame(height: Self.skirtHeight)
-            }
-        } else {
+        if dynamicTypeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 6) {
                 Text(verbatim: asset.name)
                     .font(AppFont.strong)
                     .foregroundStyle(LedgerColors.onNote)
                     .fixedSize(horizontal: false, vertical: true)
 
-                trailingAmount
+                trailingAmount(large: isExpanded)
 
                 if let subtitle {
                     Text(verbatim: subtitle)
@@ -568,23 +1117,69 @@ private struct WalletCardButton: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 18)
             .padding(.vertical, 16)
+        } else {
+            ZStack(alignment: .topLeading) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(verbatim: asset.name)
+                            .font(AppFont.strong)
+                            .foregroundStyle(LedgerColors.onNote)
+                            .lineLimit(isExpanded ? 2 : 1)
+                            .minimumScaleFactor(0.85)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        if !isExpanded {
+                            trailingAmount(large: false)
+                                .hidden()
+                                .layoutPriority(1)
+                        }
+                    }
+
+                    if let subtitle {
+                        Text(verbatim: subtitle)
+                            .font(AppFont.label)
+                            .monospacedDigit()
+                            .foregroundStyle(LedgerColors.onNote.opacity(0.92))
+                            .lineLimit(isExpanded ? 2 : 1)
+                            .truncationMode(.tail)
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 12)
+
+                trailingAmount(large: false)
+                    .scaleEffect(isExpanded ? expandedAmountScale : 1.0, anchor: .bottomTrailing)
+                    .frame(
+                        maxWidth: .infinity,
+                        maxHeight: .infinity,
+                        alignment: isExpanded ? .bottomTrailing : .topTrailing
+                    )
+                    .padding(.top, 12)
+                    .padding(.bottom, 18)
+                    .padding(.horizontal, 18)
+            }
         }
     }
 
     @ViewBuilder
-    private var trailingAmount: some View {
+    private func trailingAmount(large: Bool) -> some View {
         if asset.updatedAt != nil {
-            AmountText(value: LedgerFormat.displayPlainAmount(asset.amount))
-                .font(AppFont.cardAmount)
+            Text(verbatim: LedgerFormat.displayPlainAmount(asset.amount))
+                .font(large ? AppFont.hero : AppFont.cardAmount)
+                .monospacedDigit()
                 .foregroundStyle(LedgerColors.onNote)
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
         } else if !asset.holdings.isEmpty {
             Text("Chưa có giá")
                 .font(AppFont.labelMedium)
                 .foregroundStyle(LedgerColors.onNote)
+                .lineLimit(1)
         } else {
             Text("Chưa nhập")
                 .font(AppFont.labelMedium)
                 .foregroundStyle(LedgerColors.onNote)
+                .lineLimit(1)
         }
     }
 
