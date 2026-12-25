@@ -80,8 +80,9 @@ enum NoticeStore {
         let context = container.mainContext
         context.autosaveEnabled = false
         // Seed arrival times and merge old groups once, including existing manual matches.
-        var legacy = FetchDescriptor<StoredNotice>(predicate: #Predicate {
-            $0.processed && !$0.isManual && $0.reviewReason == nil && ($0.arrivedAt == nil || $0.repeatGroup == nil)
+        // A recount always sets both, so a missing group finds every older row.
+        var legacy = FetchDescriptor<StoredNotice>(predicate: #Predicate<StoredNotice> {
+            $0.processed && !$0.isManual && $0.reviewReason == nil && $0.repeatGroup == nil
         })
         legacy.fetchLimit = 1
         guard try context.fetch(legacy).first != nil else { return container }
