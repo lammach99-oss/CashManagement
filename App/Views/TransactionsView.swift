@@ -384,6 +384,9 @@ struct TransactionsView: View {
         .background(LedgerColors.canvas)
         .readableColumn()
         .clearsBottomBar()
+        .refreshable {
+            await DeviceSyncView.syncIfActive()
+        }
         .overlay {
             if isSearching && !hasActiveFilter && filteredSections.isEmpty {
                 ContentUnavailableView.search(text: query.text)

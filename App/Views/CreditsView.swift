@@ -197,6 +197,9 @@ struct CreditsView: View {
             }
             .readableColumn()
             .clearsBottomBar()
+            .refreshable {
+                await DeviceSyncView.syncIfActive()
+            }
             .background(LedgerColors.canvas.ignoresSafeArea())
             .navigationTitle("Tín dụng")
             .navigationBarTitleDisplayMode(.large)
