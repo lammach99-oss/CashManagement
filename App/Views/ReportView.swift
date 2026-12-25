@@ -9,27 +9,38 @@ struct ReportView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let openCurrentMonthToken: Int
+    let isSelected: Bool
 
     @State private var snapshots: [NoticeSnapshot] = []
     @State private var outgoingCategories: [SpendingCategory] = []
+    @State private var budgets: [BudgetSnapshot] = []
     @State private var navigationPath: [ReportDestination] = []
+    @State private var showingBudgets = false
+    @State private var budgetFormTarget: BudgetFormTarget?
     @State private var referenceNow = Date()
     @State private var period: ReportPeriod = Self.initialPeriod()
     @State private var periodStart: Date?
+    @State private var routedMonth: Date?
     @State private var handledOpenCurrentMonthToken = 0
     @State private var showingSheetSync = false
     @State private var errorMessage: String?
+    @State private var didLoad = false
     #if DEBUG
     @State private var didApplyDemoScreen = false
     @State private var pendingScrollToCategory = false
+    @State private var pendingScrollToBudgets = false
+    @State private var didApplyBudgetFormDemo = false
     #endif
 
-    init(openCurrentMonthToken: Int = 0) {
+    init(openCurrentMonthToken: Int = 0, isSelected: Bool = true) {
         self.openCurrentMonthToken = openCurrentMonthToken
+        self.isSelected = isSelected
     }
 
     private var sheetSync: SheetSync { SheetSync.shared }
     private var privacy: Privacy { Privacy.shared }
+    private var reminders: Reminders { Reminders.shared }
+    private var lock: AppLock { AppLock.shared }
 
     private var hasError: Binding<Bool> {
         Binding(
@@ -42,9 +53,15 @@ struct ReportView: View {
         let calendar = LedgerFormat.calendar
         let currentStart = Report.start(of: period, containing: referenceNow, calendar: calendar)
         let oldestDate = snapshots.map(\.receivedAt).min()
-        let earliestStart = oldestDate.map {
+        let dataEarliestStart = oldestDate.map {
             min(Report.start(of: period, containing: $0, calendar: calendar), currentStart)
         } ?? currentStart
+        let earliestStart: Date
+        if period == .month, let routedMonth {
+            earliestStart = min(dataEarliestStart, Report.start(of: .month, containing: routedMonth, calendar: calendar))
+        } else {
+            earliestStart = dataEarliestStart
+        }
         let effectiveStart = resolvedStart(
             earliestStart: earliestStart,
             currentStart: currentStart,
@@ -59,6 +76,8 @@ struct ReportView: View {
         let earliestMonthStart = oldestDate.map {
             min(Report.start(of: .month, containing: $0, calendar: calendar), currentMonthStart)
         } ?? currentMonthStart
+        let displayedMonthStart: Date? = period == .month ? effectiveStart : nil
+        let isCurrentMonth = period == .month && effectiveStart == currentMonthStart
         let periodBinding = Binding<ReportPeriod>(
             get: { period },
             set: { newPeriod in
@@ -85,10 +104,12 @@ struct ReportView: View {
                                 canGoPrevious: effectiveStart > earliestStart,
                                 canGoNext: effectiveStart < currentStart,
                                 onPrevious: {
+                                    routedMonth = nil
                                     let previous = Report.shift(effectiveStart, by: -1, period: period, calendar: calendar)
                                     periodStart = max(previous, earliestStart)
                                 },
                                 onNext: {
+                                    routedMonth = nil
                                     let next = Report.shift(effectiveStart, by: 1, period: period, calendar: calendar)
                                     periodStart = next >= currentStart ? nil : next
                                 }
@@ -110,6 +131,10 @@ struct ReportView: View {
                                     incoming: report.totals.incoming,
                                     net: report.totals.net
                                 )
+                            }
+
+                            if period == .month {
+                                budgetSectionView(isCurrentMonth: isCurrentMonth, scrollProxy: scrollProxy)
                             }
 
                             if !categoryRows.isEmpty {
@@ -157,6 +182,10 @@ struct ReportView: View {
                                 .foregroundStyle(LedgerColors.secondaryText)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.vertical, 16)
+
+                            if period == .month {
+                                budgetSectionView(isCurrentMonth: isCurrentMonth, scrollProxy: scrollProxy)
+                            }
                         }
 
                         if let footer = LedgerFormat.exclusionFooter(
@@ -176,6 +205,7 @@ struct ReportView: View {
                 .clearsBottomBar()
                 .onAppear {
                     applyOpenCurrentMonthIfNeeded()
+                    handleReminderRoutesIfNeeded()
                     #if DEBUG
                     applyDemoScreenIfNeeded(scrollProxy: scrollProxy)
                     #endif
@@ -207,8 +237,14 @@ struct ReportView: View {
                     )
                 }
             }
+            .navigationDestination(isPresented: $showingBudgets) {
+                BudgetsView()
+            }
             .sheet(isPresented: $showingSheetSync) {
                 GoogleSheetView()
+            }
+            .sheet(item: $budgetFormTarget) { target in
+                BudgetFormSheet(target: target)
             }
             .alert("Lỗi dữ liệu", isPresented: hasError) {
                 Button("Đóng", role: .cancel) {}
@@ -217,8 +253,60 @@ struct ReportView: View {
             }
         }
         .onLedgerRefresh { reload() }
+        .onChange(of: displayedMonthStart) { _, month in
+            reloadBudgets(for: month)
+        }
         .onChange(of: openCurrentMonthToken) { _, _ in
             applyOpenCurrentMonthIfNeeded()
+        }
+        .onChange(of: isSelected) { _, _ in
+            handleReminderRoutesIfNeeded()
+        }
+        .onChange(of: lock.isLocked) { _, _ in
+            handleReminderRoutesIfNeeded()
+        }
+        .onChange(of: reminders.openedBudgets) { _, _ in
+            handleReminderRoutesIfNeeded()
+        }
+        .onChange(of: reminders.openedReportMonth) { _, _ in
+            handleReminderRoutesIfNeeded()
+        }
+    }
+
+    private func budgetSectionView(
+        isCurrentMonth: Bool,
+        scrollProxy: ScrollViewProxy
+    ) -> some View {
+        BudgetSection(
+            budgets: budgets,
+            isCurrentMonth: isCurrentMonth,
+            onSelect: { snapshot in
+                budgetFormTarget = BudgetFormTarget(snapshot: snapshot)
+            },
+            onManage: {
+                showingBudgets = true
+            }
+        )
+        .id("report-budget-section")
+        .onAppear {
+            #if DEBUG
+            if pendingScrollToBudgets {
+                pendingScrollToBudgets = false
+                Task { @MainActor in
+                    scrollProxy.scrollTo("report-budget-section", anchor: .top)
+                }
+            }
+            #endif
+        }
+        .onChange(of: budgets.count) { _, _ in
+            #if DEBUG
+            if pendingScrollToBudgets {
+                pendingScrollToBudgets = false
+                Task { @MainActor in
+                    scrollProxy.scrollTo("report-budget-section", anchor: .top)
+                }
+            }
+            #endif
         }
     }
 
@@ -324,6 +412,7 @@ struct ReportView: View {
 
     private func selectPeriod(_ newPeriod: ReportPeriod, from effectiveStart: Date, calendar: Calendar) {
         guard newPeriod != period else { return }
+        routedMonth = nil
         let shownEnd = Report.shift(effectiveStart, by: 1, period: period, calendar: calendar)
         let newCurrentStart = Report.start(of: newPeriod, containing: referenceNow, calendar: calendar)
         let candidate = Report.start(of: newPeriod, containing: effectiveStart, calendar: calendar)
@@ -336,6 +425,7 @@ struct ReportView: View {
     }
 
     private func openMonth(_ bucket: ReportBucket, currentMonthStart: Date, calendar: Calendar) {
+        routedMonth = nil
         let target = Report.start(of: .month, containing: bucket.start, calendar: calendar)
         period = .month
         periodStart = target >= currentMonthStart ? nil : target
@@ -394,8 +484,78 @@ struct ReportView: View {
         referenceNow = Date()
         period = .month
         periodStart = nil
+        routedMonth = nil
+        showingBudgets = false
         if !navigationPath.isEmpty {
             navigationPath.removeAll()
+        }
+    }
+
+    @MainActor
+    private func handleReminderRoutesIfNeeded() {
+        guard isSelected, !lock.isLocked, didLoad else { return }
+        if reminders.openedBudgets {
+            reminders.openedBudgets = false
+            referenceNow = Date()
+            period = .month
+            periodStart = nil
+            routedMonth = nil
+            showingSheetSync = false
+            budgetFormTarget = nil
+            reloadBudgets(for: Report.start(of: .month, containing: referenceNow, calendar: LedgerFormat.calendar))
+            if !navigationPath.isEmpty {
+                navigationPath.removeAll()
+                Task { @MainActor in
+                    showingBudgets = true
+                }
+            } else {
+                showingBudgets = true
+            }
+            return
+        }
+        if let targetDate = reminders.openedReportMonth {
+            reminders.openedReportMonth = nil
+            let calendar = LedgerFormat.calendar
+            referenceNow = Date()
+            let currentMonthStart = Report.start(of: .month, containing: referenceNow, calendar: calendar)
+            let targetMonth = Report.start(of: .month, containing: targetDate, calendar: calendar)
+            let resolved = targetMonth >= currentMonthStart ? nil : targetMonth
+            period = .month
+            periodStart = resolved
+            routedMonth = resolved
+            showingSheetSync = false
+            budgetFormTarget = nil
+            showingBudgets = false
+            if !navigationPath.isEmpty {
+                navigationPath.removeAll()
+            }
+            reloadBudgets(for: resolved ?? currentMonthStart)
+        }
+    }
+
+    private func currentDisplayedMonth(calendar: Calendar) -> Date? {
+        guard period == .month else { return nil }
+        let currentStart = Report.start(of: .month, containing: referenceNow, calendar: calendar)
+        let oldestDate = snapshots.map(\.receivedAt).min()
+        let dataEarliestStart = oldestDate.map {
+            min(Report.start(of: .month, containing: $0, calendar: calendar), currentStart)
+        } ?? currentStart
+        let earliestStart = routedMonth.map {
+            min(dataEarliestStart, Report.start(of: .month, containing: $0, calendar: calendar))
+        } ?? dataEarliestStart
+        return resolvedStart(earliestStart: earliestStart, currentStart: currentStart, calendar: calendar)
+    }
+
+    @MainActor
+    private func reloadBudgets(for month: Date?) {
+        guard let month else {
+            budgets = []
+            return
+        }
+        do {
+            budgets = try BudgetStore.load(month: month, in: context)
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -406,9 +566,15 @@ struct ReportView: View {
             snapshots = try NoticeSnapshotQueries.fetchAll(in: context)
             outgoingCategories = (try? EntryStore.categories(.outgoing, in: context)) ?? Categories.builtIn
             pruneNavigationPath()
+            didLoad = true
         } catch {
             errorMessage = "Không đọc được danh sách thông báo."
         }
+        reloadBudgets(for: currentDisplayedMonth(calendar: LedgerFormat.calendar))
+        handleReminderRoutesIfNeeded()
+        #if DEBUG
+        applyBudgetFormDemoIfNeeded()
+        #endif
     }
 
     @MainActor
@@ -469,11 +635,28 @@ struct ReportView: View {
             Task { @MainActor in
                 scrollProxy.scrollTo("report-category-card", anchor: .top)
             }
+        case .budgets:
+            period = .month
+            pendingScrollToBudgets = true
+            Task { @MainActor in
+                scrollProxy.scrollTo("report-budget-section", anchor: .top)
+            }
+        case .budgetForm:
+            period = .month
+            applyBudgetFormDemoIfNeeded()
         case .sheetOff, .sheetOn:
             showingSheetSync = true
         default:
             break
         }
+    }
+
+    @MainActor
+    private func applyBudgetFormDemoIfNeeded() {
+        guard DemoScreen.current == .budgetForm, !didApplyBudgetFormDemo else { return }
+        guard let target = budgets.first(where: { $0.category?.id == "an-uong" }) ?? budgets.first else { return }
+        didApplyBudgetFormDemo = true
+        budgetFormTarget = BudgetFormTarget(snapshot: target)
     }
     #endif
 }

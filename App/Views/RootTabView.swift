@@ -43,6 +43,7 @@ struct RootTabView: View {
     @State private var isKeyboardVisible = false
 
     private var reminders: Reminders { Reminders.shared }
+    private var lock: AppLock { AppLock.shared }
 
     private var showsBottomBar: Bool { !isKeyboardVisible }
 
@@ -86,7 +87,10 @@ struct RootTabView: View {
             }
 
             Tab(value: AppTab.report) {
-                ReportView(openCurrentMonthToken: openCurrentMonthReportToken)
+                ReportView(
+                    openCurrentMonthToken: openCurrentMonthReportToken,
+                    isSelected: selectedTab == .report
+                )
                     .toolbar(.hidden, for: .tabBar)
                     .background(tabBridge(for: .report))
             } label: {
@@ -130,14 +134,19 @@ struct RootTabView: View {
             DemoScreen.reportReady()
             #endif
             quickEntryRouter.markViewReady()
-            if reminders.openedCredit != nil {
-                selectedTab = .credits
-            }
+            handleReminderRoutes()
         }
-        .onChange(of: reminders.openedCredit) { _, opened in
-            if opened != nil {
-                selectedTab = .credits
-            }
+        .onChange(of: lock.isLocked) { _, _ in
+            handleReminderRoutes()
+        }
+        .onChange(of: reminders.openedCredit) { _, _ in
+            handleReminderRoutes()
+        }
+        .onChange(of: reminders.openedBudgets) { _, _ in
+            handleReminderRoutes()
+        }
+        .onChange(of: reminders.openedReportMonth) { _, _ in
+            handleReminderRoutes()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             setKeyboardVisible(true)
@@ -161,6 +170,15 @@ struct RootTabView: View {
         .frame(width: 0, height: 0)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    private func handleReminderRoutes() {
+        guard !lock.isLocked else { return }
+        if reminders.openedCredit != nil {
+            selectedTab = .credits
+        } else if reminders.openedBudgets || reminders.openedReportMonth != nil {
+            selectedTab = .report
+        }
     }
 
     private func handleTabTap(_ tab: AppTab) {
@@ -193,13 +211,14 @@ struct RootTabView: View {
         case .wallet, .entry, .walletEmpty, .manyAssets,
              .cardOpen, .cardOpenGold,
              .goldEntry, .coinEntry, .goldHistory, .goldRing,
-             .goldTrades, .goldTradeForm,
+             .goldTrades, .goldTradeForm, .netWorth,
              .settings, .backup, .backupRestore, .lock, .walletHidden:
             return .wallet
         case .creditDebts, .creditLent, .creditForm, .creditDetail, .creditPay, .installment, .creditEmpty,
              .creditHidden:
             return .credits
         case .report, .reportQuarter, .reportYear, .reportCategory,
+             .budgets, .budgetForm,
              .sheetOff, .sheetOn:
             return .report
         default:
