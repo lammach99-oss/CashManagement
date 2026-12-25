@@ -296,7 +296,7 @@ private struct RecurringTemplateRow: View {
         if let amount = snapshot.draft.entry.amount {
             AmountText(value: LedgerFormat.signedPlainAmount(amount, direction: snapshot.draft.entry.direction))
                 .font(AppFont.strong)
-                .foregroundStyle(snapshot.draft.entry.direction == .outgoing ? LedgerColors.moneyOut : .primary)
+                .foregroundStyle(snapshot.draft.entry.direction == .outgoing ? LedgerColors.moneyOut : LedgerColors.moneyIn)
         } else {
             Text("Nhập khi ghi")
                 .font(AppFont.label)

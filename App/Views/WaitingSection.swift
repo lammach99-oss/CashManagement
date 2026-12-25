@@ -254,7 +254,7 @@ private struct WaitingOccurrenceRow: View {
         if let amount = occurrence.entry.amount {
             AmountText(value: LedgerFormat.signedPlainAmount(amount, direction: occurrence.entry.direction))
                 .font(AppFont.strong)
-                .foregroundStyle(occurrence.entry.direction == .outgoing ? LedgerColors.moneyOut : .primary)
+                .foregroundStyle(occurrence.entry.direction == .outgoing ? LedgerColors.moneyOut : LedgerColors.moneyIn)
         } else {
             Text("Nhập khi ghi")
                 .font(AppFont.label)

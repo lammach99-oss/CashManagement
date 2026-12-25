@@ -5,6 +5,7 @@ import SwiftUI
 struct CategorySuggestionSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let suggestion: CategorySuggestion
 
@@ -104,7 +105,7 @@ struct CategorySuggestionSheet: View {
                 Text(errorMessage ?? "")
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.height(suggestion.earlierCount > 0 ? 330 : 270), .large])
     }
 
     @MainActor
