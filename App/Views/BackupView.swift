@@ -1,5 +1,4 @@
 import CashCore
-import Combine
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -176,11 +175,7 @@ struct BackupView: View {
         } message: {
             Text("Dữ liệu hiện có trên iPhone sẽ được thay bằng dữ liệu lưu trước lần khôi phục gần nhất. Các giao dịch và lần mua bán vàng mới hơn cũng sẽ bị xóa khỏi Google Sheet. Sau đó bạn cần mở lại ứng dụng để hoàn tất.")
         }
-        .onReceive(Publishers.Merge3(
-            NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange),
-            NotificationCenter.default.publisher(for: .NSCalendarDayChanged),
-            NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
-        ).receive(on: DispatchQueue.main)) { _ in
+        .onLedgerRefresh {
             referenceNow = Date()
         }
     }

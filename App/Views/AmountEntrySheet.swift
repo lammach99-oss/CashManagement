@@ -44,7 +44,6 @@ struct AmountEntrySheet: View {
     @State private var showingDeleteConfirm = false
     @State private var errorMessage: String?
     @State private var referenceNow = Date()
-    @State private var priceRevision = 0
     @FocusState private var focusedField: QuantityFieldFocus?
 
     private var priceStore: PriceStore { PriceStore.shared }
@@ -128,7 +127,6 @@ struct AmountEntrySheet: View {
     }
 
     var body: some View {
-        let _ = priceRevision
         let quantityState = evaluateQuantity()
         let goldUnitValue: HoldingValue? = (!asset.usesGoldTrades && inputMode == .quantity && quantityCategory == .gold)
             ? (try? priceStore.value(of: [.gold(chi: Decimal(1))], in: context))
@@ -204,8 +202,6 @@ struct AmountEntrySheet: View {
                                 onRetryPrice: {
                                     Task { @MainActor in
                                         await priceStore.refresh(force: true)
-                                        referenceNow = Date()
-                                        priceRevision += 1
                                     }
                                 }
                             )
@@ -331,18 +327,9 @@ struct AmountEntrySheet: View {
                 }
             }
         }
-        .onChange(of: priceStore.isRefreshing) { _, refreshing in
-            if !refreshing {
-                referenceNow = Date()
-                priceRevision += 1
-            }
-        }
+        .onLedgerRefresh { referenceNow = Date() }
         .task {
-            if !asset.isAutomatic {
-                await priceStore.refresh(force: false)
-                referenceNow = Date()
-                priceRevision += 1
-            }
+            if !asset.isAutomatic { await priceStore.refresh(force: false) }
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)

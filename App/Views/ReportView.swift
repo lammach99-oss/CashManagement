@@ -1,12 +1,10 @@
 import CashCore
-import Combine
 import SwiftData
 import SwiftUI
 import UIKit
 
 struct ReportView: View {
     @Environment(\.modelContext) private var context
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -178,7 +176,6 @@ struct ReportView: View {
                 .clearsBottomBar()
                 .onAppear {
                     applyOpenCurrentMonthIfNeeded()
-                    reload()
                     #if DEBUG
                     applyDemoScreenIfNeeded(scrollProxy: scrollProxy)
                     #endif
@@ -197,7 +194,6 @@ struct ReportView: View {
                 case .transaction(let initial):
                     TransactionDetailView(
                         initialSnapshot: initial,
-                        latestSnapshot: snapshots.first { $0.id == initial.id },
                         calendar: calendar,
                         onReprocess: reprocessNotice,
                         onDelete: deleteNotice
@@ -220,23 +216,9 @@ struct ReportView: View {
                 Text(errorMessage ?? "")
             }
         }
+        .onLedgerRefresh { reload() }
         .onChange(of: openCurrentMonthToken) { _, _ in
             applyOpenCurrentMonthIfNeeded()
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                reload()
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NoticeStore.didChange)) { _ in
-            reload()
-        }
-        .onReceive(Publishers.Merge3(
-            NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange),
-            NotificationCenter.default.publisher(for: .NSCalendarDayChanged),
-            NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
-        ).receive(on: DispatchQueue.main)) { _ in
-            referenceNow = Date()
         }
     }
 
@@ -432,8 +414,6 @@ struct ReportView: View {
     @MainActor
     private func deleteNotice(id: PersistentIdentifier) throws {
         try NoticeSnapshotQueries.delete(id: id, in: context)
-        snapshots.removeAll { $0.id == id }
-        pruneNavigationPath()
     }
 
     private func pruneNavigationPath() {
@@ -449,7 +429,6 @@ struct ReportView: View {
     @MainActor
     private func reprocessNotice(id: PersistentIdentifier) throws {
         try NoticeSnapshotQueries.reprocess(id: id, in: context)
-        reload()
     }
 
     private static func periodTitle(for period: ReportPeriod) -> String {

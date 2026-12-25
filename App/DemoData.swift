@@ -68,7 +68,7 @@ enum DemoScreen: String {
             let record = StoredNotice(BankNotice(source: source, title: title, subtitle: "",
                                                  body: body, receivedAt: date))
             context.insert(record)
-            try NoticeStore.save(context)
+            try AfterSave.saveOnly(context)
             try NoticeStore.process(record, in: context)
         }
 
@@ -152,7 +152,7 @@ enum DemoScreen: String {
             let price = invented[coin.id] ?? Decimal(100_000 + index * 5_000)
             context.insert(StoredCoinPrice(id: coin.id, quote: CoinPrice(vnd: price, date: now)))
         }
-        try NoticeStore.save(context)
+        try AfterSave.saveOnly(context)
     }
 
     @MainActor
@@ -328,7 +328,7 @@ enum DemoScreen: String {
         func capture(_ title: String, _ body: String, at date: Date = Date()) throws -> StoredNotice {
             let row = StoredNotice(BankNotice(source: .techcombank, title: title, subtitle: "", body: body, receivedAt: date))
             context.insert(row)
-            try NoticeStore.save(context)
+            try AfterSave.saveOnly(context)
             try NoticeStore.process(row, in: context)
             return row
         }
@@ -527,7 +527,7 @@ enum DemoScreen: String {
                 }
             }
             if version != .v11 { context.insert(Legacy.StoredAsset()) }
-            try NoticeStore.save(context)
+            try AfterSave.saveOnly(context)
         }
 
         let container = try NoticeStore.openStore(at: url)
@@ -826,7 +826,7 @@ private enum BeforeCredits {
             context.insert(preference)
             row.card = wallet
             preference.lastCard = wallet
-            try NoticeStore.save(context)
+            try AfterSave.saveOnly(context)
         }
         let container = try NoticeStore.openStore(at: url)
         let context = container.mainContext

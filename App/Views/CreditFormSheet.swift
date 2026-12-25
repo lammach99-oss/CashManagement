@@ -11,7 +11,6 @@ struct CreditFormSheet: View {
     let editingID: PersistentIdentifier?
     let initialKind: CreditKind?
     let onOpenInstallment: () -> Void
-    let onSaved: @MainActor () -> Void
 
     @State private var chosenKind: CreditKind?
     @State private var startedWithKind = false
@@ -34,7 +33,7 @@ struct CreditFormSheet: View {
 
     @State private var paymentsAreSpending = false
     @State private var spendingCategoryID: String?
-    @State private var outgoingCategories: [SpendingCategory] = []
+    @State private var outgoingCategories: [SpendingCategory] = Categories.builtIn
     @State private var showingCategoryPicker = false
 
     @State private var remindersOn = true
@@ -202,11 +201,12 @@ struct CreditFormSheet: View {
                     selectedID: spendingCategoryID
                 ) { pickedID in
                     spendingCategoryID = pickedID
-                    outgoingCategories = (try? EntryStore.categories(.outgoing, in: context)) ?? outgoingCategories
                 }
             }
         }
-        .onAppear {
+        .onLedgerRefresh {
+            walletCards = (try? EntryStore.cards(in: context)) ?? walletCards
+            outgoingCategories = (try? EntryStore.categories(.outgoing, in: context)) ?? outgoingCategories
             loadInitialState()
         }
         .presentationDetents([.large])
@@ -749,8 +749,6 @@ struct CreditFormSheet: View {
     private func loadInitialState() {
         guard !didLoad else { return }
         didLoad = true
-        walletCards = (try? EntryStore.cards(in: context)) ?? []
-        outgoingCategories = (try? EntryStore.categories(.outgoing, in: context)) ?? Categories.builtIn
 
         if let editingID {
             do {
@@ -829,7 +827,6 @@ struct CreditFormSheet: View {
             if draft.remindersOn {
                 Task { await Reminders.shared.requestPermissionIfNeeded() }
             }
-            onSaved()
             dismiss()
         } catch {
             errorMessage = error.localizedDescription

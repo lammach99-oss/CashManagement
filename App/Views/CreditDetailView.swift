@@ -68,10 +68,7 @@ struct CreditDetailView: View {
         .sheet(item: $payPresentation) { presentation in
             CreditPaySheet(
                 credit: presentation.credit,
-                explicitTransfer: presentation.transfer,
-                onSaved: {
-                    reload()
-                }
+                explicitTransfer: presentation.transfer
             )
         }
         .sheet(isPresented: $showingEditForm) {
@@ -83,19 +80,13 @@ struct CreditDetailView: View {
                     Task { @MainActor in
                         showingEditInstallment = true
                     }
-                },
-                onSaved: {
-                    reload()
                 }
             )
         }
         .sheet(isPresented: $showingEditInstallment) {
             InstallmentCalculatorSheet(
                 editingID: creditID,
-                demoPrefill: false,
-                onSaved: {
-                    reload()
-                }
+                demoPrefill: false
             )
         }
         .confirmationDialog(
@@ -116,15 +107,7 @@ struct CreditDetailView: View {
             Text(errorMessage ?? "")
         }
         .sensoryFeedback(.success, trigger: settleFeedbackCount)
-        .onAppear {
-            reload()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: CreditStore.didChange)) { _ in
-            reload()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NoticeStore.didChange)) { _ in
-            reload()
-        }
+        .onLedgerRefresh { reload() }
     }
 
     private func detailList(for credit: CreditSnapshot, calendar: Calendar) -> some View {
@@ -511,7 +494,6 @@ struct CreditDetailView: View {
         do {
             try CreditStore.markSettled(id: creditID, in: context)
             settleFeedbackCount += 1
-            reload()
         } catch {
             errorMessage = error.localizedDescription
         }

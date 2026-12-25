@@ -94,7 +94,7 @@ struct GoldPriceHistorySheet: View {
                 .padding(.bottom, 28)
             }
             .refreshable {
-                await refresh(force: true)
+                await priceStore.refresh(force: true)
             }
             .background(LedgerColors.canvas.ignoresSafeArea())
             .navigationTitle("Giá vàng trong nước")
@@ -111,17 +111,8 @@ struct GoldPriceHistorySheet: View {
                 }
             }
         }
-        .onAppear {
-            reload()
-        }
-        .task {
-            await refresh(force: false)
-        }
-        .onChange(of: priceStore.isRefreshing) { _, refreshing in
-            if !refreshing {
-                reload()
-            }
-        }
+        .onLedgerRefresh { reload() }
+        .task { await priceStore.refresh(force: false) }
         .presentationDetents([.large])
     }
 
@@ -182,7 +173,7 @@ struct GoldPriceHistorySheet: View {
 
             Button {
                 Task { @MainActor in
-                    await refresh(force: true)
+                    await priceStore.refresh(force: true)
                 }
             } label: {
                 HStack(spacing: 8) {
@@ -226,12 +217,6 @@ struct GoldPriceHistorySheet: View {
     @MainActor
     private func reload() {
         days = (try? priceStore.goldHistory(selectedKind, in: context)) ?? []
-    }
-
-    @MainActor
-    private func refresh(force: Bool) async {
-        await priceStore.refresh(force: force)
-        reload()
     }
 
     private static func makeRows(from days: [GoldDay]) -> [GoldHistoryRow] {

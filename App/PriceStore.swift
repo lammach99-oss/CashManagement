@@ -164,9 +164,8 @@ final class StoredCoinPrice {
                     failed = true
                 }
             }
-            if context.hasChanges { try NoticeStore.save(context) }
             // The SJC fallback can change at Vietnamese midnight even with unchanged quotes.
-            CreditStore.changed(in: context, source: AssetStore.didChange)
+            try AfterSave.commit(in: context, failure: nil)
         } catch {
             context.rollback()
             throw error

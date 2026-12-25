@@ -1,12 +1,10 @@
 import CashCore
-import Combine
 import SwiftData
 import SwiftUI
 import UIKit
 
 struct TransactionsView: View {
     @Environment(\.modelContext) private var context
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .largeTitle) private var bigDaySize: CGFloat = 96
@@ -121,7 +119,6 @@ struct TransactionsView: View {
             .navigationDestination(for: NoticeSnapshot.self) { initial in
                 TransactionDetailView(
                     initialSnapshot: initial,
-                    latestSnapshot: snapshots.first { $0.id == initial.id },
                     calendar: calendar,
                     onReprocess: reprocessNotice,
                     onDelete: deleteNotice
@@ -161,26 +158,11 @@ struct TransactionsView: View {
                 Text(errorMessage ?? "")
             }
         }
-        .onAppear {
+        .onLedgerRefresh {
             reload()
             #if DEBUG
             applyDemoScreenIfNeeded()
             #endif
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                reload()
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NoticeStore.didChange)) { _ in
-            reload()
-        }
-        .onReceive(Publishers.Merge3(
-            NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange),
-            NotificationCenter.default.publisher(for: .NSCalendarDayChanged),
-            NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
-        ).receive(on: DispatchQueue.main)) { _ in
-            referenceNow = Date()
         }
     }
 
@@ -692,9 +674,6 @@ struct TransactionsView: View {
     @MainActor
     private func deleteNotice(id: PersistentIdentifier) throws {
         try NoticeSnapshotQueries.delete(id: id, in: context)
-        snapshots.removeAll { $0.id == id }
-        pruneNavigationPath()
-        resetSelectionIfEmpty()
     }
 
     private func pruneNavigationPath() {
@@ -715,7 +694,6 @@ struct TransactionsView: View {
     @MainActor
     private func reprocessNotice(id: PersistentIdentifier) throws {
         try NoticeSnapshotQueries.reprocess(id: id, in: context)
-        reload()
     }
 
     #if DEBUG

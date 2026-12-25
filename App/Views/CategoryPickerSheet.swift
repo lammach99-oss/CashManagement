@@ -185,9 +185,7 @@ struct CategoryPickerSheet: View {
                 Text(errorMessage ?? "")
             }
         }
-        .onAppear {
-            reload()
-        }
+        .onLedgerRefresh { reload() }
         .presentationDetents([.medium, .large])
     }
 
@@ -204,7 +202,6 @@ struct CategoryPickerSheet: View {
     private func addCategory() {
         do {
             let created = try EntryStore.addCategory(name: newCategoryName, direction: direction, in: context)
-            reload()
             onSelect(created.id)
             dismiss()
         } catch {
@@ -216,7 +213,6 @@ struct CategoryPickerSheet: View {
     private func deleteCategory(_ category: SpendingCategory) {
         do {
             try EntryStore.deleteCategory(id: category.id, in: context)
-            reload()
             if selectedID == category.id {
                 onSelect(nil)
             }

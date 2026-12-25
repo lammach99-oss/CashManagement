@@ -143,10 +143,7 @@ enum BackupError: LocalizedError {
         // Pre-1.3 notices may still be waiting for their first sync.
         let missing = FetchDescriptor<StoredNotice>(predicate: #Predicate { $0.syncID == nil })
         for record in try context.fetch(missing) { record.syncID = UUID().uuidString }
-        if context.hasChanges {
-            do { try NoticeStore.save(context) }
-            catch { context.rollback(); throw error }
-        }
+        if context.hasChanges { try AfterSave.saveOnly(context) }
         let revision = UserDefaults.standard.string(forKey: Self.revisionKey)
         let url = RestoreFiles.store
         let data = try await Task.detached { try BackupArchive.seal(store: url, key: key) }.value

@@ -324,7 +324,7 @@ enum EntryStore {
     static func save(_ draft: EntryDraft, editing id: PersistentIdentifier?, accepting: [EntryWarning],
                      in context: ModelContext) throws -> PersistentIdentifier {
         let row = try stage(draft, editing: id, accepting: accepting, move: nil, in: context)
-        try commit(in: context)
+        try AfterSave.commit(in: context)
         return row.persistentModelID
     }
 
@@ -391,7 +391,7 @@ enum EntryStore {
         let rows = try peers(amount, in: context)
         row.countedByUser = true
         recount(amount, direction: direction, in: rows)
-        try commit(in: context)
+        try AfterSave.commit(in: context)
     }
 
     static func categories(_ direction: Direction, in context: ModelContext) throws -> [SpendingCategory] {
@@ -415,7 +415,7 @@ enum EntryStore {
         let value = try resolveCategory(categoryID, direction: direction, in: context)
         row.categoryID = value?.id
         row.categoryName = value?.name
-        try commit(in: context)
+        try AfterSave.commit(in: context)
     }
 
     static func addCategory(name: String, direction: Direction, in context: ModelContext) throws -> SpendingCategory {
@@ -426,7 +426,7 @@ enum EntryStore {
         else { throw EntryError.categoryName }
         let value = SpendingCategory(id: UUID().uuidString, name: name, direction: direction, symbol: "tag")
         context.insert(StoredCategory(value))
-        try commit(in: context)
+        try AfterSave.commit(in: context)
         return value
     }
 
@@ -441,16 +441,6 @@ enum EntryStore {
             credit.spendingCategoryID = nil
         }
         context.delete(own)
-        try commit(in: context)
-    }
-
-    static func commit(in context: ModelContext) throws {
-        do {
-            try NoticeStore.save(context)
-            CreditStore.changed(in: context, source: NoticeStore.didChange)
-        } catch {
-            context.rollback()
-            throw AssetError.save
-        }
+        try AfterSave.commit(in: context)
     }
 }

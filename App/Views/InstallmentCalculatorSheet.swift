@@ -10,7 +10,6 @@ struct InstallmentCalculatorSheet: View {
 
     let editingID: PersistentIdentifier?
     let demoPrefill: Bool
-    let onSaved: @MainActor () -> Void
 
     private static let monthPresets = [3, 6, 9, 12, 18, 24]
 
@@ -58,12 +57,10 @@ struct InstallmentCalculatorSheet: View {
 
     init(
         editingID: PersistentIdentifier? = nil,
-        demoPrefill: Bool = false,
-        onSaved: @escaping @MainActor () -> Void = {}
+        demoPrefill: Bool = false
     ) {
         self.editingID = editingID
         self.demoPrefill = demoPrefill
-        self.onSaved = onSaved
     }
 
     private var isEditing: Bool {
@@ -248,7 +245,6 @@ struct InstallmentCalculatorSheet: View {
             .sheet(isPresented: $showingSaveSheet, onDismiss: {
                 if savedFromChild {
                     savedFromChild = false
-                    onSaved()
                     dismiss()
                 }
             }) {
@@ -1024,7 +1020,7 @@ private struct InstallmentSaveSheet: View {
     @State private var paidPeriods = 0
     @State private var paymentsAreSpending = true
     @State private var spendingCategoryID: String?
-    @State private var outgoingCategories: [SpendingCategory] = []
+    @State private var outgoingCategories: [SpendingCategory] = Categories.builtIn
     @State private var showingCategoryPicker = false
     @State private var remindersOn = true
     @State private var daysBefore: Set<Int> = [3, 1, 0]
@@ -1152,11 +1148,11 @@ private struct InstallmentSaveSheet: View {
                     selectedID: spendingCategoryID
                 ) { pickedID in
                     spendingCategoryID = pickedID
-                    outgoingCategories = (try? EntryStore.categories(.outgoing, in: context)) ?? outgoingCategories
                 }
             }
         }
-        .onAppear {
+        .onLedgerRefresh {
+            outgoingCategories = (try? EntryStore.categories(.outgoing, in: context)) ?? outgoingCategories
             loadInitialState()
         }
         .presentationDetents([.large])
@@ -1268,7 +1264,6 @@ private struct InstallmentSaveSheet: View {
     private func loadInitialState() {
         guard !didLoad else { return }
         didLoad = true
-        outgoingCategories = (try? EntryStore.categories(.outgoing, in: context)) ?? Categories.builtIn
 
         if let existing = existingDraft {
             name = existing.name

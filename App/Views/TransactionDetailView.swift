@@ -6,7 +6,6 @@ struct TransactionDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
 
-    let latestSnapshot: NoticeSnapshot?
     let calendar: Calendar
     let onReprocess: @MainActor (PersistentIdentifier) throws -> Void
     let onDelete: @MainActor (PersistentIdentifier) throws -> Void
@@ -22,12 +21,10 @@ struct TransactionDetailView: View {
 
     init(
         initialSnapshot: NoticeSnapshot,
-        latestSnapshot: NoticeSnapshot?,
         calendar: Calendar,
         onReprocess: @escaping @MainActor (PersistentIdentifier) throws -> Void,
         onDelete: @escaping @MainActor (PersistentIdentifier) throws -> Void
     ) {
-        self.latestSnapshot = latestSnapshot
         self.calendar = calendar
         self.onReprocess = onReprocess
         self.onDelete = onDelete
@@ -112,12 +109,6 @@ struct TransactionDetailView: View {
                 }
             }
         }
-        .onChange(of: latestSnapshot) { _, updated in
-            // Keep the last copied snapshot if the record was deleted so the pop transition stays safe.
-            if let updated {
-                displaySnapshot = updated
-            }
-        }
         .sheet(isPresented: $showingCategoryPicker) {
             if let direction = displaySnapshot.direction {
                 CategoryPickerSheet(
@@ -134,13 +125,9 @@ struct TransactionDetailView: View {
                 onSelect: handleLinkCredit
             )
         }
-        .onReceive(NotificationCenter.default.publisher(for: CreditStore.didChange)) { _ in
-            refreshLocalSnapshot()
-        }
+        .onLedgerRefresh { refreshLocalSnapshot() }
         .sheet(item: $quickEntryTarget) { target in
-            QuickEntrySheet(target: target) {
-                refreshLocalSnapshot()
-            }
+            QuickEntrySheet(target: target)
         }
         .confirmationDialog(
             displaySnapshot.isManual ? "Xóa giao dịch này?" : "Xóa thông báo này?",
@@ -174,7 +161,6 @@ struct TransactionDetailView: View {
         do {
             try onReprocess(displaySnapshot.id)
             reprocessError = nil
-            refreshLocalSnapshot()
         } catch {
             reprocessError = error.localizedDescription
         }
@@ -184,7 +170,6 @@ struct TransactionDetailView: View {
     private func handleSetCategory(_ categoryID: String?) {
         do {
             try EntryStore.setCategory(categoryID, id: displaySnapshot.id, in: context)
-            refreshLocalSnapshot()
         } catch {
             actionError = error.localizedDescription
         }
@@ -194,7 +179,6 @@ struct TransactionDetailView: View {
     private func handleLinkCredit(_ creditID: PersistentIdentifier?) {
         do {
             try CreditStore.link(notice: displaySnapshot.id, to: creditID, in: context)
-            refreshLocalSnapshot()
         } catch {
             actionError = error.localizedDescription
         }
@@ -204,7 +188,6 @@ struct TransactionDetailView: View {
     private func handleCountDuplicate() {
         do {
             try EntryStore.countDuplicate(id: displaySnapshot.id, in: context)
-            refreshLocalSnapshot()
         } catch {
             actionError = error.localizedDescription
         }
@@ -222,6 +205,7 @@ struct TransactionDetailView: View {
 
     @MainActor
     private func refreshLocalSnapshot() {
+        // Keep the last copied snapshot if the record was deleted so the pop transition stays safe.
         if let record = try? NoticeSnapshotQueries.fetchRecord(id: displaySnapshot.id, in: context) {
             displaySnapshot = NoticeSnapshot(record)
         }

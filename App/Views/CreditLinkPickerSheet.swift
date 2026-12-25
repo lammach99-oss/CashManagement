@@ -156,9 +156,7 @@ struct CreditLinkPickerSheet: View {
                 Text(errorMessage ?? "")
             }
         }
-        .onAppear {
-            loadChoices()
-        }
+        .onLedgerRefresh { loadChoices() }
         .presentationDetents([.medium, .large])
     }
 

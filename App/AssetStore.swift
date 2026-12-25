@@ -22,8 +22,6 @@ enum AssetError: LocalizedError {
 
 @MainActor
 enum AssetStore {
-    static let didChange = Notification.Name("CashManagement.AssetsChanged")
-
     static func initialCards() -> [StoredAsset] {
         let seeds = [
             ("Techcombank", 6), ("Tiền mặt, MoMo", 3), ("Tiết kiệm", 0),
@@ -40,7 +38,8 @@ enum AssetStore {
         if assets.isEmpty {
             assets = initialCards()
             for asset in assets { context.insert(asset) }
-            try save(in: context)
+            do { try AfterSave.saveOnly(context) }
+            catch { throw AssetError.save }
         }
 
         let rows = try assets.map { asset in
@@ -129,7 +128,7 @@ enum AssetStore {
         asset.holdingsData = nil
         asset.amount = amount
         asset.updatedAt = Date()
-        try save(in: context)
+        try AfterSave.commit(in: context)
     }
 
     static func setHoldings(_ holdings: [Holding], id: PersistentIdentifier, in context: ModelContext) throws {
@@ -159,7 +158,7 @@ enum AssetStore {
         } else {
             asset.holdingsData = try JSONEncoder().encode(holdings)
         }
-        try save(in: context)
+        try AfterSave.commit(in: context)
         if !holdings.isEmpty && (value.amount == nil || holdings.coinIDs != previous.coinIDs) {
             Task { await PriceStore.shared.refresh(force: true) }
         }
@@ -174,7 +173,7 @@ enum AssetStore {
         let order = (assets.map(\.sortOrder).max() ?? -1) + 1
         let asset = StoredAsset(name: name, colorIndex: color, sortOrder: order)
         context.insert(asset)
-        try save(in: context)
+        try AfterSave.commit(in: context)
         return asset.persistentModelID
     }
 
@@ -182,7 +181,7 @@ enum AssetStore {
         let assets = try context.fetch(FetchDescriptor<StoredAsset>())
         guard let asset = assets.first(where: { $0.persistentModelID == id }) else { throw AssetError.missing }
         asset.name = try validated(name, among: assets.filter { $0.persistentModelID != id })
-        try save(in: context)
+        try AfterSave.commit(in: context)
     }
 
     static func delete(id: PersistentIdentifier, in context: ModelContext) throws {
@@ -191,7 +190,7 @@ enum AssetStore {
         // Also keeps the store from becoming empty, which load() treats as a first launch.
         guard !asset.isAutomatic else { throw AssetError.automatic }
         context.delete(asset)
-        try save(in: context)
+        try AfterSave.commit(in: context)
     }
 
     private static func find(_ id: PersistentIdentifier, in context: ModelContext) throws -> StoredAsset {
@@ -206,15 +205,5 @@ enum AssetStore {
         guard !assets.contains(where: { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame })
         else { throw AssetError.duplicateName }
         return trimmed
-    }
-
-    static func save(in context: ModelContext) throws {
-        do {
-            try NoticeStore.save(context)
-            CreditStore.changed(in: context, source: didChange)
-        } catch {
-            context.rollback()
-            throw AssetError.save
-        }
     }
 }

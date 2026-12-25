@@ -1,5 +1,4 @@
 import CashCore
-import Combine
 import SwiftData
 import SwiftUI
 import UIKit
@@ -48,7 +47,6 @@ struct InstallmentPresentation: Identifiable {
 
 struct CreditsView: View {
     @Environment(\.modelContext) private var context
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
@@ -58,7 +56,6 @@ struct CreditsView: View {
     @State private var segment: CreditSegment = Self.initialSegment()
     @State private var navigationPath: [CreditRoute] = []
     @State private var showDone = false
-    @State private var referenceNow = Date()
     @State private var formPresentation: CreditFormPresentation?
     @State private var payPresentation: CreditPayPresentation?
     @State private var installmentPresentation: InstallmentPresentation?
@@ -246,15 +243,12 @@ struct CreditsView: View {
                 case .transaction(let initial):
                     TransactionDetailView(
                         initialSnapshot: initial,
-                        latestSnapshot: (try? NoticeSnapshotQueries.fetchRecord(id: initial.id, in: context)).map(NoticeSnapshot.init),
                         calendar: calendar,
                         onReprocess: { id in
                             try NoticeSnapshotQueries.reprocess(id: id, in: context)
-                            reload(animate: true)
                         },
                         onDelete: { id in
                             try NoticeSnapshotQueries.delete(id: id, in: context)
-                            reload(animate: true)
                         }
                     )
                 }
@@ -269,28 +263,19 @@ struct CreditsView: View {
                     Task { @MainActor in
                         installmentPresentation = InstallmentPresentation(editingID: nil, demoPrefill: false)
                     }
-                },
-                onSaved: {
-                    reload(animate: true)
                 }
             )
         }
         .sheet(item: $payPresentation) { presentation in
             CreditPaySheet(
                 credit: presentation.credit,
-                explicitTransfer: presentation.transfer,
-                onSaved: {
-                    reload(animate: true)
-                }
+                explicitTransfer: presentation.transfer
             )
         }
         .sheet(item: $installmentPresentation) { presentation in
             InstallmentCalculatorSheet(
                 editingID: presentation.editingID,
-                demoPrefill: presentation.demoPrefill,
-                onSaved: {
-                    reload(animate: true)
-                }
+                demoPrefill: presentation.demoPrefill
             )
         }
         .alert("Lỗi dữ liệu", isPresented: hasError) {
@@ -298,39 +283,16 @@ struct CreditsView: View {
         } message: {
             Text(errorMessage ?? "")
         }
-        .onAppear {
-            reload(animate: false)
+        .onLedgerRefresh {
+            reload(animate: totals != nil)
             handleOpenedCreditIfNeeded()
-            Task { await reminders.refresh() }
             #if DEBUG
             applyDemoScreenIfNeeded()
             #endif
         }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                reload(animate: false)
-                Task { await reminders.refresh() }
-            }
-        }
+        .onAppear { handleOpenedCreditIfNeeded() }
         .onChange(of: reminders.openedCredit) { _, _ in
             handleOpenedCreditIfNeeded()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: CreditStore.didChange)) { _ in
-            reload(animate: true)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NoticeStore.didChange)) { _ in
-            reload(animate: true)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: AssetStore.didChange)) { _ in
-            reload(animate: true)
-        }
-        .onReceive(Publishers.Merge3(
-            NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange),
-            NotificationCenter.default.publisher(for: .NSCalendarDayChanged),
-            NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
-        ).receive(on: DispatchQueue.main)) { _ in
-            referenceNow = Date()
-            reload(animate: false)
         }
     }
 
@@ -584,7 +546,6 @@ struct CreditsView: View {
 
     @MainActor
     private func reload(animate: Bool) {
-        referenceNow = Date()
         do {
             let loadedCredits = try CreditStore.load(in: context)
             let loadedTotals = try CreditStore.totals(in: context)
@@ -616,8 +577,7 @@ struct CreditsView: View {
 
     @MainActor
     private func handleOpenedCreditIfNeeded() {
-        guard let targetID = reminders.openedCredit else { return }
-        reload(animate: false)
+        guard totals != nil, let targetID = reminders.openedCredit else { return }
         if let match = credits.first(where: { $0.id == targetID }) {
             segment = match.kind == .lent ? .lent : .debts
             navigationPath = [.detail(match.id)]

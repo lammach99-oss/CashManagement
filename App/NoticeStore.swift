@@ -19,7 +19,6 @@ enum NoticeError: LocalizedError {
 
 @MainActor
 enum NoticeStore {
-    static let didChange = Notification.Name("CashManagement.NoticesChanged")
     private static var cached: ModelContainer?
 
     static func container() throws -> ModelContainer {
@@ -99,16 +98,6 @@ enum NoticeStore {
         return container
     }
 
-    static func save(_ context: ModelContext, staging: Bool = false) throws {
-        if !staging, let error = BackupStore.shared.writeError {
-            context.rollback()
-            throw error
-        }
-        let changed = context.hasChanges
-        try context.save()
-        if changed && !staging { BackupStore.changed() }
-    }
-
     // All writes run synchronously on the main actor, including concurrent intent invocations.
     @discardableResult
     static func capture(_ input: BankNotice) throws -> Bool {
@@ -135,9 +124,8 @@ enum NoticeStore {
         record.syncID = id ?? UUID().uuidString
         context.insert(record)
         do {
-            try save(context)
+            try AfterSave.saveOnly(context)
         } catch {
-            context.rollback()
             throw NoticeError.rawSave
         }
         try process(record, in: context)
@@ -145,7 +133,6 @@ enum NoticeStore {
 
     static func process(_ record: StoredNotice, in context: ModelContext) throws {
         guard !record.processed, !record.isManual else { return }
-        defer { CreditStore.changed(in: context, source: didChange) }
         do {
             guard let input = record.input else { throw NoticeError.resultSave }
             switch BankParser.parse(input) {
@@ -165,7 +152,7 @@ enum NoticeStore {
                 record.processed = true
                 EntryStore.recount(transaction.amount, direction: transaction.direction.rawValue, in: rows + [record])
             }
-            try save(context)
+            try AfterSave.commit(in: context)
         } catch {
             context.rollback() // Only undoes changes made since the raw save.
             throw NoticeError.resultSave
@@ -181,8 +168,7 @@ enum NoticeStore {
             if let id = record.syncID { context.insert(PendingSheetDeletion(id)) }
             record.credit?.updatedAt = Date()
             context.delete(record)
-            try save(context)
-            CreditStore.changed(in: context, source: didChange)
+            try AfterSave.commit(in: context)
         } catch {
             context.rollback()
             throw NoticeError.deletion

@@ -148,13 +148,7 @@ struct RootTabView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
             setKeyboardVisible(false)
         }
-        .onReceive(NotificationCenter.default.publisher(for: NoticeStore.didChange)) { _ in
-            quickEntryRouter.reconcileSavedToast(in: context)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: AssetStore.didChange)) { _ in
-            quickEntryRouter.reconcileSavedToast(in: context)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: CreditStore.didChange)) { _ in
+        .onLedgerRefresh {
             quickEntryRouter.reconcileSavedToast(in: context)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.voiceOverStatusDidChangeNotification)) { _ in

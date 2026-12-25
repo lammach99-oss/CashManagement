@@ -35,9 +35,25 @@ enum EntryDemo {
     static func checkMigration(in context: ModelContext, backupFixture: URL? = nil) throws {
         guard let card = try EntryStore.cards(in: context).first(where: { !$0.isAutomatic })
         else { fatalError("Missing manual card") }
+        let before = AfterSave.revision
         let category = try EntryStore.addCategory(name: "Thử", direction: .incoming, in: context)
+        guard AfterSave.revision == before + 1 else { fatalError("Expected one category refresh") }
+
+        let invalid = StoredNotice(manualAt: Date())
+        invalid.isManual = false
+        invalid.processed = false
+        context.insert(invalid)
+        do {
+            try NoticeStore.process(invalid, in: context)
+            fatalError("Accepted an unknown notice source")
+        } catch NoticeError.resultSave {}
+        guard !context.hasChanges, AfterSave.revision == before + 1 else {
+            fatalError("Rolled back notice refreshed the ledger")
+        }
+
         var draft = EntryDraft(direction: .incoming, amount: 100, categoryID: category.id, card: .asset(card.id))
         let id = try EntryStore.save(draft, editing: nil, accepting: [], in: context)
+        guard AfterSave.revision == before + 2 else { fatalError("Expected one entry refresh") }
         guard let row = try NoticeSnapshotQueries.fetchRecord(id: id, in: context),
               row.card?.amount == card.amount, try balance(card.id, in: context) == card.amount + 100,
               row.categoryID == category.id, row.isManual else {
@@ -47,7 +63,9 @@ enum EntryDemo {
         guard row.categoryID == nil, row.categoryName == nil else { fatalError("Deleted category still in use") }
         draft.categoryID = nil
         let entered = row.enteredAt
+        let beforeBalance = AfterSave.revision
         try AssetStore.setAmount(500, id: card.id, in: context)
+        guard AfterSave.revision == beforeBalance + 1 else { fatalError("Expected one wallet refresh") }
         for amount in [Int64(200), 300] {
             draft.amount = amount
             try EntryStore.save(draft, editing: id, accepting: [], in: context)
@@ -223,17 +241,17 @@ enum EntryDemo {
             guard try !SheetSync.hasLocalData(in: test) else { fatalError("Counted untouched cards") }
             guard let first = try test.fetch(assets).first else { fatalError("Missing starter card") }
             first.updatedAt = Date()
-            try NoticeStore.save(test)
+            try AfterSave.saveOnly(test)
             guard try SheetSync.hasLocalData(in: test) else { fatalError("Ignored entered zero balance") }
             first.updatedAt = nil
-            try NoticeStore.save(test)
+            try AfterSave.saveOnly(test)
             let notice = BankNotice(source: .momo, title: "Đã nhận 200.000đ", subtitle: "", body: "",
                                     receivedAt: Date())
             let raw = StoredNotice(notice)
             let id = UUID().uuidString
             raw.syncID = id
             test.insert(raw)
-            try NoticeStore.save(test)
+            try AfterSave.saveOnly(test)
             // A crash after the raw save and one after processing must both be safe.
             try NoticeStore.record(notice, id: id, in: test)
             try NoticeStore.record(notice, id: id, in: test)
@@ -387,9 +405,11 @@ enum EntryDemo {
     private static func capture(_ bank: BankSource, title: String, body: String = "Gốc",
                                 at date: Date = Date(), in context: ModelContext) throws -> StoredNotice {
         let notice = StoredNotice(BankNotice(source: bank, title: title, subtitle: "", body: body, receivedAt: date))
+        let before = AfterSave.revision
         context.insert(notice)
-        try context.save()
+        try AfterSave.saveOnly(context)
         try NoticeStore.process(notice, in: context)
+        guard AfterSave.revision == before + 1 else { fatalError("Expected one notice refresh") }
         return notice
     }
 

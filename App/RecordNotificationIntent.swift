@@ -34,8 +34,7 @@ struct RecordNotificationIntent: AppIntent {
         let notice = BankNotice(source: source.source, title: notificationTitle ?? "",
                                 subtitle: subtitle ?? "", body: body ?? "", receivedAt: Date())
         guard try NoticeStore.capture(notice) else { return .result() }
-        await Reminders.shared.refresh()
-        await SheetSync.shared.syncAfterCapture()
+        await AfterSave.finishCapture()
         return .result()
     }
 }

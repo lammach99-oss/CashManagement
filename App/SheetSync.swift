@@ -67,19 +67,6 @@ enum SheetSyncError: LocalizedError {
         #endif
 
         restore()
-        let center = NotificationCenter.default
-        _ = center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-            Task { @MainActor in await self.sync() }
-        }
-        for name in [NoticeStore.didChange, AssetStore.didChange] {
-            _ = center.addObserver(forName: name, object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated { self.schedule() }
-            }
-        }
-        // The store may open after the first activation notification.
-        if UIApplication.shared.applicationState == .active {
-            Task { await self.sync() }
-        }
     }
 
     private func restore() {
@@ -107,7 +94,7 @@ enum SheetSyncError: LocalizedError {
         }
     }
 
-    private func schedule() {
+    func schedule() {
         guard !waitingForRestore, connection != nil || session != nil else { return }
         debounce?.cancel()
         debounce = Task {
@@ -168,6 +155,7 @@ enum SheetSyncError: LocalizedError {
     // Give Shortcuts a brief head start on the upload. Never wait for a network timeout.
     func syncAfterCapture() async {
         guard status != .disconnected else { return }
+        debounce?.cancel()
         let grace = Task { try await Task.sleep(for: .seconds(2)) }
         Task {
             await sync()
@@ -284,16 +272,10 @@ enum SheetSyncError: LocalizedError {
             return SheetNotice(id: id, bank: notice.sourceName, item: notice.ledgerItem,
                                memo: notice.memo, category: notice.categoryName)
         }
-        try save(context)
+        do { try AfterSave.saveOnly(context) }
+        catch { throw SheetSyncError.localData }
         return SheetPayload(token: token, notices: rows, assets: assets, deletedIDs: deleted,
                             timeZone: LedgerFormat.calendar.timeZone.identifier, gold: gold, credits: credits)
-    }
-
-    private func save(_ context: ModelContext) throws {
-        do { try NoticeStore.save(context) } catch {
-            context.rollback()
-            throw SheetSyncError.localData
-        }
     }
 
     struct BackupRequest: Encodable {

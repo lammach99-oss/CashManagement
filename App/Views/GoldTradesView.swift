@@ -78,8 +78,7 @@ struct GoldTradesView: View {
             GoldTradeFormSheet(
                 target: target,
                 hasExistingTrades: !trades.isEmpty,
-                typedCardChi: typedCardChi,
-                onSaved: { reload() }
+                typedCardChi: typedCardChi
             )
         }
         .confirmationDialog(
@@ -102,7 +101,7 @@ struct GoldTradesView: View {
         } message: {
             Text(errorMessage ?? "")
         }
-        .onAppear {
+        .onLedgerRefresh {
             reload()
             if autoOpenNewForm && !didAutoOpenForm {
                 didAutoOpenForm = true
@@ -111,18 +110,7 @@ struct GoldTradesView: View {
                 }
             }
         }
-        .task {
-            await priceStore.refresh(force: false)
-            reload()
-        }
-        .onChange(of: priceStore.isRefreshing) { _, refreshing in
-            if !refreshing {
-                reload()
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: AssetStore.didChange)) { _ in
-            reload()
-        }
+        .task { await priceStore.refresh(force: false) }
     }
 
     private var emptyStateView: some View {
@@ -243,7 +231,6 @@ struct GoldTradesView: View {
         .clearsBottomBar()
         .refreshable {
             await priceStore.refresh(force: true)
-            reload()
         }
     }
 
@@ -262,7 +249,6 @@ struct GoldTradesView: View {
     private func deleteTrade(_ trade: GoldTrade) {
         do {
             try GoldTradeStore.delete(id: trade.id, in: context)
-            reload()
         } catch {
             errorMessage = error.localizedDescription
         }

@@ -10,7 +10,6 @@ struct CreditPaySheet: View {
 
     let credit: CreditSnapshot
     let explicitTransfer: Transfer?
-    let onSaved: @MainActor () -> Void
 
     @State private var move: CreditMoveDraft?
     @State private var expression = AmountExpression()
@@ -24,12 +23,10 @@ struct CreditPaySheet: View {
 
     init(
         credit: CreditSnapshot,
-        explicitTransfer: Transfer? = nil,
-        onSaved: @escaping @MainActor () -> Void = {}
+        explicitTransfer: Transfer? = nil
     ) {
         self.credit = credit
         self.explicitTransfer = explicitTransfer
-        self.onSaved = onSaved
     }
 
     private var activeTransfer: Transfer {
@@ -183,11 +180,8 @@ struct CreditPaySheet: View {
                 Text(errorMessage ?? "")
             }
         }
-        .onAppear {
-            loadInitialState()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: AssetStore.didChange)) { _ in
-            reloadCards()
+        .onLedgerRefresh {
+            if didLoad { reloadCards() } else { loadInitialState() }
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
@@ -344,7 +338,6 @@ struct CreditPaySheet: View {
 
     @MainActor
     private func loadInitialState() {
-        guard !didLoad else { return }
         didLoad = true
         maxDate = Date()
         do {
@@ -372,6 +365,7 @@ struct CreditPaySheet: View {
 
     @MainActor
     private func reloadCards() {
+        maxDate = Date()
         guard let currentMove = move else { return }
         do {
             walletCards = try EntryStore.cards(in: context)
@@ -424,7 +418,6 @@ struct CreditPaySheet: View {
                 amount: amount,
                 in: context
             )
-            onSaved()
             dismiss()
         } catch EntryError.confirm {
             do {

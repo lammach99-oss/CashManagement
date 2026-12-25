@@ -169,7 +169,7 @@ enum RestoreFiles {
         for id in try missing.subtracting(deleted(restored)) { restored.insert(PendingSheetDeletion(id)) }
         let missingGold = try trades(current).union(deletedGold(current)).subtracting(trades(restored))
         for id in try missingGold.subtracting(deletedGold(restored)) { restored.insert(PendingGoldDeletion(id)) }
-        try NoticeStore.save(restored, staging: true)
+        try AfterSave.saveOnly(restored, staging: true)
     }
 
     private static func recoverMoves() throws {

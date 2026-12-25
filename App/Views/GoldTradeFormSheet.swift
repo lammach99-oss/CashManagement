@@ -10,7 +10,6 @@ struct GoldTradeFormSheet: View {
     let target: GoldTradeFormTarget
     let hasExistingTrades: Bool
     let typedCardChi: Decimal?
-    let onSaved: @MainActor () -> Void
 
     @State private var isBuy = true
     @State private var kind: GoldKind = .sjc
@@ -28,13 +27,11 @@ struct GoldTradeFormSheet: View {
     init(
         target: GoldTradeFormTarget,
         hasExistingTrades: Bool,
-        typedCardChi: Decimal?,
-        onSaved: @escaping @MainActor () -> Void
+        typedCardChi: Decimal?
     ) {
         self.target = target
         self.hasExistingTrades = hasExistingTrades
         self.typedCardChi = typedCardChi
-        self.onSaved = onSaved
     }
 
     private enum FormField: Hashable {
@@ -577,7 +574,6 @@ struct GoldTradeFormSheet: View {
         )
         do {
             try GoldTradeStore.save(draft, editing: editingTrade?.id, in: context)
-            onSaved()
             dismiss()
         } catch {
             storeError = error.localizedDescription

@@ -78,7 +78,6 @@ enum CreditError: LocalizedError {
 
 @MainActor
 enum CreditStore {
-    static let didChange = Notification.Name("CashManagement.CreditsChanged")
 
     static func find(_ id: PersistentIdentifier, in context: ModelContext) throws -> StoredCredit {
         let query = FetchDescriptor<StoredCredit>(predicate: #Predicate { $0.persistentModelID == id })
@@ -234,7 +233,7 @@ enum CreditStore {
                 throw error
             }
         }
-        try EntryStore.commit(in: context)
+        try AfterSave.commit(in: context)
         if draft.remindersOn && draft.schedule != .none {
             Task { await Reminders.shared.requestPermissionIfNeeded() }
         }
@@ -257,7 +256,7 @@ enum CreditStore {
             }
         }
         context.delete(credit)
-        try EntryStore.commit(in: context)
+        try AfterSave.commit(in: context)
     }
 
     static func markSettled(id: PersistentIdentifier, in context: ModelContext) throws {
@@ -266,7 +265,7 @@ enum CreditStore {
         guard case .monthly = credit.schedule, let key = credit.status(now: now).statementKey else { throw CreditError.schedule }
         credit.settledStatement = key
         credit.updatedAt = now
-        try EntryStore.commit(in: context)
+        try AfterSave.commit(in: context)
     }
 
     static func newMove(for id: PersistentIdentifier, in context: ModelContext) throws -> CreditMoveDraft {
@@ -308,7 +307,7 @@ enum CreditStore {
         let credit = try find(move.creditID, in: context)
         let row = try EntryStore.stage(entry(for: move, on: credit), editing: nil, accepting: accepting,
                                        move: credit, in: context)
-        try EntryStore.commit(in: context)
+        try AfterSave.commit(in: context)
         return row.persistentModelID
     }
 
@@ -357,7 +356,7 @@ enum CreditStore {
         row.isCreditOpening = false
         credit?.updatedAt = now
         EntryStore.recount(amount, direction: direction.rawValue, in: rows)
-        try EntryStore.commit(in: context)
+        try AfterSave.commit(in: context)
     }
 
     static func sheetCredits(in context: ModelContext) throws -> [SheetCredit] {
@@ -373,15 +372,6 @@ enum CreditStore {
             return SheetCredit(name: credit.name, kind: credit.kind, owed: status.owed, limit: credit.limit,
                                toPay: toPay, due: status.state == .notYet ? status.nextDue : status.due,
                                updated: credit.updatedAt)
-        }
-    }
-
-    static func changed(in context: ModelContext, source: Notification.Name) {
-        DailyTotal.record(in: context)
-        NotificationCenter.default.post(name: source, object: nil)
-        NotificationCenter.default.post(name: didChange, object: nil)
-        if source == NoticeStore.didChange {
-            Task { await Reminders.shared.refresh() }
         }
     }
 }

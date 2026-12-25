@@ -50,8 +50,7 @@ private struct StoreRoot: View {
                     }
                     .task(id: scenePhase) {
                         if scenePhase == .active {
-                            DailyTotal.record(in: container.mainContext)
-                            await Reminders.shared.refresh()
+                            await AfterSave.opened(in: container.mainContext)
                             await PriceStore.shared.refresh(force: false)
                         }
                     }
@@ -113,7 +112,6 @@ private struct StoreRoot: View {
     private func open() {
         do {
             container = try NoticeStore.container()
-            _ = SheetSync.shared
             showRestoreFailureIfNeeded()
             errorMessage = nil
         } catch {

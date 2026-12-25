@@ -92,7 +92,7 @@ enum GoldTradeStore {
         if rows.isEmpty { try linkCard(in: context) }
         if let old { context.delete(old) }
         context.insert(StoredGoldTrade(trade))
-        try AssetStore.save(in: context)
+        try AfterSave.commit(in: context)
     }
 
     static func delete(id: String, in context: ModelContext) throws {
@@ -108,7 +108,7 @@ enum GoldTradeStore {
         }
         context.insert(PendingGoldDeletion(id))
         context.delete(old)
-        try AssetStore.save(in: context)
+        try AfterSave.commit(in: context)
     }
 
     private static func linkCard(in context: ModelContext) throws {

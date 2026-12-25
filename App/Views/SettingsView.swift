@@ -1,4 +1,3 @@
-import Combine
 import SwiftUI
 import UIKit
 
@@ -203,11 +202,7 @@ struct SettingsView: View {
                     SetupGuideSheet(embedded: true)
                 }
             }
-            .onReceive(Publishers.Merge3(
-                NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange),
-                NotificationCenter.default.publisher(for: .NSCalendarDayChanged),
-                NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
-            ).receive(on: DispatchQueue.main)) { _ in
+            .onLedgerRefresh {
                 referenceNow = Date()
             }
         }

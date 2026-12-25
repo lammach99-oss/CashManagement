@@ -8,7 +8,6 @@ struct QuickEntrySheet: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let target: QuickEntryTarget
-    let onSaved: (@MainActor () -> Void)?
 
     @State private var draft: EntryDraft? = nil
     @State private var expression = AmountExpression()
@@ -27,14 +26,6 @@ struct QuickEntrySheet: View {
     @State private var didLoad = false
     @State private var editSaveFeedbackCount = 0
     @FocusState private var isContentFocused: Bool
-
-    init(
-        target: QuickEntryTarget,
-        onSaved: (@MainActor () -> Void)? = nil
-    ) {
-        self.target = target
-        self.onSaved = onSaved
-    }
 
     private static let builtInIDs = Set(Categories.builtIn.map(\.id))
 
@@ -269,13 +260,9 @@ struct QuickEntrySheet: View {
             }
         }
         .sensoryFeedback(.success, trigger: editSaveFeedbackCount)
-        .onAppear {
-            loadInitialState()
+        .onLedgerRefresh {
+            if didLoad { reloadChoices() } else { loadInitialState() }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NoticeStore.didChange)) { _ in reloadCards() }
-        .onReceive(NotificationCenter.default.publisher(for: AssetStore.didChange)) { _ in reloadCards() }
-        .onReceive(NotificationCenter.default.publisher(for: CreditStore.didChange)) { _ in reloadCards() }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in reloadCards() }
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
     }
@@ -426,9 +413,11 @@ struct QuickEntrySheet: View {
     }
 
     @MainActor
-    private func reloadCards() {
+    private func reloadChoices() {
+        maxDate = Date()
         guard let draft else { return }
         do {
+            categories = try EntryStore.categories(draft.direction, in: context)
             cards = try EntryStore.cards(in: context)
             creditCards = try EntryStore.creditCards(in: context)
             switch draft.card {
@@ -460,7 +449,6 @@ struct QuickEntrySheet: View {
 
     @MainActor
     private func loadInitialState() {
-        guard !didLoad else { return }
         didLoad = true
         maxDate = Date()
 
@@ -551,7 +539,6 @@ struct QuickEntrySheet: View {
                 direction: direction,
                 in: context
             )
-            categories = try EntryStore.categories(direction, in: context)
             draft?.categoryID = created.id
         } catch {
             errorMessage = error.localizedDescription
@@ -560,10 +547,8 @@ struct QuickEntrySheet: View {
 
     @MainActor
     private func deleteCustomCategory(_ category: SpendingCategory) {
-        guard let direction = draft?.direction else { return }
         do {
             try EntryStore.deleteCategory(id: category.id, in: context)
-            categories = try EntryStore.categories(direction, in: context)
             if draft?.categoryID == category.id {
                 draft?.categoryID = nil
             }
@@ -621,7 +606,6 @@ struct QuickEntrySheet: View {
             } else {
                 editSaveFeedbackCount += 1
             }
-            onSaved?()
             dismiss()
         } catch EntryError.confirm {
             do {

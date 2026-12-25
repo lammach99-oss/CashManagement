@@ -50,10 +50,6 @@ struct WalletCardDetail: View {
         asset.usesGoldTrades || (holdsGold && canLinkFirstGoldTrade)
     }
 
-    private var referenceMonth: Date {
-        Ledger.month(of: referenceNow, calendar: LedgerFormat.calendar)
-    }
-
     private var manualGoldChi: Decimal? {
         guard !asset.usesGoldTrades else { return nil }
         for holding in asset.holdings {
@@ -86,7 +82,6 @@ struct WalletCardDetail: View {
                 }
                 .refreshable {
                     await onRefreshPrices()
-                    reload(resetPage: false)
                 }
             } else {
                 detailContent
@@ -96,10 +91,7 @@ struct WalletCardDetail: View {
             GoldTradeFormSheet(
                 target: target,
                 hasExistingTrades: !goldTrades.isEmpty,
-                typedCardChi: manualGoldChi,
-                onSaved: {
-                    reload(resetPage: false)
-                }
+                typedCardChi: manualGoldChi
             )
         }
         .alert("Lỗi dữ liệu", isPresented: hasError) {
@@ -107,29 +99,9 @@ struct WalletCardDetail: View {
         } message: {
             Text(errorMessage ?? "")
         }
-        .onAppear {
-            reload(resetPage: false)
-        }
-        .onChange(of: asset) { oldValue, newValue in
-            reload(resetPage: oldValue.id != newValue.id)
-        }
-        .onChange(of: referenceMonth) { _, _ in
-            reload(resetPage: false)
-        }
-        .onChange(of: priceStore.isRefreshing) { _, refreshing in
-            if !refreshing {
-                reload(resetPage: false)
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NoticeStore.didChange)) { _ in
-            reload(resetPage: false)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: AssetStore.didChange)) { _ in
-            reload(resetPage: false)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: CreditStore.didChange)) { _ in
-            reload(resetPage: false)
-        }
+        // The wallet supplies the new snapshot and time together after each refresh.
+        .onChange(of: referenceNow, initial: true) { reload(resetPage: false) }
+        .onChange(of: asset.id) { reload(resetPage: true) }
     }
 
     private var detailContent: some View {

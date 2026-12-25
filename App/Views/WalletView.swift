@@ -1,5 +1,4 @@
 import CashCore
-import Combine
 import SwiftData
 import SwiftUI
 import UIKit
@@ -11,7 +10,6 @@ enum WalletRoute: Hashable {
 
 struct WalletView: View {
     @Environment(\.modelContext) private var context
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .body) private var closedCardHeight: CGFloat = 122
@@ -22,6 +20,7 @@ struct WalletView: View {
     let onOpenReport: () -> Void
 
     @State private var assets: [AssetSnapshot] = []
+    @State private var loadedRevision: Int?
     @State private var firstGoldLinkCardID: PersistentIdentifier?
     @State private var navigationPath: [WalletRoute] = []
     @State private var monthSummary: PeriodTotals?
@@ -140,15 +139,12 @@ struct WalletView: View {
                     case .transaction(let initial):
                         TransactionDetailView(
                             initialSnapshot: initial,
-                            latestSnapshot: (try? NoticeSnapshotQueries.fetchRecord(id: initial.id, in: context)).map(NoticeSnapshot.init),
                             calendar: LedgerFormat.calendar,
                             onReprocess: { id in
                                 try NoticeSnapshotQueries.reprocess(id: id, in: context)
-                                reload(animate: true)
                             },
                             onDelete: { id in
                                 try NoticeSnapshotQueries.delete(id: id, in: context)
-                                reload(animate: true)
                             }
                         )
                     }
@@ -183,8 +179,8 @@ struct WalletView: View {
             Text(errorMessage ?? "")
         }
         .sensoryFeedback(.impact(weight: .light), trigger: saveFeedbackCount)
-        .onAppear {
-            reload(animate: false)
+        .onLedgerRefresh {
+            reload(animate: hasSettled)
             if !hasSettled {
                 Task { @MainActor in
                     hasSettled = true
@@ -195,7 +191,7 @@ struct WalletView: View {
             #endif
         }
         .task {
-            await refreshPrices(force: false)
+            await priceStore.refresh(force: false)
         }
         .onChange(of: reselectToken) { _, _ in
             if !navigationPath.isEmpty {
@@ -204,36 +200,6 @@ struct WalletView: View {
             if openedCardID != nil {
                 closeCard()
             }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                reload(animate: false)
-                Task { @MainActor in
-                    await refreshPrices(force: false)
-                }
-            }
-        }
-        .onChange(of: priceStore.isRefreshing) { _, refreshing in
-            if !refreshing {
-                reload(animate: true)
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: AssetStore.didChange)) { _ in
-            reload(animate: true)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NoticeStore.didChange)) { _ in
-            reload(animate: true)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: CreditStore.didChange)) { _ in
-            reload(animate: true)
-        }
-        .onReceive(Publishers.Merge3(
-            NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange),
-            NotificationCenter.default.publisher(for: .NSCalendarDayChanged),
-            NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
-        ).receive(on: DispatchQueue.main)) { _ in
-            referenceNow = Date()
-            reload(animate: false)
         }
     }
 
@@ -275,7 +241,7 @@ struct WalletView: View {
                             sheetTarget = AmountSheetTarget(asset: opened)
                         },
                         onRefreshPrices: {
-                            await refreshPrices(force: true)
+                            await priceStore.refresh(force: true)
                         },
                         onMissingCard: {
                             closeCard(animated: false)
@@ -321,7 +287,7 @@ struct WalletView: View {
         }
         .clearsBottomBar()
         .refreshable {
-            await refreshPrices(force: true)
+            await priceStore.refresh(force: true)
         }
         .accessibilityAction(.escape) {
             if isCardOpen {
@@ -388,7 +354,7 @@ struct WalletView: View {
                                 sheetTarget = AmountSheetTarget(asset: opened)
                             },
                             onRefreshPrices: {
-                                await refreshPrices(force: true)
+                                await priceStore.refresh(force: true)
                             },
                             onMissingCard: {
                                 closeCard(animated: false)
@@ -467,7 +433,7 @@ struct WalletView: View {
             }
             .refreshable {
                 guard !isCardOpen else { return }
-                await refreshPrices(force: true)
+                await priceStore.refresh(force: true)
             }
             .accessibilityAction(.escape) {
                 if isCardOpen {
@@ -706,13 +672,10 @@ struct WalletView: View {
     }
 
     @MainActor
-    private func refreshPrices(force: Bool) async {
-        await priceStore.refresh(force: force)
-        reload(animate: true)
-    }
-
-    @MainActor
     private func reload(animate: Bool) {
+        // Add and rename need the updated snapshot before the next SwiftUI render.
+        guard loadedRevision != AfterSave.revision else { return }
+        loadedRevision = AfterSave.revision
         referenceNow = Date()
         let calendar = LedgerFormat.calendar
         do {
@@ -780,14 +743,12 @@ struct WalletView: View {
     private func saveAmount(id: PersistentIdentifier, entry: Int64, mode: EntryMode) throws {
         try AssetStore.apply(entry, mode: mode, id: id, in: context)
         saveFeedbackCount += 1
-        reload(animate: true)
     }
 
     @MainActor
     private func saveHoldings(id: PersistentIdentifier, holdings: [Holding]) throws {
         try AssetStore.setHoldings(holdings, id: id, in: context)
         saveFeedbackCount += 1
-        reload(animate: true)
     }
 
     @MainActor
@@ -806,7 +767,6 @@ struct WalletView: View {
         if openedCardID == id {
             closeCard(animated: false)
         }
-        reload(animate: true)
     }
 
     @MainActor
