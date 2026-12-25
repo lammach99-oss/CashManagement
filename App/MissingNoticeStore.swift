@@ -35,11 +35,15 @@ enum MissingNoticeStore {
         })
         let rows = try context.fetch(query)
         let manual = rows.filter { $0.isManual && !$0.possibleDuplicate && $0.card?.isAutomatic == true }
-        let ids = Set(manual.compactMap(\.syncID))
-        let ignored = try context.fetch(FetchDescriptor<StoredIgnoredGap>()).filter {
-            $0.entryID.map(ids.contains) ?? true
+        let ignored = try context.fetch(FetchDescriptor<StoredIgnoredGap>())
+        let keys = Set(ignored.filter { $0.entryID == nil }.map(\.key))
+        // A correction only answers its gap while it still holds the missing amount.
+        let corrections = Dictionary(ignored.compactMap { row in row.entryID.map { (row.key, $0) } },
+                                     uniquingKeysWith: { $1 })
+        func isCorrected(_ gap: MissingNotices.Gap) -> Bool {
+            guard let entryID = corrections[gap.key] else { return false }
+            return manual.contains { $0.syncID == entryID && signed($0) == gap.difference }
         }
-        let keys = Set(ignored.map(\.key))
         var readings: [String: [MissingNotices.Reading]] = [:]
         var byID: [String: StoredNotice] = [:]
         // Legacy rows may still be waiting for Sheet sync to assign their first syncID.
@@ -53,12 +57,15 @@ enum MissingNoticeStore {
                                                         balance: balance, isRepeat: row.possibleDuplicate && !row.matchesEntry))
         }
         var result: [MissingNotice] = []
+        let assigned = owners(of: manual, readings: readings, dates: byID.mapValues(\.receivedAt))
         for (account, group) in readings {
             let entries: [MissingNotices.Entry] = manual.compactMap { row in
-                guard row.accountLast4 == nil || row.accountLast4 == account, let amount = signed(row) else { return nil }
+                let owner = row.accountLast4 ?? row.syncID.flatMap { assigned[$0] }
+                guard owner == nil || owner == account, let amount = signed(row) else { return nil }
                 return .init(date: row.receivedAt, amount: amount)
             }
-            for gap in MissingNotices.gaps(account: account, readings: group, manual: entries, ignored: keys) {
+            for gap in MissingNotices.gaps(account: account, readings: group, manual: entries, ignored: keys)
+            where !isCorrected(gap) {
                 guard let first = byID[gap.previousID], let last = byID[gap.nextID] else { continue }
                 let date = first.receivedAt.addingTimeInterval(last.receivedAt.timeIntervalSince(first.receivedAt) / 2)
                 result.append(MissingNotice(id: gap.key, previousID: first.persistentModelID,
@@ -66,6 +73,32 @@ enum MissingNoticeStore {
             }
         }
         return result.sorted { $0.date > $1.date }
+    }
+
+    /// An entry typed without an account explains a gap in only one of several accounts.
+    private static func owners(of manual: [StoredNotice], readings: [String: [MissingNotices.Reading]],
+                               dates: [String: Date]) -> [String: String] {
+        guard readings.count > 1 else { return [:] }
+        var open: [(account: String, gap: MissingNotices.Gap)] = []
+        for account in readings.keys.sorted() {
+            let entries: [MissingNotices.Entry] = manual.compactMap { row in
+                guard row.accountLast4 == account, let amount = signed(row) else { return nil }
+                return .init(date: row.receivedAt, amount: amount)
+            }
+            for gap in MissingNotices.gaps(account: account, readings: readings[account] ?? [], manual: entries) {
+                open.append((account, gap))
+            }
+        }
+        var result: [String: String] = [:]
+        for row in manual.sorted(by: { $0.receivedAt < $1.receivedAt }) where row.accountLast4 == nil {
+            guard let id = row.syncID, let amount = signed(row),
+                  let index = open.firstIndex(where: { item in
+                      guard let a = dates[item.gap.previousID], let b = dates[item.gap.nextID] else { return false }
+                      return item.gap.difference == amount && min(a, b) < row.receivedAt && row.receivedAt < max(a, b)
+                  }) else { continue }
+            result[id] = open.remove(at: index).account
+        }
+        return result
     }
 
     static func ignore(_ gap: MissingNotice, in context: ModelContext) throws {
