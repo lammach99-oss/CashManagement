@@ -2,17 +2,24 @@ import Foundation
 
 public struct SyncMerge: Sendable {
     public let apply: [SyncChange]
-    /// Sheet state at the pull cursor. Advance only by batches the Sheet accepts.
+    /// Sheet state at the pull cursor. Advance only after the entire upload commits.
     public let base: [SyncRecord]
     public let upload: [SyncChange]
     public let needsRebuild: Bool
 
-    /// Local and base are complete snapshots. Remote contains only changes after the cursor.
+    /// Keep the last occurrence of each key in journal order, including deletions.
+    public static func latest(_ changes: [SyncChange]) -> [SyncChange] {
+        var seen = Set<SyncKey>()
+        let latest = changes.reversed().filter { seen.insert($0.key).inserted }
+        return Array(latest.reversed())
+    }
+
+    /// Local and base are complete snapshots. Pass only the latest remote change per key after the cursor.
     public init(base: [SyncRecord], local: [SyncRecord], remote: [SyncChange]) throws {
         try self.init(base: base, local: local, remote: remote, joining: false)
     }
 
-    /// Remote must be the complete pull from cursor zero.
+    /// Pass the latest changes from a complete pull starting at zero.
     public static func join(local: [SyncRecord], remote: [SyncChange]) throws -> Self {
         try Self(base: [], local: local, remote: remote, joining: true)
     }
@@ -43,6 +50,9 @@ public struct SyncMerge: Sendable {
             for (name, kind) in key.kind.links {
                 guard case .string(let id)? = before?.fields[name], current != nil,
                       current?.fields[name] == nil || current?.fields[name] == .null else { continue }
+                // Selecting the other recurring target explicitly replaces the missing one.
+                if key.kind == .recurring,
+                   case .string(_)? = current?.fields[name == "asset" ? "credit" : "asset"] { continue }
                 let target = SyncKey(kind: kind, id: id)
                 if old[target] == nil {
                     current?.fields[name] = .string(id)
@@ -66,9 +76,9 @@ public struct SyncMerge: Sendable {
             if relink || !Self.sameContent(current, result) { apply.append(change) }
             if result != there { upload.append(change) }
         }
-        self.apply = apply.sorted(by: SyncChange.precedes)
+        self.apply = apply.sorted { $0.key.precedes($1.key) }
         self.base = sheet.values.sorted { $0.key.precedes($1.key) }
-        self.upload = upload.sorted(by: SyncChange.precedes)
+        self.upload = upload.sorted { $0.key.precedes($1.key) }
         needsRebuild = localNotices && remoteNotices
     }
 
@@ -168,7 +178,7 @@ private extension SyncKind {
                   ["source", "title", "subtitle", "body", "templateVersion", "missingTemplate"]],
         .rule: [["words"], ["source"], ["direction"], ["categoryID"]],
         .budget: [["limit"], ["categoryID"]],
-        .recurring: [["content"], ["amount"], ["direction"], ["categoryID"], ["asset"], ["credit"],
+        .recurring: [["content"], ["amount"], ["direction"], ["categoryID"], ["asset", "credit"],
                      ["day"], ["everyMonths"], ["startKey"], ["endKey"], ["handled"]],
         .gold: [["entryOrder"], ["isBuy"], ["code"], ["quantity"], ["pricePerChi"], ["date"], ["note"]],
         .gap: [["key"], ["entryID"]],

@@ -7,6 +7,24 @@ final class SyncMergeTests: XCTestCase {
         SyncRecord(kind: kind, id: id, fields: fields)
     }
 
+    func testLatestKeepsFinalChangesInJournalOrderBeforeMergeOrJoin() throws {
+        let asset = row(.asset, ["amount": .integer(1)])
+        let notice = row(.notice, [:])
+        let updated = row(.asset, ["amount": .integer(2)])
+        let journal: [SyncChange] = [.upsert(asset), .upsert(notice), .delete(asset.key),
+                                     .delete(notice.key), .upsert(updated)]
+        XCTAssertThrowsError(try SyncMerge(base: [], local: [], remote: journal)) {
+            XCTAssertEqual($0 as? SyncError, .duplicate(asset.key))
+        }
+        let latest = SyncMerge.latest(journal)
+        XCTAssertEqual(latest, [.delete(notice.key), .upsert(updated)])
+        let plan = try SyncMerge(base: [notice], local: [notice], remote: latest)
+        XCTAssertEqual(plan.base, [updated])
+        XCTAssertTrue(plan.upload.isEmpty)
+        XCTAssertEqual(try SyncMerge.join(local: [], remote: latest).base, [updated])
+        XCTAssertTrue(SyncMerge.latest([]).isEmpty)
+    }
+
     func testWholeSetTracksOnlyWhatTheSheetHasConfirmed() throws {
         let old = row(.asset, ["amount": .integer(5), "name": .string("A")])
         var local = old
@@ -48,7 +66,7 @@ final class SyncMergeTests: XCTestCase {
             (.category, [["name"], ["direction"]]),
             (.budget, [["categoryID"], ["limit"]]),
             (.rule, [["words"], ["source"], ["direction"], ["categoryID"]]),
-            (.recurring, [["content"], ["amount"], ["direction"], ["categoryID"], ["asset"], ["credit"],
+            (.recurring, [["content"], ["amount"], ["direction"], ["categoryID"], ["asset", "credit"],
                           ["day"], ["everyMonths"], ["startKey"], ["endKey"]]),
             (.gap, [["key"], ["entryID"]]),
             (.gold, [["entryOrder"], ["isBuy"], ["code"], ["quantity"], ["pricePerChi"], ["date"], ["note"]]),
@@ -119,6 +137,20 @@ final class SyncMergeTests: XCTestCase {
         XCTAssertEqual(try SyncMerge(base: [], local: [local], remote: []).upload, [.upsert(local)])
     }
 
+    func testRecurringChoosesOneTargetEvenWhenThePreviousTargetWasMissing() throws {
+        let empty = row(.recurring, [:])
+        let asset = row(.recurring, ["asset": .string("a")])
+        let credit = row(.recurring, ["credit": .string("c")])
+        for (local, remote) in [(asset, credit), (credit, asset)] {
+            let conflict = try SyncMerge(base: [empty], local: [local], remote: [.upsert(remote)])
+            XCTAssertEqual(conflict.upload, [.upsert(local)])
+            let switched = try SyncMerge(base: [remote], local: [local], remote: [])
+            XCTAssertEqual(switched.upload, [.upsert(local)])
+            let unresolved = try SyncMerge(base: [remote], local: [empty], remote: [])
+            XCTAssertTrue(unresolved.upload.isEmpty)
+        }
+    }
+
     func testHandledAddsBothAndRemovesOnlyBaseMembersEitherSideRemoved() throws {
         func recurring(_ days: [Int64]) -> SyncRecord {
             row(.recurring, ["handled": .array(days.map(SyncValue.integer))])
@@ -181,7 +213,7 @@ final class SyncMergeTests: XCTestCase {
         XCTAssertEqual(createdHere.apply, [.upsert(expected)])
         XCTAssertEqual(createdHere.upload, [.upsert(asset), .upsert(expected)])
         let detached = try SyncMerge(base: [linked, asset], local: [local], remote: [])
-        XCTAssertEqual(detached.upload, [.upsert(local), .delete(asset.key)])
+        XCTAssertEqual(detached.upload, [.delete(asset.key), .upsert(local)])
     }
 
     func testJoinReplacesKnownRowsAndRetainsUnknownBaseWithoutUploading() throws {
