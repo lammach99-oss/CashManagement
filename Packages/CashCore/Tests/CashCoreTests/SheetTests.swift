@@ -64,6 +64,7 @@ final class SheetTests: XCTestCase {
             let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
             return ["status", "category"].compactMap { json[$0] as? String }
         }
+        XCTAssertEqual(try labels(.betweenCards), ["Chuyển giữa các thẻ", "Chuyển giữa các thẻ"])
         XCTAssertEqual(try labels(.payDebt), ["Trả nợ", "Trả nợ"])
         XCTAssertEqual(try labels(.borrow), ["Vay thêm", "Vay thêm"])
         XCTAssertEqual(try labels(.lend), ["Cho vay", "Cho vay"])

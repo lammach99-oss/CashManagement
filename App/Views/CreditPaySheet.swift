@@ -40,12 +40,13 @@ struct CreditPaySheet: View {
         case .borrow: verb = "Vay thêm"
         case .lend: verb = "Cho vay thêm"
         case .collect: verb = "Thu nợ"
+        case .betweenCards: return activeTransfer.rawValue
         }
         return "\(verb) \(credit.name)"
     }
 
     private var walletStripTitle: String {
-        CreditFormat.transferDirection(activeTransfer) == .outgoing ? "Trả từ" : "Nhận vào"
+        activeTransfer.direction == .outgoing ? "Trả từ" : "Nhận vào"
     }
 
     private var canSave: Bool {

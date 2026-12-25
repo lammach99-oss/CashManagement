@@ -60,6 +60,10 @@ enum NoticeStore {
             cached = container
             // An unreadable inbox must not keep the app closed. It stays for the next launch.
             try? RestoreFiles.replay(in: container.mainContext)
+            Task { @MainActor in
+                await Task.yield()
+                await retryTemplates(in: container.mainContext)
+            }
             return container
         } catch {
             throw NoticeError.openStore
@@ -86,15 +90,13 @@ enum NoticeStore {
             $0.processed && !$0.isManual && $0.reviewReason == nil && $0.repeatGroup == nil
         })
         legacy.fetchLimit = 1
-        guard try context.fetch(legacy).first != nil else { return container }
-        let parsed = try context.fetch(FetchDescriptor<StoredNotice>(predicate: #Predicate {
-            $0.processed && $0.reviewReason == nil
-        }))
-        for (amount, rows) in Dictionary(grouping: parsed, by: \.amount) {
-            guard let amount else { continue }
-            for direction in Set(rows.compactMap(\.direction)) {
-                EntryStore.recount(amount, direction: direction, in: rows)
-            }
+        let assets = try context.fetch(FetchDescriptor<StoredAsset>())
+        for card in assets where card.walletRole == nil {
+            card.walletRole = !card.isAutomatic && card.name == BankSource.momo.profile.walletName
+                ? BankSource.momo.profile.wallet.rawValue : ""
+        }
+        if try context.fetch(legacy).first != nil {
+            try PostingSession.stage(.rebuild, in: context)
         }
         if context.hasChanges { try context.save() }
         return container
@@ -133,28 +135,54 @@ enum NoticeStore {
         try process(record, in: context)
     }
 
+    private static func retryTemplates(in context: ModelContext) async {
+        let query = FetchDescriptor<StoredNotice>(predicate: #Predicate {
+            $0.processed && !$0.isManual && $0.reviewReason != nil
+        })
+        guard let rows = try? context.fetch(query) else { return }
+        for row in rows {
+            await Task.yield()
+            guard !row.isDeleted, row.modelContext != nil, !row.isManual,
+                  let profile = BankSource(rawValue: row.source)?.profile else { continue }
+            let missing = row.missingTemplate || (row.templateVersion == nil && row.reviewReason == profile.noTemplateMessage)
+            if profile.shouldRetry(version: row.templateVersion, missingTemplate: missing) {
+                try? parse(row, in: context)
+            }
+        }
+    }
+
     static func process(_ record: StoredNotice, in context: ModelContext) throws {
         guard !record.processed, !record.isManual else { return }
+        try parse(record, in: context)
+    }
+
+    private static func parse(_ record: StoredNotice, in context: ModelContext) throws {
         do {
             guard let input = record.input else { throw NoticeError.resultSave }
+            let profile = input.source.profile
             switch BankParser.parse(input) {
             case .needsReview(let reason):
                 record.processed = true
+                record.missingTemplate = reason == .noTemplate
                 switch reason {
-                case .noTemplate: record.reviewReason = "Chưa có mẫu thông báo MoMo."
-                case .invalidTitle: record.reviewReason = "Tiêu đề không khớp mẫu số tiền có dấu của Techcombank."
+                case .noTemplate: record.reviewReason = profile.noTemplateMessage
+                case .invalidTitle: record.reviewReason = "Tiêu đề không khớp mẫu số tiền có dấu của \(profile.name)."
                 }
             case .parsed(let transaction):
-                let rows = try EntryStore.peers(transaction.amount, in: context)
-                record.direction = transaction.direction.rawValue
-                record.amount = transaction.amount
-                record.balance = transaction.balance
-                record.accountLast4 = transaction.accountLast4
+                if !profile.carriesBalance { _ = try AssetStore.load(in: context) }
+                var value = Money.Row(id: record.persistentModelID, date: record.receivedAt,
+                                      amount: transaction.amount, direction: transaction.direction)
+                value.syncID = record.syncID
+                value.notice = input
+                value.arrivedAt = record.arrivedAt
+                value.balance = transaction.balance
+                value.account = transaction.accountLast4
+                try PostingSession.stage(.notice(value), in: context, including: record)
                 record.memo = transaction.description
-                record.processed = true
-                EntryStore.recount(transaction.amount, direction: transaction.direction.rawValue, in: rows + [record])
+                record.missingTemplate = false
                 try CategoryRuleStore.apply(to: record, in: context)
             }
+            record.templateVersion = profile.templateVersion
             try AfterSave.commit(in: context)
         } catch {
             context.rollback() // Only undoes changes made since the raw save.
@@ -162,12 +190,25 @@ enum NoticeStore {
         }
     }
 
+    static func moveSuggestions(for id: PersistentIdentifier, in context: ModelContext) throws -> [NoticeSnapshot] {
+        try PostingSession(in: context).suggestions(for: id)
+    }
+
+    static func markMove(_ id: PersistentIdentifier, otherCard: PersistentIdentifier?,
+                         in context: ModelContext) throws {
+        let change = otherCard.map { Money.Change.mark(id, other: $0) } ?? .unmark(id)
+        try PostingSession.stage(change, in: context)
+        try AfterSave.commit(in: context)
+    }
+
+    static func joinMove(_ id: PersistentIdentifier, with peer: PersistentIdentifier, in context: ModelContext) throws {
+        try PostingSession.stage(.join(id, peer), in: context)
+        try AfterSave.commit(in: context)
+    }
+
     static func delete(_ record: StoredNotice, in context: ModelContext) throws {
         do {
-            if let amount = record.amount, let direction = record.direction {
-                let rows = try EntryStore.peers(amount, in: context)
-                EntryStore.recount(amount, direction: direction, in: rows, deleting: record)
-            }
+            try PostingSession.stage(.delete(record.persistentModelID), in: context)
             if let id = record.syncID { context.insert(PendingSheetDeletion(id)) }
             record.credit?.updatedAt = Date()
             context.delete(record)

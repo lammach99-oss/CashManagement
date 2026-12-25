@@ -1,38 +1,35 @@
 import Foundation
 
-public enum DuplicateRule {
-    public static let window: TimeInterval = 10 * 60
-    public static let manualWindow: TimeInterval = 24 * 60 * 60
-
-    public static func matches(_ notice: BankNotice, previous: BankNotice, parsedBalance: Int64?) -> Bool {
-        parsedBalance != nil
-            && abs(notice.receivedAt.timeIntervalSince(previous.receivedAt)) <= window
-            && content(notice) == content(previous)
-    }
+enum DuplicateRule {
+    static let window: TimeInterval = 10 * 60
+    static let manualWindow: TimeInterval = 24 * 60 * 60
 
     private static func content(_ notice: BankNotice) -> [String] {
         [notice.source.rawValue, notice.title, notice.subtitle, notice.body]
     }
 
-    public static func canMatch(credit: CreditKind?, transfer: Transfer?) -> Bool {
+    static func canMatch(credit: CreditKind?, transfer: Transfer?) -> Bool {
         credit != .card || transfer != nil
     }
 
-    public static func compatible(_ entry: String?, _ notice: String?) -> Bool {
+    static func compatible(_ entry: String?, _ notice: String?) -> Bool {
         entry == nil || notice == nil || entry == notice
     }
 
-    public struct Manual {
+    struct Manual {
         let date: Date
         let creditID: String?
+        let role: WalletRole?
 
-        public init(_ date: Date, creditID: String? = nil) {
+        init(_ date: Date, creditID: String? = nil, role: WalletRole? = nil) {
+            self.role = role
             self.date = date
             self.creditID = creditID
         }
     }
 
-    public struct Bank {
+    struct Bank {
+        let key: String
         let notice: BankNotice
         let balance: Int64?
         let group: String?
@@ -41,10 +38,12 @@ public enum DuplicateRule {
         let legacyRepeat: Bool
         let creditID: String?
         let hasTransfer: Bool
+        let isMove: Bool
 
-        public init(_ notice: BankNotice, balance: Int64?, group: String?,
-                    arrivedAt: Date? = nil, countedByUser: Bool = false, legacyRepeat: Bool = false,
-                    creditID: String? = nil, hasTransfer: Bool = false) {
+        init(_ notice: BankNotice, balance: Int64?, group: String?,
+             arrivedAt: Date? = nil, countedByUser: Bool = false, legacyRepeat: Bool = false,
+             creditID: String? = nil, hasTransfer: Bool = false, isMove: Bool = false, key: String? = nil) {
+            self.key = key ?? String(describing: notice.receivedAt.timeIntervalSince1970)
             self.notice = notice
             self.balance = balance
             self.group = group
@@ -53,21 +52,22 @@ public enum DuplicateRule {
             self.legacyRepeat = legacyRepeat
             self.creditID = creditID
             self.hasTransfer = hasTransfer
+            self.isMove = isMove
         }
     }
 
-    public struct Decision {
-        public let group: String
-        public let receivedAt: Date
-        fileprivate let isRepeat: Bool
-        public fileprivate(set) var matchedEntry: Int?
-        public var matchesEntry: Bool { matchedEntry != nil }
-        public fileprivate(set) var coveredEntry: Int?
+    struct Decision {
+        let group: String
+        let receivedAt: Date
+        fileprivate var isRepeat: Bool
+        var matchedEntry: Int?
+        var matchesEntry: Bool { matchedEntry != nil }
+        var coveredEntry: Int?
         fileprivate var promoted = false
 
-        public func inheritsLink(hasOwn: Bool) -> Bool { promoted && !hasOwn }
+        func inheritsLink(hasOwn: Bool) -> Bool { promoted && !hasOwn }
 
-        public var possibleDuplicate: Bool { isRepeat || matchesEntry }
+        var possibleDuplicate: Bool { isRepeat || matchesEntry }
     }
 
     // Join both kinds of links before choosing originals. A late arrival can bridge
@@ -102,15 +102,11 @@ public enum DuplicateRule {
     }
 
     /// One amount and direction. Deleted and user-counted rows link repeats but never match entries.
-    public static func recount(_ banks: [Bank], manual: [Date], deleting: Int? = nil) -> [Decision] {
-        recount(banks, entries: manual.map { Manual($0) }, deleting: deleting)
-    }
-
-    public static func recount(_ banks: [Bank], entries: [Manual], deleting: Int? = nil) -> [Decision] {
+    static func recount(_ banks: [Bank], entries: [Manual], deleting: Int? = nil) -> [Decision] {
         var result = banks.map { Decision(group: "", receivedAt: $0.notice.receivedAt, isRepeat: false) }
         var originals = [Int]()
         for members in chains(banks) {
-            let group = members.compactMap { banks[$0].group }.first ?? UUID().uuidString
+            let group = members.compactMap { banks[$0].group }.first ?? banks[members[0]].key
             guard let first = members.map({ banks[$0].notice.receivedAt }).min() else { continue }
             let original = members.first { $0 != deleting && !banks[$0].countedByUser }
             // Keep the earliest reading on the first survivor even if overridden.
@@ -132,10 +128,27 @@ public enum DuplicateRule {
             let a = result[$0].receivedAt, b = result[$1].receivedAt
             return a == b ? $0 < $1 : a < b
         }
+        // Pair each cross-source payment once. Keep the balance-bearing original,
+        // regardless of arrival order. These are not permanent same-content chains.
+        func isMove(_ i: Int) -> Bool {
+            if banks[i].isMove { return true }
+            guard let deleting, banks[deleting].isMove else { return false }
+            return result[i].inheritsLink(hasOwn: banks[i].creditID != nil || banks[i].hasTransfer)
+        }
+        var paired = Set<Int>()
+        for i in originals {
+            guard !isMove(i), let source = banks[i].notice.source.profile.mayRepeat,
+                  let other = originals.first(where: { j in
+                      !paired.contains(j) && !isMove(j) && banks[j].notice.source == source &&
+                      abs(result[j].receivedAt.timeIntervalSince(result[i].receivedAt)) <= window
+                  }) else { continue }
+            paired.insert(other)
+            result[i].isRepeat = true
+        }
         let order = entries.indices.sorted { entries[$0].date < entries[$1].date }
         var used = Set<Int>()
         var start = 0
-        for i in originals {
+        for i in originals where !result[i].isRepeat && !isMove(i) {
             let date = result[i].receivedAt
             while start < order.count && (used.contains(order[start]) ||
                 date.timeIntervalSince(entries[order[start]].date) > manualWindow) { start += 1 }
@@ -145,10 +158,11 @@ public enum DuplicateRule {
             }
             for j in order.dropFirst(start) {
                 if entries[j].date.timeIntervalSince(date) > manualWindow { break }
+                if let role = entries[j].role, creditID != nil || role != banks[i].notice.source.profile.wallet { continue }
                 guard !used.contains(j), compatible(entries[j].creditID, creditID) else { continue }
                 used.insert(j)
                 result[i].matchedEntry = j
-                if banks[i].balance != nil && banks[i].notice.source == .techcombank {
+                if banks[i].balance != nil && banks[i].notice.source.profile.feedsAutomatic {
                     result[i].coveredEntry = j
                 }
                 break

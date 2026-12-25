@@ -10,7 +10,7 @@ enum FeatureDemo {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let url = folder.appendingPathComponent("notices.store")
-        // The 1.4 entities are unchanged. Keep the old roster independent of NoticeStore.schema.
+        // Keep the old roster independent of NoticeStore.schema. DemoData holds the frozen 1.4 fields.
         try autoreleasepool {
             let schema = Schema([StoredNotice.self, StoredAsset.self, PendingSheetDeletion.self,
                                  StoredGoldDay.self, StoredCoinPrice.self, StoredGoldTrade.self, PendingGoldDeletion.self,

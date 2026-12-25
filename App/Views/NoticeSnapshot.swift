@@ -23,6 +23,9 @@ struct NoticeSnapshot: Identifiable, Hashable {
     let isManual: Bool
     let cardID: PersistentIdentifier?
     let cardName: String?
+    let otherCardID: PersistentIdentifier?
+    let otherCardName: String?
+    let joined: Bool
     let creditID: PersistentIdentifier?
     let creditName: String?
     let creditKind: CreditKind?
@@ -48,6 +51,9 @@ struct NoticeSnapshot: Identifiable, Hashable {
         isManual = record.isManual
         cardID = record.card?.persistentModelID
         cardName = record.card?.name
+        otherCardID = record.otherCard?.persistentModelID
+        otherCardName = record.otherCard?.name
+        joined = record.joinID != nil
         creditID = record.credit?.persistentModelID
         creditName = record.credit?.name
         creditKind = record.credit?.kind

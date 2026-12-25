@@ -1,0 +1,512 @@
+import CashCore
+import Foundation
+import XCTest
+
+final class PostingTests: XCTestCase {
+    typealias Book = Posting<String>
+    typealias Row = Book.Row
+    let now = Date(timeIntervalSince1970: 200_000)
+    func time(_ seconds: Double) -> Date { Date(timeIntervalSince1970: seconds) }
+
+    func entry(_ id: String, _ seconds: Double, _ amount: Int64 = 123,
+               _ direction: Direction = .outgoing, card: String? = nil) -> Row {
+        var row = Row(id: id, date: time(seconds), amount: amount, direction: direction)
+        row.card = card
+        return row
+    }
+
+    func notice(_ id: String, _ seconds: Double, _ amount: Int64 = 123,
+                _ direction: Direction = .outgoing, balance: Int64? = nil,
+                source: BankSource = .techcombank, body: String = "") -> Row {
+        var row = entry(id, seconds, amount, direction)
+        row.notice = BankNotice(source: source, title: "Test", subtitle: "", body: body, receivedAt: row.date)
+        row.balance = balance
+        return row
+    }
+
+    func testOverlappingWindowsReassignAcrossAmountDateDirectionAndDeletion() throws {
+        var book = Book()
+        var a = entry("a", 0, 456), b = entry("b", 1800, 456)
+        try book.apply(.entry(b), now: now)
+        try book.apply(.notice(notice("first", 3600, 456)), now: now)
+        try book.apply(.notice(notice("second", 87_300, 456)), now: now)
+        try book.apply(.entry(a), now: now)
+        XCTAssertEqual(book.warnings, [.duplicate("second")])
+        XCTAssertTrue(book.rows.values.filter { $0.notice != nil }.allSatisfy(\.matchesEntry))
+        b.amount = 457
+        try book.apply(.entry(b), now: now)
+        XCTAssertEqual(book.rows["second"]?.possibleDuplicate, false)
+        XCTAssertEqual(book.rows["first"]?.matchesEntry, true)
+        b.amount = 456
+        try book.apply(.entry(b), now: now)
+        a.date = time(91_800)
+        try book.apply(.entry(a), now: now)
+        XCTAssertEqual(book.rows["second"]?.matchesEntry, true)
+        a.direction = .incoming
+        try book.apply(.entry(a), now: now)
+        XCTAssertEqual(book.rows["first"]?.matchesEntry, true)
+        XCTAssertEqual(book.rows["second"]?.possibleDuplicate, false)
+        a.direction = .outgoing
+        try book.apply(.entry(a), now: now)
+        try book.apply(.delete("a"), now: now)
+        XCTAssertEqual(book.rows["first"]?.matchesEntry, true)
+        XCTAssertEqual(book.rows["second"]?.possibleDuplicate, false)
+    }
+}
+
+extension PostingTests {
+    func wallets(_ bank: Int64 = 1_000, cash: Int64 = 500) -> [Book.Card] {
+        [.init(id: "bank", role: .automatic, typed: bank, updatedAt: time(0)),
+         .init(id: "cash", role: .cash, typed: cash, updatedAt: time(0)),
+         .init(id: "saving")]
+    }
+
+    func testMatchedBankReadingAndPartialDebitFallback() throws {
+        var book = Book(cards: wallets(0))
+        try book.apply(.entry(entry("income", 1, 100_000, .incoming, card: "bank")), now: time(1))
+        try book.apply(.entry(entry("debit", 2, 80_000, card: "bank")), now: time(2))
+        try book.apply(.delete("income"), now: now)
+        try book.apply(.notice(notice("correction", 3, 80_000, balance: 500_000)), now: now)
+        XCTAssertEqual(book.rows["correction"]?.matchesEntry, true)
+        XCTAssertEqual(book.wallet("bank")?.amount, 500_000)
+        try book.apply(.delete("correction"), now: now)
+        XCTAssertEqual(book.wallet("bank")?.amount, 0)
+        try book.apply(.delete("debit"), now: now)
+        XCTAssertEqual(book.wallet("bank")?.amount, 0)
+
+        book = Book(cards: wallets(30_000))
+        let partial = entry("partial", 1, 50_000, card: "bank")
+        try book.apply(.entry(partial), now: time(1))
+        XCTAssertEqual(book.preview, .missing(20_000))
+        XCTAssertEqual(book.rows["partial"]?.delta, -30_000)
+        try book.apply(.entry(partial), now: time(2))
+        XCTAssertEqual(book.preview, .remaining(0))
+        XCTAssertTrue(book.warnings.isEmpty)
+        try book.apply(.entry(entry("extra", 3, 100_000, .incoming, card: "bank")), now: time(3))
+        try book.apply(.notice(notice("new", 4, 1, balance: 500_000)), now: now)
+        try book.apply(.entry(partial), now: now)
+        XCTAssertEqual(book.preview, .remaining(500_000))
+        try book.apply(.delete("new"), now: now)
+        XCTAssertEqual(book.rows["partial"]?.enteredAt, time(1))
+        XCTAssertEqual(book.wallet("bank")?.amount, 100_000)
+        try book.apply(.delete("extra"), now: now)
+        try book.apply(.delete("partial"), now: now)
+        XCTAssertEqual(book.wallet("bank")?.amount, 30_000)
+    }
+
+    func testOverrideNeverRevivesStaleBankBalance() throws {
+        var book = Book()
+        try book.apply(.entry(entry("manual", -120, 80_000)), now: now)
+        try book.apply(.notice(notice("a", 0, 80_000, balance: 500_000)), now: now)
+        try book.apply(.notice(notice("new", 300, 100_000, balance: 400_000)), now: now)
+        try book.apply(.notice(notice("b", 540, 80_000, balance: 500_000)), now: now)
+        XCTAssertEqual(book.rows["a"]?.matchesEntry, true)
+        XCTAssertEqual(book.rows["b"]?.possibleDuplicate, true)
+        XCTAssertEqual(book.bank?.amount, 400_000)
+        try book.apply(.count("a", true), now: now)
+        XCTAssertEqual(book.rows["a"]?.item.isCounted, true)
+        XCTAssertEqual(book.rows["b"]?.matchesEntry, true)
+        XCTAssertEqual(book.rows["b"]?.date, time(0))
+        XCTAssertEqual(book.rows["b"]?.arrivedAt, time(540))
+        XCTAssertEqual(book.bank?.amount, 400_000)
+        try book.apply(.count("a", false), now: now)
+        XCTAssertEqual(book.rows["a"]?.matchesEntry, true)
+        try book.apply(.count("a", true), now: now)
+        try book.apply(.delete("a"), now: now)
+        XCTAssertEqual(book.rows["b"]?.date, time(0))
+        try book.apply(.notice(notice("c", 1080, 80_000, balance: 500_000)), now: now)
+        try book.apply(.delete("manual"), now: now)
+        XCTAssertEqual(book.rows["b"]?.item.isCounted, true)
+        XCTAssertEqual(book.rows["b"]?.group, book.rows["c"]?.group)
+        XCTAssertEqual(book.rows["c"]?.possibleDuplicate, true)
+        XCTAssertEqual(book.bank?.amount, 400_000)
+    }
+
+    func testCompletedNoticeActsAsManualAndWarningsAreRevalidated() throws {
+        var book = Book(cards: wallets())
+        var completed = entry("completed", 1200)
+        completed.categoryID = "di-lai"
+        try book.apply(.entry(completed), now: now)
+        try book.apply(.notice(notice("a", 1201)), now: now)
+        XCTAssertEqual(book.rows["completed"]?.item.isCounted, true)
+        XCTAssertNil(book.rows["completed"]?.enteredAt)
+        XCTAssertEqual(book.rows["a"]?.matchesEntry, true)
+        let extra = entry("extra", 1202, card: "cash")
+        var preview = book
+        try preview.apply(.entry(extra), now: now)
+        XCTAssertEqual(preview.warnings, [.duplicate("a")])
+        var corrected = Book(rows: Array(book.rows.values), cards: wallets(cash: 100))
+        try corrected.apply(.entry(extra), now: now)
+        XCTAssertEqual(corrected.warnings, [.duplicate("a"), .notEnough("cash", 100)])
+        XCTAssertNil(book.rows["extra"])
+        try book.apply(.notice(notice("b", 1203)), now: now)
+        XCTAssertEqual(book.rows["b"]?.item.isCounted, true)
+        try book.apply(.count("a", true), now: now)
+        XCTAssertEqual(book.rows["b"]?.matchesEntry, true)
+        try book.apply(.delete("b"), now: now)
+        XCTAssertEqual(book.rows["a"]?.item.isCounted, true)
+        try book.apply(.delete("a"), now: now)
+
+        try book.apply(.notice(notice("first", 0, balance: 900)), now: now)
+        try book.apply(.notice(notice("last", 1080, balance: 900)), now: now)
+        XCTAssertNotEqual(book.rows["last"]?.group, book.rows["first"]?.group)
+        try book.apply(.notice(notice("middle", 540, balance: 900)), now: now)
+        XCTAssertEqual(book.rows["middle"]?.arrivedAt, time(540))
+        XCTAssertEqual(book.rows["last"]?.group, book.rows["first"]?.group)
+        try book.apply(.delete("middle"), now: now)
+        XCTAssertEqual(book.rows["last"]?.possibleDuplicate, true)
+        try book.apply(.delete("first"), now: now)
+        XCTAssertEqual(book.rows["last"]?.date, time(0))
+        XCTAssertEqual(book.rows["last"]?.matchesEntry, true)
+        try book.apply(.delete("completed"), now: now)
+        XCTAssertEqual(book.rows["last"]?.item.isCounted, true)
+        XCTAssertEqual(book.rows["last"]?.categoryID, "di-lai")
+    }
+
+    func testCoverageBothDirectionsEditCountDeleteAndInheritCategory() throws {
+        for direction in [Direction.outgoing, .incoming] {
+            let out = direction == .outgoing
+            var book = Book(cards: wallets(out ? 1_000_000 : 800_000))
+            try book.apply(.notice(notice("a", 1, 100_000, direction, balance: 900_000)), now: now)
+            var draft = entry("entry", 2, 100_000, direction, card: "bank")
+            draft.categoryID = out ? "di-lai" : nil
+            try book.apply(.entry(draft), now: time(2))
+            XCTAssertEqual(book.preview, .remaining(900_000))
+            XCTAssertEqual(book.wallet("bank")?.amount, 900_000)
+            draft.amount = 50_000
+            try book.apply(.entry(draft), now: time(3))
+            XCTAssertEqual(book.rows["a"]?.matchesEntry, false)
+            XCTAssertEqual(book.wallet("bank")?.amount, out ? 850_000 : 950_000)
+            draft.amount = 100_000
+            try book.apply(.entry(draft), now: time(4))
+            try book.apply(.count("a", true), now: now)
+            XCTAssertEqual(book.wallet("bank")?.amount, out ? 800_000 : 1_000_000)
+            try book.apply(.delete("a"), now: now)
+            XCTAssertEqual(book.wallet("bank")?.amount, 900_000)
+            try book.apply(.notice(notice("late", 10, 100_000, direction, balance: 900_000)), now: now)
+            XCTAssertEqual(book.rows["late"]?.matchesEntry, true)
+            try book.apply(.delete("entry"), now: now)
+            XCTAssertEqual(book.rows["late"]?.categoryID, draft.categoryID)
+            XCTAssertEqual(book.wallet("bank")?.amount, 900_000)
+        }
+    }
+
+    func testPaymentInheritanceAndFrozenWallet() throws {
+        var book = Book(cards: wallets(1_000_000))
+        let payment = entry("payment", 3, 100_000, card: "bank")
+        try book.apply(.entry(payment, payment: .init("loan", kind: .loan)), now: time(3))
+        try book.apply(.notice(notice("late", 1, 100_000, balance: 900_000)), now: now)
+        XCTAssertNil(book.rows["late"]?.creditID)
+        XCTAssertEqual(book.rows["late"]?.matchesEntry, true)
+        try book.apply(.delete("payment"), now: now)
+        let inherited = try XCTUnwrap(book.rows["late"])
+        XCTAssertEqual(inherited.creditID, "loan")
+        XCTAssertEqual(inherited.creditAt, time(3))
+        XCTAssertEqual(inherited.transfer, .payDebt)
+        XCTAssertEqual(inherited.card, "bank")
+        XCTAssertEqual(inherited.delta, -100_000)
+        XCTAssertEqual(inherited.coveredAt, time(1))
+        XCTAssertFalse(inherited.item.isCounted)
+        XCTAssertEqual(book.wallet("bank")?.amount, 900_000)
+        let movement = try XCTUnwrap(inherited.item.creditEntry(for: .loan, since: time(3)))
+        XCTAssertEqual(movement.amount, -100_000)
+        try book.apply(.link("late", .init("loan", kind: .loan)), now: now)
+        XCTAssertEqual(book.rows["late"]?.creditAt, time(3))
+        try book.apply(.link("late", nil), now: now)
+        XCTAssertNil(book.rows["late"]?.creditAt)
+        XCTAssertEqual(book.rows["late"]?.item.isCounted, true)
+
+        let debit = entry("debit", 4, 100, card: "cash")
+        try book.apply(.entry(debit), now: time(4))
+        let frozen = Book.Card(id: "cash", typed: 500, updatedAt: time(0), selectable: false)
+        book = Book(rows: Array(book.rows.values), cards: [frozen])
+        try book.apply(.entry(debit), now: now)
+        XCTAssertEqual(book.rows["debit"]?.card, "cash")
+        XCTAssertEqual(book.rows["debit"]?.delta, -100)
+        XCTAssertThrowsError(try book.apply(.entry(entry("debit", 4, 101, card: "cash")), now: now))
+    }
+
+    func testPurchaseDoesNotHideRepaymentAndPromotionKeepsCredit() throws {
+        let balances: [String: (typed: Int64, date: Date)] = ["card": (0, time(0)), "other": (0, time(0))]
+        var book = Book(cards: wallets(), creditBalances: balances)
+        var buy = entry("buy", 1, 100_000)
+        buy.creditKind = .card
+        buy.creditID = "card"
+        try book.apply(.entry(buy), now: time(1))
+        XCTAssertEqual(book.preview, .owed(100_000))
+        try book.apply(.notice(notice("first", 2, 100_000, balance: 800_000)), now: now)
+        try book.apply(.link("first", .init("card", kind: .card)), now: now)
+        try book.apply(.notice(notice("copy", 3, 100_000, balance: 800_000)), now: now)
+        try book.apply(.entry(buy), now: now)
+        XCTAssertTrue(book.warnings.isEmpty)
+        XCTAssertEqual(book.preview, .owed(0))
+        XCTAssertEqual(book.rows["first"]?.matchesEntry, false)
+        XCTAssertEqual(book.rows["copy"]?.possibleDuplicate, true)
+        try book.apply(.delete("first"), now: now)
+        XCTAssertEqual(book.rows["copy"]?.creditID, "card")
+        XCTAssertEqual(book.rows["copy"]?.transfer, .payDebt)
+        buy.creditID = "other"
+        try book.apply(.entry(buy), now: now)
+        XCTAssertEqual(book.preview, .owed(100_000))
+        let totals = CreditTotals(assets: 500, balances: balances.keys.map { id in
+            let movements = book.rows.values.filter { $0.creditID == id }.compactMap {
+                $0.item.creditEntry(for: .card, since: $0.creditAt ?? $0.date)?.amount
+            }
+            return (.card, Portfolio.total(movements))
+        })
+        XCTAssertEqual(totals.debts, 100_000)
+        XCTAssertEqual(totals.overpaid, 100_000)
+        XCTAssertEqual(totals.net, totals.assets)
+        try book.apply(.removeCredit("card"), now: now)
+        XCTAssertNil(book.rows["copy"]?.creditID)
+        XCTAssertEqual(book.rows["copy"]?.transfer, .payDebt)
+
+        try book.apply(.notice(notice("lent", 5, 600)), now: now)
+        var opening = entry("opening", 6, 600, card: "cash")
+        opening.isOpening = true
+        try book.apply(.entry(opening, payment: .init("loan", kind: .lent)), now: now)
+        XCTAssertEqual(book.warnings, [.duplicate("lent"), .notEnough("cash", 500)])
+        XCTAssertEqual(book.rows["lent"]?.matchesEntry, true)
+        XCTAssertEqual(book.rows["opening"]?.transfer, .lend)
+        let saved = try XCTUnwrap(book.rows["opening"])
+        let movement = try XCTUnwrap(saved.item.creditEntry(for: .lent, since: now, isOpening: saved.isOpening))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let day = calendar.component(.day, from: now)
+        let terms = CreditTerms(kind: .lent, schedule: .monthly(dueDay: day, statementDay: nil), installment: 100)
+        let status = Credit.status(typed: 0, typedAt: time(0), createdAt: time(0), terms: terms,
+                                   entries: [movement], settledStatement: nil, now: now, calendar: calendar)
+        XCTAssertEqual(status.state, .toPay(amount: 100, daysLeft: 0))
+    }
+}
+
+extension PostingTests {
+    func testLegacyFlagsStableTiesAndBoundaries() throws {
+        var legacy = notice("legacy", 1080, balance: 900)
+        legacy.possibleDuplicate = true
+        let original = notice("original", 0, balance: 900)
+        let other = notice("other", 900, balance: 900, body: "Other")
+        var book = Book(rows: [legacy, original, other])
+        try book.apply(.rebuild, now: now)
+        XCTAssertEqual(book.rows["legacy"]?.group, book.rows["original"]?.group)
+        XCTAssertNotEqual(book.rows["other"]?.group, book.rows["legacy"]?.group)
+        for seconds in [-601.0, -600, 600, 601] {
+            let copy = notice("copy", seconds, balance: 900)
+            book = Book(rows: [original, copy])
+            try book.apply(.rebuild, now: now)
+            XCTAssertEqual(book.rows.values.contains(where: { $0.possibleDuplicate }), abs(seconds) <= 600)
+        }
+        for seconds in [-86_401.0, -86_400, 86_400, 86_401] {
+            var a = notice("a", 0), b = notice("b", 0)
+            a.syncID = "2"
+            b.syncID = "1"
+            for pair in [[a, b], [b, a]] {
+                book = Book(rows: pair)
+                try book.apply(.entry(entry("typed", seconds)), now: now)
+                XCTAssertEqual(book.rows["a"]?.matchesEntry, false)
+                XCTAssertEqual(book.rows["b"]?.matchesEntry, abs(seconds) <= 86_400)
+                XCTAssertEqual(book.warnings, abs(seconds) <= 86_400 ? [.duplicate("b")] : [])
+            }
+        }
+    }
+
+    func testProfilesAndOneRetryPerNewTemplate() {
+        let source = BankSource.momo.profile
+        XCTAssertFalse(source.carriesBalance)
+        XCTAssertFalse(source.feedsAutomatic)
+        XCTAssertEqual(source.wallet, .cash)
+        XCTAssertEqual(source.mayRepeat, .techcombank)
+        XCTAssertFalse(source.shouldRetry(version: nil, missingTemplate: true))
+        let input = BankNotice(source: .momo, title: "+ VND 123", subtitle: "", body: "", receivedAt: now)
+        guard case .needsReview(.noTemplate) = BankParser.parse(input) else { return XCTFail("Unexpected parser") }
+        let bank = BankSource.techcombank.profile
+        XCTAssertTrue(bank.feedsAutomatic)
+        XCTAssertTrue(bank.carriesBalance)
+        XCTAssertTrue(bank.shouldRetry(version: nil, missingTemplate: true))
+        XCTAssertTrue(bank.shouldRetry(version: 0, missingTemplate: true))
+        XCTAssertFalse(bank.shouldRetry(version: bank.templateVersion, missingTemplate: true))
+        XCTAssertFalse(bank.shouldRetry(version: 0, missingTemplate: false))
+    }
+
+    func testSyntheticParsedWalletRowsPairOnceInEitherOrder() throws {
+        let automatic = notice("a", 10, 100, balance: 900)
+        let cash = notice("b", 610, 100, source: .momo)
+        for order in [[automatic, cash], [cash, automatic]] {
+            var book = Book(cards: wallets())
+            for row in order { try book.apply(.notice(row), now: now) }
+            XCTAssertEqual(book.rows["b"]?.possibleDuplicate, true)
+            XCTAssertEqual(book.rows["b"]?.card, "cash")
+            XCTAssertEqual(book.wallet("cash")?.amount, 500)
+            XCTAssertEqual(book.wallet("bank")?.amount, 900)
+            try book.apply(.notice(notice("c", 610, 100, source: .momo)), now: now)
+            XCTAssertEqual(book.rows["c"]?.possibleDuplicate, false)
+            XCTAssertEqual(book.wallet("cash")?.amount, 400)
+            try book.apply(.delete("c"), now: now)
+            try book.apply(.count("b", true), now: now)
+            XCTAssertEqual(book.wallet("cash")?.amount, 400)
+            try book.apply(.count("b", false), now: now)
+            XCTAssertEqual(book.wallet("cash")?.amount, 500)
+            try book.apply(.delete("a"), now: now)
+            XCTAssertEqual(book.wallet("cash")?.amount, 400)
+        }
+        var book = Book(cards: wallets())
+        try book.apply(.notice(automatic), now: now)
+        try book.apply(.notice(notice("far", 611, 100, source: .momo)), now: now)
+        try book.apply(.notice(notice("different", 10, 101, source: .momo)), now: now)
+        XCTAssertEqual(book.wallet("cash")?.amount, 299)
+        XCTAssertTrue(book.suggestions(for: "a").isEmpty)
+    }
+
+    func testTypedMoveEditDeleteAndRejectInvalidEndpointsAtomically() throws {
+        var book = Book(cards: wallets())
+        var move = entry("move", 1, 100, card: "cash")
+        move.otherCard = "saving"
+        move.categoryID = "di-lai"
+        try book.apply(.entry(move), now: time(1))
+        let saved = try XCTUnwrap(book.rows["move"])
+        XCTAssertEqual(book.rows.count, 1)
+        XCTAssertEqual(saved.transfer, .betweenCards)
+        XCTAssertFalse(saved.item.isCounted)
+        XCTAssertNil(saved.categoryID)
+        XCTAssertNil(saved.item.creditEntry(for: .loan, since: now))
+        let figures = PeriodFigures([saved.item], period: .month, start: time(0), calendar: Calendar(identifier: .gregorian))
+        XCTAssertFalse(figures.totals.hasCountedItems)
+        XCTAssertTrue(figures.categories.isEmpty)
+        XCTAssertEqual(figures.budget(limit: 100)?.spent, 0)
+        XCTAssertEqual(figures.budget(limit: 100, categoryID: "di-lai")?.spent, 0)
+        XCTAssertEqual(book.wallet("cash")?.amount, 400)
+        XCTAssertEqual(book.wallet("saving")?.amount, 100)
+        move.amount = 200
+        move.otherCard = "bank"
+        try book.apply(.entry(move), now: time(2))
+        XCTAssertEqual(book.wallet("saving")?.amount, 0)
+        XCTAssertEqual(book.wallet("cash")?.amount, 300)
+        XCTAssertEqual(book.wallet("bank")?.amount, 1200)
+        let valid = book.rows
+        move.amount = 501
+        XCTAssertThrowsError(try book.apply(.entry(move), now: now))
+        move.amount = 100
+        move.otherCard = "cash"
+        XCTAssertThrowsError(try book.apply(.entry(move), now: now))
+        move.otherCard = "credit"
+        XCTAssertThrowsError(try book.apply(.entry(move), now: now))
+        move.otherCard = "bank"
+        move.creditID = "credit"
+        move.creditKind = .card
+        XCTAssertThrowsError(try book.apply(.entry(move), now: now))
+        XCTAssertEqual(book.rows, valid)
+        try book.apply(.delete("move"), now: now)
+        XCTAssertEqual(book.wallet("cash")?.amount, 500)
+        XCTAssertEqual(book.wallet("bank")?.amount, 1000)
+    }
+
+    func testAutomaticCoverageOfEitherLegAndFallbackAfterBankDeletion() throws {
+        for incoming in [false, true] {
+            var book = Book(cards: wallets())
+            var move = entry("move", 20, 100, card: incoming ? "cash" : "bank")
+            move.otherCard = incoming ? "bank" : "cash"
+            let reading = notice("reading", 10, 100, incoming ? .incoming : .outgoing, balance: incoming ? 1100 : 900)
+            try book.apply(.notice(reading), now: now)
+            try book.apply(.entry(move), now: time(20))
+            XCTAssertEqual(book.warnings, [.duplicate("reading")])
+            XCTAssertEqual(book.rows["move"]?.coveredAt, time(10))
+            XCTAssertEqual(book.wallet("cash")?.amount, incoming ? 400 : 600)
+            XCTAssertEqual(book.wallet("bank")?.amount, incoming ? 1100 : 900)
+            try book.apply(.delete("reading"), now: now)
+            XCTAssertNil(book.rows["move"]?.coveredAt)
+            XCTAssertEqual(book.wallet("bank")?.amount, incoming ? 1100 : 900)
+            try book.apply(.notice(reading), now: now)
+            XCTAssertEqual(book.rows["move"]?.coveredAt, time(10))
+            XCTAssertEqual(book.wallet("bank")?.amount, incoming ? 1100 : 900)
+        }
+    }
+
+    func testBankMoveMarkUnmarkAndConfirmJoinOnlyOnce() throws {
+        for incoming in [false, true] {
+            var book = Book(cards: wallets())
+            let bank = notice("a", 10, 100, incoming ? .incoming : .outgoing, balance: incoming ? 1100 : 900)
+            let cash = notice("b", 610, 100, incoming ? .outgoing : .incoming, source: .momo)
+            try book.apply(.notice(bank), now: now)
+            XCTAssertThrowsError(try book.apply(.mark("a", other: "bank"), now: now))
+            try book.apply(.mark("a", other: "cash"), now: now)
+            XCTAssertEqual(book.rows["a"]?.transfer, .betweenCards)
+            XCTAssertEqual(book.wallet("cash")?.amount, incoming ? 400 : 600)
+            XCTAssertEqual(book.wallet("bank")?.amount, incoming ? 1100 : 900)
+            XCTAssertThrowsError(try book.apply(.link("a", .init("loan", kind: .loan)), now: now))
+            try book.apply(.unmark("a"), now: now)
+            XCTAssertEqual(book.wallet("cash")?.amount, 500)
+            try book.apply(.notice(cash), now: now)
+            XCTAssertTrue(book.rows.values.allSatisfy { $0.item.isCounted })
+            XCTAssertEqual(book.suggestions(for: "a"), ["b"])
+            XCTAssertEqual(book.suggestions(for: "b"), ["a"])
+            try book.apply(.join("b", "a"), now: now)
+            XCTAssertTrue(book.rows.values.allSatisfy { !$0.item.isCounted && $0.transfer == .betweenCards })
+            XCTAssertEqual(book.wallet("cash")?.amount, incoming ? 400 : 600)
+            XCTAssertEqual(book.wallet("bank")?.amount, incoming ? 1100 : 900)
+            XCTAssertTrue(book.suggestions(for: "a").isEmpty)
+            XCTAssertThrowsError(try book.apply(.join("a", "b"), now: now))
+            try book.apply(.unmark("a"), now: now)
+            XCTAssertTrue(book.rows.values.allSatisfy { $0.item.isCounted })
+            try book.apply(.join("a", "b"), now: now)
+            try book.apply(.delete("b"), now: now)
+            XCTAssertNil(book.rows["a"]?.joinID)
+            XCTAssertEqual(book.wallet("cash")?.amount, incoming ? 400 : 600)
+        }
+        var book = Book(cards: wallets())
+        try book.apply(.notice(notice("a", 1, 100, balance: 900)), now: now)
+        try book.apply(.notice(notice("b", 602, 100, .incoming, source: .momo)), now: now)
+        XCTAssertTrue(book.suggestions(for: "a").isEmpty)
+        XCTAssertThrowsError(try book.apply(.join("a", "b"), now: now))
+    }
+}
+
+extension PostingTests {
+    func testPromotingAJoinedReadingDoesNotDoublePostItsPartner() throws {
+        var book = Book(cards: wallets())
+        try book.apply(.notice(notice("bank", 10, 100, balance: 900)), now: now)
+        try book.apply(.notice(notice("copy", 11, 100, balance: 900)), now: now)
+        try book.apply(.notice(notice("cash", 12, 100, .incoming, source: .momo)), now: now)
+        XCTAssertEqual(book.suggestions(for: "cash"), ["bank"])
+        try book.apply(.join("bank", "cash"), now: now)
+        try book.apply(.delete("bank"), now: now)
+        XCTAssertNotNil(book.rows["copy"]?.joinID)
+        XCTAssertEqual(book.rows["copy"]?.joinID, book.rows["cash"]?.joinID)
+        XCTAssertEqual(book.wallet("bank")?.amount, 900)
+        XCTAssertEqual(book.wallet("cash")?.amount, 600)
+        try book.apply(.delete("copy"), now: now)
+        XCTAssertNil(book.rows["cash"]?.joinID)
+        XCTAssertEqual(book.wallet("bank")?.amount, 900)
+        XCTAssertEqual(book.wallet("cash")?.amount, 600)
+    }
+
+    func testReassignCreditAndRemoveLinkReleasesOnlyIncompatiblePairs() throws {
+        var book = Book(cards: wallets())
+        let a = Book.Link("a", kind: .loan), b = Book.Link("b", kind: .loan)
+        try book.apply(.notice(notice("bank", 10, 100, balance: 900)), now: now)
+        try book.apply(.link("bank", a), now: now)
+        try book.apply(.entry(entry("b", 11, 100, card: "bank"), payment: b), now: now)
+        XCTAssertTrue(book.warnings.isEmpty)
+        XCTAssertEqual(book.wallet("bank")?.amount, 800)
+        try book.apply(.link("bank", b), now: now)
+        XCTAssertEqual(book.rows["bank"]?.matchesEntry, true)
+        XCTAssertEqual(book.wallet("bank")?.amount, 900)
+        try book.apply(.link("bank", a), now: now)
+        XCTAssertEqual(book.wallet("bank")?.amount, 800)
+        try book.apply(.removeCredit("b"), now: now)
+        XCTAssertEqual(book.rows["bank"]?.matchesEntry, true)
+        XCTAssertEqual(book.rows["b"]?.transfer, .payDebt)
+        XCTAssertEqual(book.wallet("bank")?.amount, 900)
+    }
+
+    func testMovingAnIncomeWarnsAboutTheWalletLosingItsFunds() throws {
+        var book = Book(cards: wallets(cash: 0))
+        var income = entry("in", 1, 100, .incoming, card: "cash")
+        try book.apply(.entry(income), now: now)
+        try book.apply(.entry(entry("out", 2, 80, card: "cash")), now: now)
+        income.card = "saving"
+        try book.apply(.entry(income), now: now)
+        XCTAssertEqual(book.warnings, [.notEnough("cash", 20)])
+        XCTAssertEqual(book.wallet("cash")?.amount, 0)
+        XCTAssertEqual(book.wallet("saving")?.amount, 100)
+    }
+}

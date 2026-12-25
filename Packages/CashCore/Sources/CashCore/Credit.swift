@@ -57,7 +57,7 @@ public struct CreditTerms: Equatable {
 extension Transfer {
     public var direction: Direction {
         switch self {
-        case .payDebt, .lend: return .outgoing
+        case .payDebt, .lend, .betweenCards: return .outgoing
         case .borrow, .collect: return .incoming
         }
     }
@@ -80,6 +80,7 @@ extension LedgerItem {
         guard !needsReview, !possibleDuplicate, let amount, amount > 0, let direction else { return nil }
         let increases: Bool
         switch transfer {
+        case .betweenCards: return nil
         case .payDebt, .collect: increases = false
         case .borrow, .lend: increases = true
         // A loan payment booked as spending has no transfer label.

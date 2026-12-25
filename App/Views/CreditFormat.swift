@@ -86,15 +86,6 @@ enum CreditFormat {
         return transfer.rawValue
     }
 
-    static func transferDirection(_ transfer: Transfer) -> Direction {
-        switch transfer {
-        case .payDebt, .lend:
-            return .outgoing
-        case .collect, .borrow:
-            return .incoming
-        }
-    }
-
     static func dayChipTitle(_ days: Int) -> String {
         days == 0 ? "Đúng ngày" : "\(days) ngày"
     }

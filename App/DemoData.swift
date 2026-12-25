@@ -66,7 +66,7 @@ enum DemoScreen: String {
             guard let day = calendar.date(byAdding: .day, value: -daysAgo, to: today),
                   let date = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day)
             else { throw NoticeError.rawSave }
-            let body = source == .momo ? memo : "Tài khoản: 19000000001234\nSố dư: VND \(balance)\n\(memo)"
+            let body = !source.profile.carriesBalance ? memo : "Tài khoản: 19000000001234\nSố dư: VND \(balance)\n\(memo)"
             let record = StoredNotice(BankNotice(source: source, title: title, subtitle: "",
                                                  body: body, receivedAt: date))
             context.insert(record)
@@ -161,7 +161,7 @@ enum DemoScreen: String {
     private func populateAssets(in context: ModelContext) throws {
         let amounts: [String: Int64] = [
             "Tiết kiệm": 150_000_000, "Chứng khoán": 118_500_000, "Vàng": 96_000_000,
-            "Tiền mặt, MoMo": 12_000_000, "Quỹ mở": 40_000_000, "Crypto": 20_000_000
+            BankSource.momo.profile.walletName: 12_000_000, "Quỹ mở": 40_000_000, "Crypto": 20_000_000
         ]
         let showHoldings = [DemoScreen.wallet, .walletHidden, .cardOpen, .goldEntry, .coinEntry, .goldHistory, .goldRing].contains(self)
         for asset in try AssetStore.load(in: context) where !asset.isAutomatic {
@@ -306,6 +306,7 @@ enum DemoScreen: String {
     private static func migratedContainer() -> ModelContainer {
         do {
             try BeforeCredits.checkMigration()
+            try Legacy14.checkMigration()
             try checkMoney()
             try EntryDemo.checkCardHistory()
             _ = try migrate(from: .v11)
@@ -844,6 +845,257 @@ private enum BeforeCredits {
         let days = try context.fetch(FetchDescriptor<DailyTotal>(sortBy: [SortDescriptor(\.day)]))
         guard days.map(\.day) == [midnight.addingTimeInterval(-172_800), midnight]
         else { fatalError("Daily record filled a missing day or used the wrong time zone") }
+    }
+}
+
+private enum Legacy14 {
+    @Model final class StoredNotice {
+        var syncID: String?
+        var source: String
+        var title: String
+        var subtitle: String
+        var body: String
+        var receivedAt: Date
+        var arrivedAt: Date?
+
+        var processed = false
+        var direction: String?
+        var amount: Int64?
+        var balance: Int64?
+        var accountLast4: String?
+        var memo: String?
+        var reviewReason: String?
+        var possibleDuplicate = false
+        var repeatGroup: String?
+        var countedByUser = false
+        var matchesEntry = false
+        var categoryID: String?
+        var categoryName: String?
+        var enteredAt: Date?
+        var coveredAt: Date?
+        var card: StoredAsset?
+        var cardDelta: Int64 = 0
+        var credit: StoredCredit?
+        var creditAt: Date?
+        var isCreditOpening = false
+        var transferKind: String?
+
+        var isManual = false
+
+        init(_ date: Date) {
+            syncID = "payment"
+            source = "manual"
+            title = ""
+            subtitle = ""
+            body = ""
+            receivedAt = date
+            isManual = true
+            processed = true
+            direction = "outgoing"
+            amount = 200
+            enteredAt = date
+            cardDelta = -200
+            creditAt = date
+            transferKind = "Trả nợ"
+        }
+    }
+
+    @Model final class StoredAsset {
+        @Relationship(deleteRule: .nullify, inverse: \StoredNotice.card) var entries: [StoredNotice]?
+        @Relationship(deleteRule: .nullify, inverse: \EntryPreference.lastCard) var preferences: [EntryPreference]?
+        var name: String
+        var isAutomatic: Bool
+        var amount: Int64 = 0
+        var updatedAt: Date?
+        var holdingsData: Data?
+        var usesGoldTrades: Bool = false
+        var colorIndex: Int
+        var sortOrder: Int
+
+        init(_ date: Date) {
+            name = "Tiền mặt, MoMo"
+            isAutomatic = false
+            amount = 1_000
+            updatedAt = date
+            colorIndex = 3
+            sortOrder = 1
+        }
+    }
+
+    @Model final class EntryPreference {
+        var lastCard: StoredAsset?
+
+        init() {}
+    }
+
+    @Model final class StoredCredit {
+        @Relationship(deleteRule: .nullify, inverse: \StoredNotice.credit) var entries: [StoredNotice]?
+        var reminderID: String
+        var rawKind: String
+        var name: String
+        var typed: Int64 = 0
+        var typedAt: Date
+        var createdAt: Date
+        var updatedAt: Date
+        var dueDateKey: Int?
+        var dueDay: Int?
+        var statementDay: Int?
+        var settledStatement: Int?
+        var limit: Int64?
+        var installment: Int64?
+        var planData: Data?
+        var paymentsAreSpending = false
+        var spendingCategoryID: String?
+        var note = ""
+        var remindersOn = true
+        var reminderDays: [Int] = []
+        var hour = 9
+        var minute = 0
+        var colorIndex: Int
+
+        init(_ date: Date) {
+            reminderID = "sample"
+            rawKind = "loan"
+            name = "Khoản mẫu"
+            typed = 500
+            typedAt = date
+            createdAt = date
+            updatedAt = date
+            colorIndex = 1
+        }
+    }
+
+    @Model final class DailyTotal {
+        @Attribute(.unique) var day: Date
+        var assets: Int64
+        var debts: Int64
+        var lent: Int64
+        var overpaid: Int64 = 0
+
+        init(_ date: Date) {
+            day = date
+            assets = 800
+            debts = 300
+            lent = 0
+            overpaid = 10
+        }
+    }
+
+    @Model final class PendingSheetDeletion {
+        var syncID: String
+
+        init() { syncID = "removed" }
+    }
+
+    @Model final class StoredCategory {
+        var key = ""
+        var name = ""
+        var direction = ""
+
+        init() {}
+    }
+
+    @Model final class StoredGoldDay {
+        var code: String
+        var day: Date
+        var buy: Int64
+        var sell: Int64
+
+        init() {
+            code = ""
+            day = Date()
+            buy = 0
+            sell = 0
+        }
+    }
+
+    @Model final class StoredCoinPrice {
+        var coinID: String
+        // Keep every decimal digit even when the backing SQLite store uses floating point.
+        var vnd: String
+        var date: Date
+
+        init() {
+            coinID = ""
+            vnd = ""
+            date = Date()
+        }
+    }
+
+    @Model final class StoredGoldTrade {
+        var syncID: String
+        var entryOrder: Int
+        var isBuy: Bool
+        var code: String
+        var quantity: String // Preserve Decimal precision in SQLite, as for StoredCoinPrice.
+        var pricePerChi: Int64
+        var date: Date
+        var note: String
+
+        init() {
+            syncID = ""
+            entryOrder = 0
+            isBuy = true
+            code = ""
+            quantity = ""
+            pricePerChi = 0
+            date = Date()
+            note = ""
+        }
+    }
+
+    @Model final class PendingGoldDeletion {
+        var syncID: String
+
+        init() { syncID = "" }
+    }
+
+    @MainActor static func checkMigration() throws {
+        let folder = try BackupArchive.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("notices.store")
+        try autoreleasepool {
+            let schema = Schema([StoredNotice.self, StoredAsset.self, PendingSheetDeletion.self,
+                                 StoredGoldDay.self, StoredCoinPrice.self, StoredGoldTrade.self, PendingGoldDeletion.self,
+                                 StoredCategory.self, EntryPreference.self, StoredCredit.self, DailyTotal.self])
+            let config = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
+            let store = try ModelContainer(for: schema, configurations: [config])
+            let context = ModelContext(store)
+            let date = Date().addingTimeInterval(-120)
+            let wallet = StoredAsset(date)
+            let credit = StoredCredit(date)
+            let row = StoredNotice(date.addingTimeInterval(60))
+            context.insert(wallet)
+            context.insert(credit)
+            context.insert(row)
+            context.insert(DailyTotal(date))
+            context.insert(PendingSheetDeletion())
+            row.card = wallet
+            row.credit = credit
+            try context.save()
+        }
+        try EntryDemo.check14(at: url)
+    }
+}
+
+extension EntryDemo {
+    static func check14(at url: URL) throws {
+        let store = try NoticeStore.openStore(at: url)
+        let context = store.mainContext
+        guard let row = try context.fetch(FetchDescriptor<StoredNotice>()).first,
+              let wallet = row.card, let credit = row.credit,
+              credit.reminderID == "sample", credit.status(now: Date()).owed == 300,
+              row.syncID == "payment", row.transferKind == Transfer.payDebt.rawValue,
+              row.otherCard == nil, row.joinID == nil, row.templateVersion == nil, !row.missingTemplate,
+              wallet.role == .cash, wallet.wallet(bank: nil).amount == 800,
+              let day = try context.fetch(FetchDescriptor<DailyTotal>()).first,
+              day.assets == 800, day.debts == 300, day.overpaid == 10,
+              try context.fetch(FetchDescriptor<PendingSheetDeletion>()).first?.syncID == "removed"
+        else { fatalError("Migration lost a 1.4 payment, daily total or deletion") }
+        try AssetStore.rename("Ví đã đổi tên", id: wallet.persistentModelID, in: context)
+        guard try EntryStore.newDraft(in: context).card == .asset(wallet.persistentModelID)
+        else { fatalError("Renaming lost the migrated wallet role") }
+        try checkCardMoves(in: context)
     }
 }
 #endif

@@ -1,10 +1,43 @@
 import Foundation
 
-public enum BankSource: String {
-    case techcombank, momo
+public enum WalletRole: String {
+    case automatic, cash
 }
 
-public struct BankNotice {
+public struct SourceProfile {
+    public let name: String
+    public let walletName: String
+    public let wallet: WalletRole
+    public let carriesBalance: Bool
+    public let mayRepeat: BankSource?
+    public let templateVersion: Int
+    fileprivate let parser: ((BankNotice) -> ParseResult)?
+
+    public var feedsAutomatic: Bool { wallet == .automatic }
+    public var noTemplateMessage: String { "Chưa có mẫu thông báo \(name)." }
+
+    public func shouldRetry(version: Int?, missingTemplate: Bool) -> Bool {
+        missingTemplate && parser != nil && (version ?? 0) < templateVersion
+    }
+}
+
+public enum BankSource: String {
+    case techcombank, momo
+
+    public var profile: SourceProfile {
+        switch self {
+        case .techcombank:
+            return SourceProfile(name: "Techcombank", walletName: "Techcombank", wallet: .automatic,
+                                 carriesBalance: true, mayRepeat: nil, templateVersion: 1,
+                                 parser: BankParser.techcombank)
+        case .momo:
+            return SourceProfile(name: "MoMo", walletName: "Tiền mặt, MoMo", wallet: .cash,
+                                 carriesBalance: false, mayRepeat: .techcombank, templateVersion: 0, parser: nil)
+        }
+    }
+}
+
+public struct BankNotice: Equatable {
     public let source: BankSource
     public let title: String
     public let subtitle: String
@@ -44,7 +77,10 @@ public enum ParseResult {
 
 public enum BankParser {
     public static func parse(_ notice: BankNotice) -> ParseResult {
-        guard notice.source == .techcombank else { return .needsReview(.noTemplate) }
+        notice.source.profile.parser?(notice) ?? .needsReview(.noTemplate)
+    }
+
+    fileprivate static func techcombank(_ notice: BankNotice) -> ParseResult {
         let title = notice.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let direction: Direction
         switch title.first {

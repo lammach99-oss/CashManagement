@@ -14,7 +14,8 @@ struct CardHistory {
         guard let asset = try context.fetch(query).first, !asset.isDeleted else { throw AssetError.missing }
         let automatic = asset.isAutomatic
         func belongs(_ row: StoredNotice) -> Bool {
-            CardHistoryRules.includes(card: card, automatic: automatic, wallet: row.card?.persistentModelID,
+            if row.otherCard?.persistentModelID == card { return true }
+            return CardHistoryRules.includes(card: card, automatic: automatic, wallet: row.card?.persistentModelID,
                                       source: BankSource(rawValue: row.source), credit: row.credit?.kind,
                                       transfer: row.transferKind.flatMap(Transfer.init(rawValue:)))
         }
