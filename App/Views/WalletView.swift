@@ -419,7 +419,7 @@ struct WalletView: View {
                             calendar: calendar
                         ) {
                             // Lifting the finger after a drag must not count as a tap.
-                            guard !cardDrag.isDragging, Date().timeIntervalSince(lastCardDrag) > 0.15 else { return }
+                            guard !cardDrag.isDragging, abs(Date().timeIntervalSince(lastCardDrag)) > 0.15 else { return }
                             if isThisOpen {
                                 closeCard()
                             } else {

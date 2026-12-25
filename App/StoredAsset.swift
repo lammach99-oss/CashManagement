@@ -22,11 +22,14 @@ final class StoredAsset {
 
     var selectableForEntry: Bool { holdingsData == nil && !usesGoldTrades }
 
-    func wallet(bank: BankBalance?, excluding rows: [StoredNotice] = []) -> WalletBalance {
+    /// `duplicates` holds the matching that saving a prospective entry would produce.
+    func wallet(bank: BankBalance?, excluding row: StoredNotice? = nil,
+                duplicates: [ObjectIdentifier: Bool] = [:]) -> WalletBalance {
         WalletBalance(typed: amount, updatedAt: updatedAt, bank: isAutomatic ? bank : nil,
                       entries: (entries ?? []).compactMap { entry in
             // An inherited wallet posting yields to a later typed match.
-            guard !rows.contains(where: { $0 === entry }), !entry.possibleDuplicate, let date = entry.enteredAt else { return nil }
+            let hidden = duplicates[ObjectIdentifier(entry)] ?? entry.possibleDuplicate
+            guard entry !== row, !hidden, let date = entry.enteredAt else { return nil }
             let covered = isAutomatic ? entry.coveredAt : nil
             return (WalletBalance.postingDate(date, coveredAt: covered), entry.cardDelta)
         })

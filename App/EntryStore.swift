@@ -256,19 +256,21 @@ enum EntryStore {
         let rows = try peers(amount, in: context)
         let entry = DuplicateRule.Manual(draft.date, creditID: change.moveCreditID)
         let result = matches(amount, direction: draft.direction.rawValue, in: rows, excluding: row, adding: entry)
-        let decision = result.decisions.firstIndex { $0.matchedEntry == result.manual.count }
-        change.match = decision.map { result.notices[$0] }
+        let decided = Array(zip(result.notices, result.decisions))
+        let duplicates = Dictionary(uniqueKeysWithValues: decided.map { (ObjectIdentifier($0), $1.possibleDuplicate) })
+        // Matching can shift, so the newly hidden notice need not be the one paired with this entry.
+        change.match = decided.first { $1.possibleDuplicate && !$0.possibleDuplicate }?.0
+            ?? decided.first { $1.matchedEntry == result.manual.count }?.0
         let bank = change.card?.isAutomatic == true ? try AssetStore.bankBalance(in: context) : nil
         if let row, row.card === change.card, row.amount == amount, row.direction == draft.direction.rawValue,
            bank == nil || row.receivedAt == draft.date {
             change.enteredAt = row.enteredAt
             change.delta = row.cardDelta
-            if let card = change.card { change.preview = .remaining(card.wallet(bank: bank).amount) }
+            if let card = change.card { change.preview = .remaining(card.wallet(bank: bank, duplicates: duplicates).amount) }
             return change
         }
         guard let card = change.card else { return change }
-        // Saving hides the matched notice together with any wallet posting it inherited.
-        let wallet = card.wallet(bank: bank, excluding: [row, change.match].compactMap { $0 })
+        let wallet = card.wallet(bank: bank, excluding: row, duplicates: duplicates)
         let date = (row?.card === card ? row?.enteredAt : nil) ?? Date()
         let coveredAt = bank == nil ? nil : result.decisions.first { $0.coveredEntry == result.manual.count }?.receivedAt
         guard let posting = wallet.posting(amount, draft.direction, at: date, coveredAt: coveredAt)

@@ -87,7 +87,7 @@ enum SheetSyncError: LocalizedError {
             guard let saved = try SavedSheet.read() else { return }
             guard let target = SheetConnection(code: saved.code) else { throw SheetSyncError.invalidCode }
             waitingID = saved.waitingID
-            try checkCompletedRestore(for: target)
+            try checkCompletedRestore(for: target, name: saved.name)
             connection = target
             spreadsheetName = saved.name
             lastSuccess = saved.date
@@ -97,10 +97,12 @@ enum SheetSyncError: LocalizedError {
         }
     }
 
-    private func checkCompletedRestore(for target: SheetConnection) throws {
+    private func checkCompletedRestore(for target: SheetConnection, name: String) throws {
         guard let waitingID else { return }
         if try !SheetRestore.waiting(waitingID, completed: RestoreFiles.completedConnection()) {
             try RestoreFiles.allowSheet(target.url)
+            // Another restore may follow before the next sync, so forget the wait now.
+            try SavedSheet(code: target.url.absoluteString + "#" + target.token, name: name, date: nil).save()
             self.waitingID = nil
         }
     }
@@ -154,7 +156,7 @@ enum SheetSyncError: LocalizedError {
             return
         }
         if connection == nil { restore() }
-        do { if let connection { try checkCompletedRestore(for: connection) } }
+        do { if let connection, let name = spreadsheetName { try checkCompletedRestore(for: connection, name: name) } }
         catch {
             status = .failed(BackupError.storage.localizedDescription)
             return
