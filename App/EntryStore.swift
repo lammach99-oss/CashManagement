@@ -440,6 +440,7 @@ enum EntryStore {
         for credit in try context.fetch(FetchDescriptor<StoredCredit>()) where credit.spendingCategoryID == id {
             credit.spendingCategoryID = nil
         }
+        try CategoryRuleStore.deletingCategory(id, in: context)
         context.delete(own)
         try commit(in: context)
     }

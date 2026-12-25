@@ -5,6 +5,7 @@ import SwiftData
 
 enum DemoScreen: String {
     case list, detail, review, duplicate, empty, guide
+    case budgets, budgetForm, categoryRule, categoryRules, missingNotice, recurring, recurringForm, waiting, netWorth
     case quickEntry, quickCalc, quickReview, entrySaved, reportCategory, detailManual
     case wallet, entry, walletEmpty, manyAssets, migrate, cardOpen, cardOpenGold
     case goldEntry, coinEntry, goldHistory, goldRing
@@ -51,6 +52,7 @@ enum DemoScreen: String {
         let context = container.mainContext
         context.autosaveEnabled = false
         try populatePrices(in: context)
+        if try FeatureDemo.populate(self, in: context) { return container }
         guard self != .empty, self != .migrate else { return container }
         if self == .walletEmpty || self == .creditEmpty {
             _ = try AssetStore.load(in: context)

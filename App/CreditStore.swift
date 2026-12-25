@@ -247,6 +247,7 @@ enum CreditStore {
         let groups = try Set(entries.compactMap(\.amount)).map { amount in
             (amount, try EntryStore.peers(amount, in: context))
         }
+        try RecurringStore.deletingCard(.credit(id), in: context)
         for entry in entries {
             entry.credit = nil
             entry.creditAt = nil
