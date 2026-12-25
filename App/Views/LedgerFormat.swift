@@ -296,10 +296,10 @@ enum LedgerFormat {
         let previous = comparison.days.map { "\($0) ngày đầu \(name)" } ?? name
         let difference = comparison.difference
         if difference > 0 {
-            return "Chi nhiều hơn \(previous) là \(displayAmount(difference))."
+            return "Chi nhiều hơn \(displayAmount(difference)) so với \(previous)."
         }
         if difference < 0 {
-            return "Chi ít hơn \(previous) là \(displayAmount(-difference))."
+            return "Chi ít hơn \(displayAmount(-difference)) so với \(previous)."
         }
         return "Chi bằng \(previous)."
     }

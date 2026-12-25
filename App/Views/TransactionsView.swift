@@ -84,19 +84,6 @@ struct TransactionsView: View {
                 }
 
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    if !snapshots.isEmpty {
-                        Button {
-                            isSearchPresented.toggle()
-                            if !isSearchPresented {
-                                query.text = ""
-                            }
-                        } label: {
-                            Image(systemName: "magnifyingglass")
-                                .symbolVariant(.none)
-                        }
-                        .accessibilityLabel("Tìm kiếm")
-                    }
-
                     Menu {
                         if !snapshots.isEmpty {
                             Picker("Bộ lọc", selection: $query.kind) {
