@@ -1142,19 +1142,39 @@ test('mock and script run in one global context without Node bindings', () => {
   };
   assert.ok(send({ action: 'list' }).ok);
   assert.ok(send(start).ok);
-  assert.equal(send(push(0, [[rowName(1), '+123']])).head, 1);
-  assert.deepEqual(send(pull()).rows, [[rowName(1), 1, '+123']]);
+  const upload = push(0, ['+123']);
+  assert.equal(send(upload).head, 1);
+  assert.deepEqual(send(pull()).rows, [[1, upload.id, '+123']]);
 });
 
 const epoch = 'first';
 const salt = 'AQIDBAUGBwgJCgsMDQ4PEA==';
 const check = '+123';
-const start = { action: 'syncStart', epoch, salt, check, replacing: null };
 const info = { action: 'syncInfo' };
 const pull = (after = 0) => ({ action: 'syncPull', epoch, after });
-const push = (after, rows, id = randomUUID()) => ({ action: 'syncPush', epoch, after, rows, id });
+const push = (after, rows, changes = {}) => ({
+  action: 'syncPush', epoch, after, id: randomUUID(), offset: 0, done: true, rows, ...changes
+});
+const begin = (rows = [], next = epoch, replacing = null) =>
+  push(0, rows, { epoch: next, start: { epoch: next, salt, check, replacing } });
+const start = begin();
 const stop = { action: 'syncStop', epoch };
-const rowName = i => String(i).padStart(43, '0');
+
+test('a start is invisible until its last call commits the entire journal', () => {
+  const { post, sheet } = setup();
+  const upload = begin(['+123', '0000']);
+  assert.deepEqual(post({ ...upload, done: false }), { version: 4, ok: true, head: 0 });
+  assert.equal(post(info).sync, null);
+  assert.equal(post(pull()).code, 'epoch');
+  assert.equal(post({ ...upload, offset: 2, rows: ['YQ=='] }).head, 3);
+  assert.deepEqual(post(info).sync, { epoch, salt, check, format: 1, head: 3 });
+  assert.deepEqual(post(pull(1)), { version: 4, ok: true, head: 3, more: false,
+    rows: [[2, upload.id, '0000'], [3, upload.id, 'YQ==']] });
+  const tab = sheet('Đồng bộ');
+  assert.ok(tab.isHidden && tab.warningOnly);
+  assert.deepEqual(tab.writes.filter(([row]) => row === 1), [[1, 1, 1, 7]]);
+  assert.deepEqual(tab.rows[0], ['Mã phiên', epoch, salt, "'+123", 1, 2, 3]);
+});
 
 test('syncInfo is read-only and reports visible data and backups independently of history', () => {
   const { post, sync, sheets, sheet } = setup();
@@ -1171,120 +1191,6 @@ test('syncInfo is read-only and reports visible data and backups independently o
   assert.equal(sheet('Đồng bộ'), undefined);
 });
 
-test('syncStart compares the current epoch, owns a hidden tab by ID and syncStop removes only its history', () => {
-  const { post, book, sheet } = setup();
-  const foreign = book.insertSheet('Đồng bộ');
-  foreign.rows.push(['Giữ lại']);
-  assert.equal(post({ ...start, replacing: 'other' }).code, 'stale');
-  assert.equal(post(info).sync, null);
-  assert.ok(post(start).ok);
-  const tab = sheet('Đồng bộ (app)');
-  assert.ok(tab.isHidden);
-  assert.deepEqual(tab.rows[0], ['Mã phiên', epoch, salt, "'+123", 1]);
-  tab.name = 'Dữ liệu riêng';
-  assert.deepEqual(post(info).sync, { epoch, salt, check, format: 1, head: 0, count: 0 });
-  assert.ok(post(part(randomUUID())).ok);
-  for (const replacing of [null, 'wrong']) {
-    assert.equal(post({ ...start, epoch: 'second', replacing }).code, 'stale');
-  }
-  assert.equal(post(info).sync.epoch, epoch);
-  for (const request of [stop, pull(), push(0, [])]) {
-    assert.equal(post({ ...request, epoch: 'wrong' }).code, 'epoch');
-    assert.equal(post({ ...request, epoch: undefined }).code, 'epoch');
-  }
-  assert.ok(post(stop).ok);
-  assert.equal(post(info).sync, null);
-  for (const request of [stop, pull(), push(0, [])]) assert.equal(post(request).code, 'epoch');
-  assert.deepEqual(foreign.rows, [['Giữ lại']]);
-  assert.equal(post({ action: 'list' }).copies.length, 1);
-});
-
-test('invalid syncStart cannot create or replace history', () => {
-  const { post, sheet } = setup();
-  for (const change of [{ epoch: '' }, { epoch: 1 }, { salt: '' }, { salt: 'invalid' },
-      { check: null }, { check: '' }, { check: '=bad' }, { replacing: undefined }]) {
-    assert.equal(post({ ...start, ...change }).code, 'data');
-    assert.equal(sheet('Đồng bộ'), undefined);
-  }
-  assert.ok(post(start).ok);
-  assert.equal(post({ ...start, replacing: epoch }).code, 'data');
-  assert.equal(post({ ...start, epoch: 'next', replacing: epoch, salt: null }).code, 'data');
-  assert.equal(post(info).sync.epoch, epoch);
-});
-
-test('push replaces in place, keeps text literal and pulls in sequence order after a sort', () => {
-  const { post, sheet } = setup();
-  assert.ok(post(start).ok);
-  const tab = sheet('Đồng bộ');
-  tab.name = 'Lịch sử';
-  const a = rowName(1), b = '-' + 'b'.repeat(42), c = rowName(3), d = rowName(4);
-  assert.deepEqual(post(pull()), { version: 4, ok: true, head: 0, more: false, rows: [], landed: false });
-  assert.deepEqual(post(push(0, [[a, '0001'], [b, '+002'], [c, '1/12']])),
-    { version: 4, ok: true, head: 3 });
-  for (const i of [1, 2, 3]) {
-    assert.equal(tab.formats[i][0], '@');
-    assert.equal(tab.formats[i][2], '@');
-    assert.equal(typeof tab.rows[i][1], 'number');
-  }
-  assert.ok(tab.rows[2][0].startsWith("'-"));
-  assert.ok(tab.rows[2][2].startsWith("'+"));
-  [tab.rows[2], tab.rows[3]] = [tab.rows[3], tab.rows[2]];
-  assert.deepEqual(post(pull(1)).rows, [[b, 2, '+002'], [c, 3, '1/12']]);
-  assert.equal(post(push(3, [[d, '1e10'], [c, '=1+1'], [a, ' @x']])).head, 6);
-  assert.deepEqual(tab.rows.slice(1).map(line => line[1]), [6, 5, 2, 4]);
-  assert.equal(tab.rows[2][2], "'=1+1");
-  assert.equal(tab.rows[1][2], "' @x");
-  tab.rows[3][0] = b;
-  tab.rows[3][2] = '+002';
-  assert.deepEqual(post(pull(2)), { version: 4, ok: true, head: 6, more: false,
-    rows: [[d, 4, '1e10'], [c, 5, '=1+1'], [a, 6, ' @x']], landed: false });
-  assert.deepEqual(post(pull(6)).rows, []);
-  assert.deepEqual(post(info).sync, { epoch, salt, check, format: 1, head: 6, count: 4 });
-  assert.equal(post({ ...start, epoch: 'second', replacing: 'wrong' }).code, 'stale');
-  assert.equal(post(info).sync.count, 4);
-  assert.ok(post({ ...start, epoch: 'second', replacing: epoch }).ok);
-  assert.equal(tab.getLastRow(), 1);
-  assert.equal(post(pull()).code, 'epoch');
-  assert.deepEqual(post(info).sync, { epoch: 'second', salt, check, format: 1, head: 0, count: 0 });
-});
-
-test('push checks the entire batch and current head before writing', () => {
-  const { post, sheet } = setup();
-  assert.ok(post(start).ok);
-  const a = rowName(1), b = rowName(2);
-  assert.ok(post(push(0, [[a, 'one']])).ok);
-  const tab = sheet('Đồng bộ');
-  const before = JSON.stringify(tab);
-  for (const after of [-1, 1.5, '1', null, 2 ** 53]) {
-    assert.equal(post(pull(after)).code, 'data');
-    assert.equal(post(push(after, [[a, 'two']])).code, 'data');
-  }
-  for (const after of [0, 2]) assert.equal(post(push(after, [[b, 'two']])).code, 'stale');
-  for (const row of [[a, 'dup'], null, {}, [], [b], [b, 'x', 'y'], [null, 'x'], ['bad', 'x'],
-      [b + 'x', 'x'], ['=' + b.slice(1), 'x'], [b, 1], [b, ''], [b, 'a'.repeat(45001)]]) {
-    assert.equal(post(push(1, [[a, 'two'], row])).code, 'data');
-  }
-  assert.equal(post(push(1, null)).code, 'data');
-  assert.equal(post(push(1, Array.from({ length: 1001 }, (_, i) => [rowName(i), 'x']))).code, 'data');
-  assert.ok(JSON.stringify(tab) === before);
-});
-
-test('body limits apply per row and to each page, including exactly 700000 characters', () => {
-  const { post } = setup();
-  assert.ok(post(start).ok);
-  const full = Array.from({ length: 15 }, (_, i) => [rowName(i), 'a'.repeat(45000)]);
-  const batch = [...full, [rowName(15), 'b'.repeat(25000)]];
-  assert.equal(post(push(0, [...batch, [rowName(16), 'c']])).code, 'data');
-  assert.equal(post(push(0, batch)).head, 16);
-  assert.equal(post(push(16, [[rowName(16), 'c']])).head, 17);
-  const first = post(pull());
-  assert.equal(first.head, 17);
-  assert.equal(first.more, true);
-  assert.equal(first.rows.length, 16);
-  assert.equal(first.rows.at(-1)[1], 16);
-  assert.deepEqual(post(pull(16)), { version: 4, ok: true, head: 17, more: false, rows: [[rowName(16), 17, 'c']], landed: false });
-});
-
 test('visible writes require the active epoch and exact cursor before creating or changing any tab', () => {
   const { post, sheet, sync, sheets, app } = setup();
   const visible = { notices: [notice('new')], credits: [], gold: goldBook(),
@@ -1297,7 +1203,7 @@ test('visible writes require the active epoch and exact cursor before creating o
   };
   unchanged({ sync: guard }, 'epoch');
   assert.ok(post(start).ok);
-  assert.ok(post(push(0, [[rowName(1), 'one']])).ok);
+  assert.ok(post(push(0, ['b25l'])).ok);
   for (let i = 0; i < 2; i++) {
     unchanged({}, 'syncOn');
     unchanged({ sync: null }, 'syncOn');
@@ -1313,142 +1219,11 @@ test('visible writes require the active epoch and exact cursor before creating o
   assert.equal(sheet('Giao dịch').rows[2][0], 'other');
 });
 
-test('damaged history blocks reads, writes, replacement and stop but leaves backup access intact', () => {
-  const { post, sheet, sheets } = setup();
-  const a = rowName(1), b = rowName(2);
-  assert.ok(post(start).ok);
-  assert.ok(post(push(0, [[a, 'one'], [b, 'two']])).ok);
-  const tab = sheet('Đồng bộ');
-  const original = structuredClone(tab.rows);
-  for (const [r, c, value] of [[0, 0, 'bad'], [0, 1, ''], [0, 2, 123], [0, 3, ''], [0, 4, 2],
-      [1, 0, 'bad'], [1, 0, b], [1, 1, 0], [1, 1, 2], [1, 1, 1.5], [1, 1, '1'],
-      [1, 2, 123], [1, 2, ''], [1, 2, '=A1'], [1, 3, 'extra'], [0, 5, 'extra']]) {
-    tab.rows = structuredClone(original);
-    tab.rows[r][c] = value;
-    const before = JSON.stringify(sheets);
-    for (const request of [info, pull(), push(2, [[a, 'change']]), { ...start, epoch: 'next', replacing: epoch },
-        stop, { sync: { epoch, cursor: 2 } }]) {
-      assert.equal(post(request).code, 'syncLayout');
-    }
-    assert.ok(JSON.stringify(sheets) === before);
-    assert.ok(post({ action: 'list' }).ok);
-  }
-  tab.clearContents();
-  assert.equal(post(info).code, 'syncLayout');
-});
-
-test('a partial push leaves a recoverable head even when physical and sequence order differ', () => {
-  const { app, post, sheet } = setup();
-  const a = rowName(1), b = rowName(2), c = rowName(3);
-  assert.ok(post(start).ok);
-  assert.equal(post(push(0, [[a, 'one'], [b, 'two'], [c, 'three']])).head, 3);
-  const tab = sheet('Đồng bộ');
-  interceptOnce(tab, 'setValues', row => row === 2, () => { throw Error('interrupted'); });
-  let flushed = false;
-  app.SpreadsheetApp.flush = () => { flushed = true; };
-  const batch = [[c, 'new three'], [a, 'new one']];
-  assert.equal(post(push(3, batch)).code, 'write');
-  assert.ok(flushed);
-  assert.equal(post(push(3, batch)).code, 'stale');
-  assert.deepEqual(post(pull(3)), { version: 4, ok: true, head: 5, rows: [[a, 5, 'new one']], more: false, landed: false });
-  assert.equal(post(info).sync.head, 5);
-  assert.equal(post(push(5, [batch[0]])).head, 6);
-  assert.deepEqual(post(pull()).rows, [[b, 2, 'two'], [a, 5, 'new one'], [c, 6, 'new three']]);
-});
-
-test('push stops if a user moves a row while its cells are formatted', () => {
-  const { post, sheet } = setup();
-  assert.ok(post(start).ok);
-  const a = rowName(1), b = rowName(2);
-  assert.equal(post(push(0, [[a, 'one'], [b, 'two']])).head, 2);
-  const tab = sheet('Đồng bộ');
-  interceptOnce(tab, 'setNumberFormat', row => row === 2, () => {
-    [tab.rows[1], tab.rows[2]] = [tab.rows[2], tab.rows[1]];
-  });
-  assert.equal(post(push(2, [[a, 'new']])).code, 'busy');
-  assert.deepEqual(post(pull()).rows, [[a, 1, 'one'], [b, 2, 'two']]);
-});
-
-test('pulling 5000 rows and pushing 1000 use a few ranges each', () => {
-  const { post, sheet } = setup();
-  assert.ok(post(start).ok);
-  const tab = sheet('Đồng bộ');
-  for (let n = 0; n < 5000; n += 1000) {
-    const batch = Array.from({ length: 1000 }, (_, i) => [rowName(n + i), '0001']);
-    tab.rangeCalls = 0;
-    assert.equal(post(push(n, batch)).head, n + 1000);
-    assert.ok(tab.rangeCalls <= 8);
-  }
-  tab.rangeCalls = 0;
-  const page = post(pull());
-  assert.equal(page.rows.length, 5000);
-  assert.equal(page.more, false);
-  assert.ok(tab.rangeCalls <= 3);
-  const changes = Array.from({ length: 1000 }, (_, i) => [rowName(5 * i), '+111']);
-  tab.rangeCalls = 0;
-  assert.equal(post(push(5000, changes)).head, 6000);
-  assert.ok(tab.rangeCalls <= 12, String(tab.rangeCalls));
-  const updated = post(pull());
-  assert.equal(updated.rows.length, 5000);
-  assert.deepEqual(updated.rows[0], [rowName(1), 2, '0001']);
-  assert.deepEqual(updated.rows.at(-1), [rowName(4995), 6000, '+111']);
-});
-
-test('a pull tells whether an upload without a reply landed, also after another device replaced its rows', () => {
-  const { post } = setup();
-  assert.ok(post(start).ok);
-  const id = randomUUID(), refused = randomUUID();
-  assert.ok(post(push(0, [[rowName(1), '0001']], id)).ok);
-  assert.equal(post(push(0, [[rowName(1), '0003']], refused)).code, 'stale');
-  assert.ok(post(push(1, [[rowName(1), '0002']])).ok);
-  const page = post({ ...pull(), sent: id });
-  assert.equal(page.landed, true);
-  assert.deepEqual(page.rows, [[rowName(1), 2, '0002']]);
-  assert.equal(post({ ...pull(), sent: refused }).landed, false);
-  assert.equal(post(pull()).landed, false);
-  assert.equal(post({ ...push(2, []), id: 'x' }).code, 'data');
-  assert.ok(post({ ...start, epoch: 'second', replacing: epoch }).ok);
-  assert.equal(post({ ...pull(), epoch: 'second', sent: id }).landed, false);
-});
-
-test('a pull with nothing new does not read the bodies', () => {
-  const { post, sheet } = setup();
-  assert.ok(post(start).ok);
-  assert.deepEqual(post(pull()), { version: 4, ok: true, head: 0, more: false, rows: [], landed: false });
-  assert.equal(post(push(0, [[rowName(1), '0001'], [rowName(2), '0002']])).head, 2);
-  const tab = sheet('Đồng bộ');
-  const getRange = tab.getRange;
-  tab.getRange = function (row, column, height = 1, width = 1) {
-    assert.ok(row === 1 || column + width - 1 < 3, 'read a body');
-    return getRange.call(this, row, column, height, width);
-  };
-  assert.deepEqual(post(pull(2)), { version: 4, ok: true, head: 2, more: false, rows: [], landed: false });
-  tab.getRange = getRange;
-  assert.equal(post({ ...pull(2), epoch: 'other' }).code, 'epoch');
-  assert.equal(post(pull(1)).rows.length, 1);
-  assert.deepEqual(post(pull(3)).head, 2);
-});
-
-test('a change to the epoch or an intervening cell during a scattered push stops the write', () => {
-  for (const [row, column] of [[0, 1], [2, 2]]) {
-    const { post, sheet } = setup();
-    assert.ok(post(start).ok);
-    const batch = Array.from({ length: 5 }, (_, i) => [rowName(i), 'old']);
-    assert.equal(post(push(0, batch)).head, 5);
-    const tab = sheet('Đồng bộ');
-    const writes = tab.writes.length;
-    interceptOnce(tab, 'setNumberFormat', r => r === 2, () => { tab.rows[row][column] = 'edited'; });
-    assert.equal(post(push(5, [0, 2, 4].map(i => [rowName(i), 'new']))).code, 'busy');
-    assert.equal(tab.writes.length, writes);
-    assert.equal(tab.rows[row][column], 'edited');
-  }
-});
-
 test('sync actions share the token and lock and cannot change the workbook on refusal', () => {
   const { app, post, sheets } = setup();
   assert.ok(post(start).ok);
   const before = JSON.stringify(sheets);
-  for (const request of [info, { ...start, epoch: 'second', replacing: epoch }, pull(), push(0, [[rowName(1), 'one']]), stop]) {
+  for (const request of [info, begin([], 'second', epoch), pull(), push(0, ['b25l']), stop]) {
     assert.equal(post({ ...request, token: 'wrong' }).code, 'token');
     const lock = app.LockService.getScriptLock();
     assert.ok(lock.tryLock());
@@ -1459,4 +1234,409 @@ test('sync actions share the token and lock and cannot change the workbook on re
     } finally { lock.releaseLock(); }
   }
   assert.ok(JSON.stringify(sheets) === before);
+});
+
+test('start and stop own the hidden tab by ID and leave other tabs and backups alone', () => {
+  const { post, book, sheet, app } = setup();
+  const foreign = book.insertSheet('Đồng bộ');
+  foreign.rows.push(['Giữ lại']);
+  assert.equal(post(begin([], 'next', 'missing')).code, 'stale');
+  assert.equal(post(start).head, 0);
+  const tab = sheet('Đồng bộ (app)');
+  tab.name = 'Dữ liệu riêng';
+  assert.deepEqual(post(info).sync, { epoch, salt, check, format: 1, head: 0 });
+  assert.ok(post(part(randomUUID())).ok);
+  for (const replacing of [null, 'wrong']) assert.equal(post(begin([], 'next', replacing)).code, 'stale');
+  for (const request of [stop, pull(), push(0, ['YQ=='])]) {
+    assert.equal(post({ ...request, epoch: 'wrong' }).code, 'epoch');
+    assert.equal(post({ ...request, epoch: undefined }).code, 'epoch');
+  }
+  assert.ok(post(stop).ok);
+  assert.equal(post(info).sync, null);
+  for (const request of [stop, pull(), push(0, [])]) assert.equal(post(request).code, 'epoch');
+  assert.deepEqual(foreign.rows, [['Giữ lại']]);
+  assert.equal(post({ action: 'list' }).copies.length, 1);
+  assert.equal(app.PropertiesService.getScriptProperties().getProperty('sheet:Đồng bộ'), null);
+});
+
+test('invalid starts, offsets, UUIDs, sizes and noncanonical base64 never stage rows', () => {
+  const { post, sheet } = setup();
+  for (const change of [{ epoch: '' }, { epoch: 1 }, { salt: '' }, { salt: 'invalid' },
+      { check: null }, { check: '' }, { check: '=bad' }, { replacing: undefined }]) {
+    assert.equal(post({ ...start, start: { ...start.start, ...change } }).code, 'data');
+  }
+  const page = [...Array(15).fill('a'.repeat(45000)), 'b'.repeat(25000)];
+  const invalid = [[], ['', 'YQ=='], [null], [1234], [['YQ==']], ['===='], ['YQ='], ['a b/'],
+    ['AB=='], ['AAB='], ['abcd\n'], ['a'.repeat(45004)], [...page, 'YQ=='], Array(1001).fill('YQ==')];
+  for (const rows of invalid.slice(1)) assert.equal(post(begin(rows)).code, 'data');
+  for (const change of [{ after: 1 }, { epoch: 'other' }, { start: null }, { done: 1 }, { done: undefined },
+      { offset: -1 }, { offset: 0.5 }, { id: 'x'.repeat(36) }, { id: 1 }, { rows: null }]) {
+    assert.equal(post({ ...start, ...change }).code, 'data');
+  }
+  assert.equal(sheet('Đồng bộ'), undefined);
+  assert.equal(post(begin(page)).head, 16);
+  const tab = sheet('Đồng bộ'), count = tab.writes.length;
+  assert.equal(post(begin([], epoch, epoch)).code, 'data');
+  for (const rows of invalid) assert.equal(post(push(16, rows)).code, 'data');
+  for (const after of [-1, 1.1, '1', null]) assert.equal(post(pull(after)).code, 'data');
+  assert.equal(post(pull(17)).code, 'syncLayout');
+  assert.equal(post(push(16, ['YQ=='], { offset: 1 })).code, 'stale');
+  assert.equal(post(push(16, ['YQ=='], { offset: 99984 })).code, 'syncFull');
+  assert.equal(tab.writes.length, count);
+  assert.equal(post(push(16, Array(1000).fill('YQ=='))).head, 1016);
+  const first = post(pull());
+  assert.equal(first.more, true);
+  assert.equal(first.head, 1016);
+  assert.deepEqual(first.rows.map(row => row[2]), page);
+  assert.equal(post(pull(1)).more, false);
+  assert.equal(post(pull(16)).rows.length, 1000);
+});
+
+test('the 100000th committed row fits, then replacement starts a fresh journal', () => {
+  const { post, sheet } = setup();
+  assert.ok(post(start).ok);
+  const tab = sheet('Đồng bộ');
+  tab.capacity = 100000;
+  tab.rows[0][6] = 99999;
+  assert.equal(post(push(99999, ['AQ=='])).head, 100000);
+  assert.equal(post(pull(99999)).rows[0][0], 100000);
+  const count = tab.writes.length;
+  assert.equal(post(push(100000, ['AQ=='])).code, 'syncFull');
+  assert.equal(tab.writes.length, count);
+  assert.equal(post(begin([], 'next', epoch)).head, 0);
+  assert.equal(post(info).sync.epoch, 'next');
+});
+
+test('pulls read only the header and the requested tail of 5000 long bodies', () => {
+  const { post, sheet } = setup();
+  assert.ok(post(start).ok);
+  const tab = sheet('Đồng bộ'), id = randomUUID(), body = 'a'.repeat(45000);
+  tab.capacity = 5001;
+  tab.rows[0][6] = 5000;
+  for (let seq = 1; seq <= 5000; seq++) tab.rows.push([seq, id, body]);
+  tab.charactersRead = 0;
+  assert.equal(post(info).sync.head, 5000);
+  const header = tab.charactersRead;
+  assert.ok(header > 0 && header < 100);
+  tab.charactersRead = 0;
+  assert.deepEqual(post(pull(5000)).rows, []);
+  assert.equal(tab.charactersRead, header);
+  tab.charactersRead = 0;
+  assert.deepEqual(post(pull(4999)).rows, [[5000, id, body]]);
+  assert.equal(tab.charactersRead, header + 4 + id.length + body.length);
+  const page = post(pull());
+  assert.equal(page.rows.length, 15);
+  assert.equal(page.more, true);
+  assert.equal(post(pull(15)).rows[0][0], 16);
+});
+
+test('numeric cells can be text, and Sheets returns escaped text without an apostrophe', () => {
+  const { post, sheet } = setup();
+  const upload = begin(['+123']);
+  assert.ok(post(upload).ok);
+  const tab = sheet('Đồng bộ');
+  tab.rows[0].splice(3, 4, '+123', '1', '2', '1');
+  tab.rows[1] = ['1', upload.id, '+123'];
+  assert.deepEqual(post(pull()).rows, [[1, upload.id, '+123']]);
+  assert.equal(post(push(1, ['0000'])).head, 2);
+});
+
+test('sorted, deleted, blank or non-text journal cells stop a pull', () => {
+  const { post, sheet } = setup();
+  assert.ok(post(begin(['YQ==', 'Yg=='])).ok);
+  const tab = sheet('Đồng bộ'), original = structuredClone(tab.rows);
+  const invalid = [rows => rows.splice(1, 1), rows => rows.pop(),
+    rows => rows.splice(1, 2, rows[2], rows[1]), rows => { rows[1][0] = true; }];
+  for (const column of [1, 2]) {
+    for (const value of ['', ' ', 1234, null]) invalid.push(rows => { rows[1][column] = value; });
+  }
+  for (const edit of invalid) {
+    tab.rows = structuredClone(original);
+    edit(tab.rows);
+    assert.equal(post(pull()).code, 'syncLayout');
+  }
+});
+
+for (const missing of [true, false]) {
+  test((missing ? 'missing' : 'damaged') + ' journal blocks sync until replacement or stop', () => {
+    const { post, sheet, book } = setup();
+    assert.ok(post(begin(['YQ==', 'Yg=='])).ok);
+    const tab = sheet('Đồng bộ');
+    if (missing) book.deleteSheet(tab);
+    else tab.rows[0][0] = '';
+    assert.deepEqual(post(info).sync, { epoch, damaged: true });
+    for (const request of [pull(), push(2, ['YQ==']), {}, { sync: { epoch, cursor: 2 } }]) {
+      assert.equal(post(request).code, 'syncLayout');
+    }
+    assert.equal(sheet('Giao dịch'), undefined);
+    assert.ok(post(part(randomUUID())).ok);
+    assert.equal(post(begin([], 'next', 'wrong')).code, 'stale');
+    const upload = begin(['Yw=='], 'next', epoch);
+    assert.ok(post({ ...upload, done: false }).ok);
+    assert.deepEqual(post(info).sync, { epoch, damaged: true });
+    const replacement = sheet('Đồng bộ');
+    if (!missing) assert.equal(replacement.rows[2][2], 'Yg==');
+    assert.equal(post({ ...upload, offset: 1, rows: ['ZA=='] }).head, 2);
+    assert.equal(replacement.rows[0][5], missing ? 2 : 4);
+    assert.deepEqual(post({ ...pull(), epoch: 'next' }).rows, [[1, upload.id, 'Yw=='], [2, upload.id, 'ZA==']]);
+    if (missing) book.deleteSheet(replacement);
+    else replacement.rows[0] = [];
+    assert.deepEqual(post(info).sync, { epoch: 'next', damaged: true });
+    assert.equal(post(stop).code, 'epoch');
+    assert.ok(post({ ...stop, epoch: 'next' }).ok);
+    assert.equal(post(info).sync, null);
+    assert.equal(sheet('Đồng bộ'), undefined);
+    assert.equal(post({ action: 'list' }).copies.length, 1);
+  });
+}
+
+const assets = [{ name: 'Ví', amount: 10, percent: 100, updated: 0 }];
+const credits = [{ name: 'Xe', kind: 'loan', owed: 10, updated: 0 }];
+const emptyGold = { trades: [], deletedIDs: [], sjc: 0, ring: 0, cost: 0, realised: 0 };
+
+test('1.5 stays incremental until sync starts, then a replacement removes every obsolete managed ID', () => {
+  const { post, sheet, sync } = setup();
+  sync({ notices: [notice('old'), notice('old2')], gold: goldBook(), assets, credits });
+  const ledger = sheet('Giao dịch'), gold = sheet('Vàng'), portfolio = sheet('Tài sản'), loans = sheet('Tín dụng');
+  ledger.rows[1][9] = 'keep';
+  ledger.rows.push(['', 'manual']);
+  gold.rows[1][9] = 'receipt';
+  gold.rows.push(['', 'manual']);
+  portfolio.rows[1][4] = 'extra';
+  loans.rows[1][7] = 'extra';
+  sync({ notices: [notice('kept')] });
+  assert.equal(ledger.rows[1][0], 'old');
+  assert.equal(gold.rows[1][0], 'buy');
+  assert.equal(portfolio.rows[1][0], 'Ví');
+  assert.equal(loans.rows[1][0], 'Xe');
+  assert.ok(post(start).ok);
+  assert.equal(post({ deletedIDs: ['kept'] }).code, 'syncOn');
+  assert.ok(post(begin([], 'next', epoch)).ok);
+  const guard = { epoch: 'next', cursor: 0 };
+  const changed = goldBook();
+  changed.trades.shift();
+  sync({ sync: guard, notices: [notice('kept', 20)], gold: changed,
+    assets: [{ ...assets[0], name: 'Mới' }], credits: [{ ...credits[0], name: 'Mới' }] });
+  assert.deepEqual(ledger.rows.slice(1).map(r => r[0]), ['', '', 'kept']);
+  assert.equal(ledger.rows[1][9], 'keep');
+  assert.equal(ledger.rows[2][1], 'manual');
+  assert.equal(sheet('Báo cáo').rows[1][1], 20);
+  assert.equal(gold.rows[1][0], '');
+  assert.equal(gold.rows[1][9], 'receipt');
+  assert.equal(gold.rows[2][0], 'sale');
+  assert.equal(portfolio.rows[1][0], 'Mới');
+  assert.equal(loans.rows[1][0], 'Mới');
+  sync({ sync: guard, credits: [], gold: emptyGold });
+  assert.equal(ledger.getLastRow(), 3);
+  assert.equal(gold.rows[2][0], '');
+  assert.equal(gold.rows.at(-1)[1], 'manual');
+  assert.ok(portfolio.getRange(2, 1, 2, 4).isBlank());
+  assert.ok(loans.getRange(2, 1, 1, 7).isBlank());
+  assert.equal(portfolio.rows[1][4], 'extra');
+  assert.equal(loans.rows[1][7], 'extra');
+});
+
+test('omitted optional snapshots in a complete state cannot leave old trades or credits', () => {
+  const { sync, post, sheet } = setup();
+  sync({ credits, gold: goldBook() });
+  assert.ok(post(start).ok);
+  sync({ sync: { epoch, cursor: 0 } });
+  assert.ok(sheet('Vàng').getRange(2, 1, 2, 9).isBlank());
+  assert.equal(sheet('Vàng').rows[1][11], 0);
+  assert.ok(sheet('Tín dụng').getRange(2, 1, 1, 7).isBlank());
+});
+
+test('a repeated part and a lost commit reply cannot duplicate rows or hide the upload ID', () => {
+  const { post, sheet } = setup();
+  const first = begin(['YQ==']);
+  assert.equal(post(first).head, 1);
+  assert.equal(post(first).code, 'stale');
+  const part = push(1, ['Yg=='], { done: false });
+  for (let i = 0; i < 2; i++) assert.equal(post(part).head, 1);
+  assert.deepEqual(post(pull()).rows, [[1, first.id, 'YQ==']]);
+  const commit = { ...part, done: true, offset: 1, rows: ['Yw=='] };
+  assert.equal(post(commit).head, 3);
+  assert.equal(post(commit).code, 'stale');
+  const other = push(3, ['ZA==']);
+  assert.equal(post(other).head, 4);
+  assert.deepEqual(post(pull(1)).rows, [[2, part.id, 'Yg=='], [3, part.id, 'Yw=='], [4, other.id, 'ZA==']]);
+  assert.equal(sheet('Đồng bộ').getLastRow(), 5);
+});
+
+for (const order of ['AABB', 'ABAB', 'ABBA', 'BAAB', 'BABA', 'BBAA']) {
+  test('two devices stage and commit in order ' + order, () => {
+    const { post } = setup();
+    assert.ok(post(start).ok);
+    const calls = { A: push(0, ['YQ==', 'Yg=='], { done: false }), B: push(0, ['Yw=='], { done: false }) };
+    const seen = new Set();
+    let winner;
+    for (const device of order) {
+      const call = calls[device];
+      const done = seen.has(device);
+      const result = post(done ? { ...call, offset: call.rows.length, done, rows: ['ZA=='] } : call);
+      if (result.ok && done) {
+        assert.equal(winner, undefined);
+        winner = device;
+      } else if (!result.ok) assert.equal(result.code, 'stale');
+      seen.add(device);
+      const accepted = calls[winner];
+      const rows = accepted ? [...accepted.rows, 'ZA=='].map((body, i) => [i + 1, accepted.id, body]) : [];
+      assert.deepEqual(post(pull()).rows, rows);
+    }
+    assert.equal(winner, order === 'AABB' || order === 'BBAA' ? order[0] : order[1]);
+  });
+}
+
+test('both prefix checks detect changed ownership and sequence, including edits during the last write', () => {
+  for (const during of [false, true]) for (const column of [0, 1]) {
+    const { post, sheet } = setup();
+    assert.ok(post(start).ok);
+    const part = push(0, ['YQ==', 'Yg=='], { done: false });
+    assert.ok(post(part).ok);
+    const tab = sheet('Đồng bộ'), count = tab.writes.length;
+    const change = () => { tab.rows[1][column] = column ? randomUUID() : 2; };
+    if (during) interceptOnce(tab, 'setValues', row => row === 4, change);
+    else change();
+    assert.equal(post({ ...part, done: true, offset: 2, rows: ['Yw=='] }).code, 'stale');
+    assert.equal(tab.writes.length, count + Number(during));
+    assert.deepEqual(post(pull()).rows, []);
+  }
+});
+
+test('replacement stages behind the old head, overwrites rubbish and clears only the retired rows', () => {
+  const { post, sheet } = setup();
+  const old = begin(['YQ==', 'Yg==']);
+  assert.ok(post(old).ok);
+  assert.ok(post(push(2, ['YQ==', 'Yg==', 'Yw=='], { done: false })).ok);
+  const next = begin(['ZA=='], 'second', epoch);
+  assert.equal(post({ ...next, done: false }).head, 2);
+  assert.deepEqual(post(pull()).rows, [[1, old.id, 'YQ=='], [2, old.id, 'Yg==']]);
+  assert.equal(post({ ...pull(), epoch: 'second' }).code, 'epoch');
+  assert.equal(post({ ...next, rows: ['ZQ=='], offset: 1 }).head, 2);
+  assert.equal(post(pull()).code, 'epoch');
+  const tab = sheet('Đồng bộ');
+  assert.ok(tab.getRange(2, 1, 2, 3).isBlank());
+  assert.deepEqual(tab.rows[0].slice(5), [4, 2]);
+  assert.deepEqual(post({ ...pull(), epoch: 'second' }).rows, [[1, next.id, 'ZA=='], [2, next.id, 'ZQ==']]);
+});
+
+// Discover the service calls on a successful run, then interrupt each one on a fresh workbook.
+function everyFailure(t, prepare) {
+  const points = [];
+  const baseline = setup();
+  const normal = prepare(baseline);
+  baseline.book.onWrite = (when, method) => points.push(when + ' ' + method);
+  assert.ok(normal.run().ok);
+  assert.ok(points.includes('before flush'));
+  assert.ok(points.includes('after setValues'));
+  t.diagnostic(points.length + ' failure points');
+  points.forEach((point, index) => {
+    const context = setup();
+    const { run, recover } = prepare(context);
+    let calls = 0, hit = false;
+    context.book.onWrite = (when, method) => {
+      if (calls++ === index) {
+        hit = when + ' ' + method === point;
+        throw Error('interrupted');
+      }
+    };
+    const reply = run();
+    delete context.book.onWrite;
+    assert.ok(hit, point);
+    assert.ok(reply.ok || reply.code === 'write', point);
+    recover(reply, point);
+  });
+}
+
+function readJournal(post) {
+  const { sync, ok } = post(info);
+  assert.ok(ok);
+  if (!sync) {
+    assert.equal(post(pull()).code, 'epoch');
+    return null;
+  }
+  const page = post({ ...pull(), epoch: sync.epoch });
+  assert.equal(page.head, sync.head);
+  assert.equal(page.more, false);
+  return { sync, rows: page.rows };
+}
+
+for (const scenario of ['start', 'two-call append', 'replacing start']) {
+  test('every failure leaves the old or complete new journal and allows retry after pull — ' + scenario, t => {
+    everyFailure(t, ({ book, post, app }) => {
+      if (scenario !== 'start') assert.ok(post(begin(['YQ==', 'Yg=='])).ok);
+      const old = readJournal(post);
+      const rows = Array(21).fill('Yw==');
+      const upload = scenario === 'start' ? begin(rows) :
+        scenario === 'replacing start' ? begin(rows, 'second', epoch) : push(2, rows);
+      const added = rows.map((body, i) => [upload.after + i + 1, upload.id, body]);
+      const expected = {
+        sync: { epoch: upload.epoch, salt, check, format: 1, head: upload.after + rows.length },
+        rows: upload.start ? added : [...old.rows, ...added]
+      };
+      function run() {
+        if (scenario === 'start') return post(upload);
+        const first = post({ ...upload, rows: rows.slice(0, 1), done: false });
+        if (!first.ok) return first;
+        return post({ ...upload, offset: 1, rows: rows.slice(1) });
+      }
+      return { run, recover(reply, point) {
+        const state = readJournal(post);
+        if (state?.rows.length === expected.rows.length) {
+          assert.deepEqual(state, expected, point);
+          assert.equal(run().code, 'stale', point);
+        } else {
+          assert.equal(reply.ok, false, point);
+          assert.deepEqual(state, old, point);
+          assert.ok(run().ok, point);
+        }
+        assert.deepEqual(readJournal(post), expected, point);
+        const key = app.PropertiesService.getScriptProperties().getProperty('sheet:Đồng bộ');
+        book.deleteSheet(book.getSheets().find(tab => String(tab.id) === key));
+        assert.deepEqual(post(info).sync, { epoch: upload.epoch, damaged: true }, point);
+      } };
+    });
+  });
+}
+
+for (const existing of [false, true]) {
+  test('every interrupted visible ' + (existing ? 'refresh' : 'creation') + ' preserves the journal and retries cleanly', t => {
+    everyFailure(t, ({ post, sync, sheet, app, book }) => {
+      if (existing) {
+        sync({ notices: [notice('old')], credits, assets, gold: goldBook() });
+        app.connectPhone();
+      }
+      assert.ok(post(begin(['YQ=='])).ok);
+      const committed = readJournal(post);
+      const gold = goldBook();
+      gold.trades.shift();
+      const run = () => post({ sync: { epoch, cursor: 1 }, notices: [notice('new', 21)], gold,
+        assets: [{ ...assets[0], amount: 23 }], credits: [{ ...credits[0], owed: 25 }] });
+      return { run, recover(reply, point) {
+        assert.deepEqual(readJournal(post), committed, point);
+        assert.ok(run().ok, point);
+        const props = app.PropertiesService.getScriptProperties();
+        const tab = name => book.getSheets().find(s => String(s.id) === props.getProperty('sheet:' + name));
+        assert.deepEqual(tab('Giao dịch').rows.slice(1).map(row => row[0]), ['new']);
+        assert.equal(tab('Báo cáo').rows[1][1], 21);
+        assert.equal(tab('Tài sản').rows[1][1], 23);
+        assert.equal(tab('Tín dụng').rows[1][2], 25);
+        assert.deepEqual(tab('Vàng').rows.slice(1).map(row => row[0]).filter(Boolean), ['sale']);
+        assert.equal(sheet('Kết nối iPhone'), undefined);
+        assert.deepEqual(readJournal(post), committed);
+      } };
+    });
+  });
+}
+
+test('replacement can restore a damaged header even after columns were removed', () => {
+  const { post, sheet } = setup();
+  assert.ok(post(begin(['YQ=='])).ok);
+  const tab = sheet('Đồng bộ');
+  tab.columns = 2;
+  tab.rows.forEach(row => { row.length = 2; });
+  assert.deepEqual(post(info).sync, { epoch, damaged: true });
+  const next = begin(['Yg=='], 'second', epoch);
+  assert.equal(post(next).head, 1);
+  assert.deepEqual(post({ ...pull(), epoch: 'second' }).rows, [[1, next.id, 'Yg==']]);
 });
