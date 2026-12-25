@@ -139,46 +139,6 @@ struct TransactionsView: View {
             .sheet(isPresented: $showingGuide) {
                 SetupGuideSheet()
             }
-            .confirmationDialog(
-                pendingDeletion?.isManual == true ? "Xóa giao dịch này?" : "Xóa thông báo này?",
-                isPresented: hasDeletion,
-                titleVisibility: .visible,
-                presenting: pendingDeletion
-            ) { target in
-                Button(target.isManual ? "Xóa giao dịch" : "Xóa thông báo", role: .destructive) {
-                    do {
-                        try deleteNotice(id: target.id)
-                    } catch {
-                        errorMessage = error.localizedDescription
-                    }
-                }
-                Button("Hủy", role: .cancel) {}
-            } message: { target in
-                if target.isManual {
-                    Text(SheetSync.shared.status != .disconnected
-                         ? "Giao dịch này sẽ bị xóa khỏi iPhone và cập nhật trong Google Sheet."
-                         : "Giao dịch này sẽ bị xóa khỏi iPhone.")
-                } else {
-                    Text(SheetSync.shared.status != .disconnected
-                         ? "Thông báo gốc và kết quả phân tích sẽ bị xóa khỏi iPhone và cập nhật trong Google Sheet."
-                         : "Thông báo gốc và kết quả phân tích sẽ bị xóa khỏi iPhone.")
-                }
-            }
-            .confirmationDialog(
-                "Ghi nhận giao dịch thiếu?",
-                isPresented: hasGapRecord,
-                titleVisibility: .visible,
-                presenting: pendingGapRecord
-            ) { gap in
-                Button("Ghi nhận") {
-                    recordMissingNotice(gap)
-                }
-                Button("Hủy", role: .cancel) {}
-            } message: { gap in
-                let directionLabel = gap.difference < 0 ? "tiền ra" : "tiền vào"
-                let amountLabel = CreditFormat.magnitude(gap.difference)
-                Text("Thêm một giao dịch \(directionLabel) \(amountLabel) vào lịch sử. Số dư thẻ không đổi vì số dư ngân hàng đã đúng.")
-            }
             .alert("Lỗi dữ liệu", isPresented: hasError) {
                 Button("Đóng", role: .cancel) {}
             } message: {
@@ -422,6 +382,7 @@ struct TransactionsView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
+        .readableColumn()
         .clearsBottomBar()
         .overlay {
             if isSearching && !hasActiveFilter && filteredSections.isEmpty {
@@ -592,9 +553,15 @@ struct TransactionsView: View {
         case .entry(let snapshot):
             transactionLinkRow(snapshot: snapshot, calendar: calendar)
         case .gap(let gap):
+            let isConfirmingGap = Binding<Bool>(
+                get: { pendingGapRecord?.id == gap.id },
+                set: { if !$0 && pendingGapRecord?.id == gap.id { pendingGapRecord = nil } }
+            )
             MissingNoticeRow(
                 gap: gap,
-                onRecord: { pendingGapRecord = gap },
+                isConfirmingRecord: isConfirmingGap,
+                onRequestRecord: { pendingGapRecord = gap },
+                onConfirmRecord: { recordMissingNotice(gap) },
                 onIgnore: { ignoreMissingNotice(gap) }
             )
             .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
@@ -677,7 +644,11 @@ struct TransactionsView: View {
     }
 
     private func transactionLinkRow(snapshot: NoticeSnapshot, calendar: Calendar) -> some View {
-        NavigationLink(value: snapshot) {
+        let isConfirmingDelete = Binding<Bool>(
+            get: { pendingDeletion?.id == snapshot.id },
+            set: { if !$0 && pendingDeletion?.id == snapshot.id { pendingDeletion = nil } }
+        )
+        return NavigationLink(value: snapshot) {
             TransactionRow(snapshot: snapshot, calendar: calendar)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -685,6 +656,30 @@ struct TransactionsView: View {
                 pendingDeletion = snapshot
             }
             .tint(LedgerColors.destructive)
+        }
+        .confirmationDialog(
+            snapshot.isManual ? "Xóa giao dịch này?" : "Xóa thông báo này?",
+            isPresented: isConfirmingDelete,
+            titleVisibility: .visible
+        ) {
+            Button(snapshot.isManual ? "Xóa giao dịch" : "Xóa thông báo", role: .destructive) {
+                do {
+                    try deleteNotice(id: snapshot.id)
+                } catch {
+                    errorMessage = error.localizedDescription
+                }
+            }
+            Button("Hủy", role: .cancel) {}
+        } message: {
+            if snapshot.isManual {
+                Text(SheetSync.shared.status != .disconnected
+                     ? "Giao dịch này sẽ bị xóa khỏi máy này và cập nhật trong Google Sheet."
+                     : "Giao dịch này sẽ bị xóa khỏi máy này.")
+            } else {
+                Text(SheetSync.shared.status != .disconnected
+                     ? "Thông báo gốc và kết quả phân tích sẽ bị xóa khỏi máy này và cập nhật trong Google Sheet."
+                     : "Thông báo gốc và kết quả phân tích sẽ bị xóa khỏi máy này.")
+            }
         }
         .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
         .listRowSeparatorTint(LedgerColors.separator)
@@ -827,20 +822,6 @@ struct TransactionsView: View {
             return cell.date
         }
         return grid.defaultSelectedDay
-    }
-
-    private var hasDeletion: Binding<Bool> {
-        Binding(
-            get: { pendingDeletion != nil },
-            set: { if !$0 { pendingDeletion = nil } }
-        )
-    }
-
-    private var hasGapRecord: Binding<Bool> {
-        Binding(
-            get: { pendingGapRecord != nil },
-            set: { if !$0 { pendingGapRecord = nil } }
-        )
     }
 
     private var hasError: Binding<Bool> {
@@ -1016,7 +997,9 @@ private struct MissingNoticeRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let gap: MissingNotice
-    let onRecord: () -> Void
+    @Binding var isConfirmingRecord: Bool
+    let onRequestRecord: () -> Void
+    let onConfirmRecord: () -> Void
     let onIgnore: () -> Void
 
     private var titleText: String {
@@ -1054,7 +1037,7 @@ private struct MissingNoticeRow: View {
     }
 
     private var recordButton: some View {
-        Button(action: onRecord) {
+        Button(action: onRequestRecord) {
             Text("Ghi nhận")
                 .font(AppFont.labelStrong)
                 .foregroundStyle(.primary)
@@ -1062,6 +1045,20 @@ private struct MissingNoticeRow: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
+        .confirmationDialog(
+            "Ghi nhận giao dịch thiếu?",
+            isPresented: $isConfirmingRecord,
+            titleVisibility: .visible
+        ) {
+            Button("Ghi nhận") {
+                onConfirmRecord()
+            }
+            Button("Hủy", role: .cancel) {}
+        } message: {
+            let directionLabel = gap.difference < 0 ? "tiền ra" : "tiền vào"
+            let amountLabel = CreditFormat.magnitude(gap.difference)
+            Text("Thêm một giao dịch \(directionLabel) \(amountLabel) vào lịch sử. Số dư thẻ không đổi vì số dư ngân hàng đã đúng.")
+        }
         .accessibilityLabel(LedgerFormat.spoken("Ghi nhận, \(titleText)"))
     }
 

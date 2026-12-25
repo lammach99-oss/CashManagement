@@ -28,13 +28,6 @@ struct CategoryPickerSheet: View {
 
     private static let builtInIDs = Set(Categories.builtIn.map(\.id))
 
-    private var hasDeletion: Binding<Bool> {
-        Binding(
-            get: { pendingDeletion != nil },
-            set: { if !$0 { pendingDeletion = nil } }
-        )
-    }
-
     private var hasError: Binding<Bool> {
         Binding(
             get: { errorMessage != nil },
@@ -80,6 +73,10 @@ struct CategoryPickerSheet: View {
                 ForEach(categories) { category in
                     let isSelected = selectedID == category.id
                     let isCustom = !Self.builtInIDs.contains(category.id)
+                    let isConfirmingDelete = Binding<Bool>(
+                        get: { pendingDeletion?.id == category.id },
+                        set: { if !$0 && pendingDeletion?.id == category.id { pendingDeletion = nil } }
+                    )
                     Button {
                         onSelect(category.id)
                         dismiss()
@@ -118,6 +115,18 @@ struct CategoryPickerSheet: View {
                             .tint(LedgerColors.destructive)
                         }
                     }
+                    .confirmationDialog(
+                        "Xóa danh mục này?",
+                        isPresented: isConfirmingDelete,
+                        titleVisibility: .visible
+                    ) {
+                        Button("Xóa danh mục", role: .destructive) {
+                            deleteCategory(category)
+                        }
+                        Button("Hủy", role: .cancel) {}
+                    } message: {
+                        Text("Các giao dịch thuộc \u{201C}\(category.name)\u{201D} sẽ chuyển về Chưa phân loại.")
+                    }
                     .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
                     .listRowSeparatorTint(LedgerColors.separator)
                     .listRowBackground(LedgerColors.canvas)
@@ -150,6 +159,7 @@ struct CategoryPickerSheet: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(LedgerColors.canvas)
+            .readableColumn()
             .navigationTitle("Chọn danh mục")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -165,19 +175,6 @@ struct CategoryPickerSheet: View {
                     addCategory()
                 }
                 Button("Hủy", role: .cancel) {}
-            }
-            .confirmationDialog(
-                "Xóa danh mục này?",
-                isPresented: hasDeletion,
-                titleVisibility: .visible,
-                presenting: pendingDeletion
-            ) { target in
-                Button("Xóa danh mục", role: .destructive) {
-                    deleteCategory(target)
-                }
-                Button("Hủy", role: .cancel) {}
-            } message: { target in
-                Text("Các giao dịch thuộc \u{201C}\(target.name)\u{201D} sẽ chuyển về Chưa phân loại.")
             }
             .alert("Lỗi dữ liệu", isPresented: hasError) {
                 Button("Đóng", role: .cancel) {}

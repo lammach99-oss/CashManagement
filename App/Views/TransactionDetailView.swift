@@ -95,6 +95,26 @@ struct TransactionDetailView: View {
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                 }
+                .confirmationDialog(
+                    displaySnapshot.isManual ? "Xóa giao dịch này?" : "Xóa thông báo này?",
+                    isPresented: $confirmingDelete,
+                    titleVisibility: .visible
+                ) {
+                    Button(displaySnapshot.isManual ? "Xóa giao dịch" : "Xóa thông báo", role: .destructive) {
+                        handleDelete()
+                    }
+                    Button("Hủy", role: .cancel) {}
+                } message: {
+                    if displaySnapshot.isManual {
+                        Text(SheetSync.shared.status != .disconnected
+                             ? "Giao dịch này sẽ bị xóa khỏi máy này và cập nhật trong Google Sheet."
+                             : "Giao dịch này sẽ bị xóa khỏi máy này.")
+                    } else {
+                        Text(SheetSync.shared.status != .disconnected
+                             ? "Thông báo gốc và kết quả phân tích sẽ bị xóa khỏi máy này và cập nhật trong Google Sheet."
+                             : "Thông báo gốc và kết quả phân tích sẽ bị xóa khỏi máy này.")
+                    }
+                }
                 .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
                 .listRowSeparatorTint(LedgerColors.separator)
                 .listRowBackground(LedgerColors.canvas)
@@ -103,6 +123,7 @@ struct TransactionDetailView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
+        .readableColumn()
         .clearsBottomBar()
         .navigationTitle("Chi tiết")
         .navigationBarTitleDisplayMode(.inline)
@@ -148,26 +169,6 @@ struct TransactionDetailView: View {
         .onLedgerRefresh { refreshLocalSnapshot() }
         .sheet(item: $quickEntryTarget) { target in
             QuickEntrySheet(target: target)
-        }
-        .confirmationDialog(
-            displaySnapshot.isManual ? "Xóa giao dịch này?" : "Xóa thông báo này?",
-            isPresented: $confirmingDelete,
-            titleVisibility: .visible
-        ) {
-            Button(displaySnapshot.isManual ? "Xóa giao dịch" : "Xóa thông báo", role: .destructive) {
-                handleDelete()
-            }
-            Button("Hủy", role: .cancel) {}
-        } message: {
-            if displaySnapshot.isManual {
-                Text(SheetSync.shared.status != .disconnected
-                     ? "Giao dịch này sẽ bị xóa khỏi iPhone và cập nhật trong Google Sheet."
-                     : "Giao dịch này sẽ bị xóa khỏi iPhone.")
-            } else {
-                Text(SheetSync.shared.status != .disconnected
-                     ? "Thông báo gốc và kết quả phân tích sẽ bị xóa khỏi iPhone và cập nhật trong Google Sheet."
-                     : "Thông báo gốc và kết quả phân tích sẽ bị xóa khỏi iPhone.")
-            }
         }
         .alert("Lỗi dữ liệu", isPresented: hasActionError) {
             Button("Đóng", role: .cancel) {}

@@ -73,6 +73,7 @@ struct LockView: View {
                 .padding(.horizontal, 28)
                 .frame(maxWidth: .infinity, minHeight: proxy.size.height)
             }
+            .readableColumn()
             .scrollBounceBehavior(.basedOnSize)
         }
         .background(LedgerColors.canvas.ignoresSafeArea())

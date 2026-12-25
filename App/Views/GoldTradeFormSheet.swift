@@ -158,10 +158,12 @@ struct GoldTradeFormSheet: View {
                     .padding(.top, 12)
                     .padding(.bottom, 16)
                 }
+                .readableColumn()
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
 
                 saveButton
+                    .frame(maxWidth: ReadableColumn.maxWidth)
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
                     .padding(.bottom, 16)

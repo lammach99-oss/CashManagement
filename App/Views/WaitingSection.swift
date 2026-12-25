@@ -44,11 +44,24 @@ struct WaitingSection: View {
                 }
 
                 ForEach(waiting.items) { occurrence in
+                    let isConfirmingWarnings = Binding<Bool>(
+                        get: { showingWarningsConfirm && pendingRecordOccurrence?.id == occurrence.id },
+                        set: { newValue in
+                            if !newValue && pendingRecordOccurrence?.id == occurrence.id {
+                                // The dialog may close before its button runs, which still needs the warnings.
+                                showingWarningsConfirm = false
+                            }
+                        }
+                    )
                     WaitingOccurrenceRow(
                         occurrence: occurrence,
                         categoryName: occurrence.entry.categoryID.flatMap { waiting.categoryNames[$0] },
                         referenceNow: Date(),
+                        isConfirmingWarnings: isConfirmingWarnings,
+                        warningButtonTitle: CreditFormat.warningButton(pendingWarnings),
+                        warningMessage: CreditFormat.warningMessage(pendingWarnings, now: Date()),
                         onRecord: { handleRecordTapped(occurrence) },
+                        onConfirmWarnings: { commitRecord(occurrence, accepting: pendingWarnings) },
                         onSkip: { handleSkipTapped(occurrence) }
                     )
                     .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
@@ -69,23 +82,6 @@ struct WaitingSection: View {
             .textCase(nil)
             .sheet(item: $recordingOccurrence) { occurrence in
                 RecordOccurrenceSheet(occurrence: occurrence)
-            }
-            .confirmationDialog(
-                "Xác nhận lưu giao dịch",
-                isPresented: $showingWarningsConfirm,
-                titleVisibility: .visible
-            ) {
-                Button(CreditFormat.warningButton(pendingWarnings)) {
-                    if let target = pendingRecordOccurrence {
-                        commitRecord(target, accepting: pendingWarnings)
-                    }
-                }
-                Button("Hủy", role: .cancel) {
-                    pendingWarnings = []
-                    pendingRecordOccurrence = nil
-                }
-            } message: {
-                Text(CreditFormat.warningMessage(pendingWarnings, now: Date()))
             }
             .alert("Lỗi dữ liệu", isPresented: hasError) {
                 Button("Đóng", role: .cancel) {}
@@ -162,7 +158,11 @@ private struct WaitingOccurrenceRow: View {
     let occurrence: RecurringOccurrence
     let categoryName: String?
     let referenceNow: Date
+    @Binding var isConfirmingWarnings: Bool
+    let warningButtonTitle: String
+    let warningMessage: String
     let onRecord: () -> Void
+    let onConfirmWarnings: () -> Void
     let onSkip: () -> Void
 
     private var displayTitle: String {
@@ -287,6 +287,18 @@ private struct WaitingOccurrenceRow: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
+        .confirmationDialog(
+            "Xác nhận lưu giao dịch",
+            isPresented: $isConfirmingWarnings,
+            titleVisibility: .visible
+        ) {
+            Button(warningButtonTitle) {
+                onConfirmWarnings()
+            }
+            Button("Hủy", role: .cancel) {}
+        } message: {
+            Text(warningMessage)
+        }
         .accessibilityLabel(LedgerFormat.spoken("Ghi \(displayTitle)"))
     }
 

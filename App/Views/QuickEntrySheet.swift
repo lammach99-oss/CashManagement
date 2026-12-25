@@ -139,13 +139,6 @@ struct QuickEntrySheet: View {
         )
     }
 
-    private var hasCategoryDeletion: Binding<Bool> {
-        Binding(
-            get: { pendingCategoryDeletion != nil },
-            set: { if !$0 { pendingCategoryDeletion = nil } }
-        )
-    }
-
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -205,6 +198,7 @@ struct QuickEntrySheet: View {
                                     categories: categories,
                                     selectedID: currentDraft.categoryID,
                                     builtInIDs: Self.builtInIDs,
+                                    pendingDeletion: $pendingCategoryDeletion,
                                     onSelect: { categoryID in
                                         isContentFocused = false
                                         draft?.categoryID = categoryID
@@ -214,8 +208,8 @@ struct QuickEntrySheet: View {
                                         newCategoryName = ""
                                         showingAddCategoryAlert = true
                                     },
-                                    onRequestDelete: { category in
-                                        pendingCategoryDeletion = category
+                                    onConfirmDelete: { category in
+                                        deleteCustomCategory(category)
                                     }
                                 )
                                 .padding(.vertical, 12)
@@ -250,6 +244,7 @@ struct QuickEntrySheet: View {
                         .padding(.horizontal, 20)
                         .padding(.bottom, 8)
                     }
+                    .readableColumn()
                     .scrollBounceBehavior(.basedOnSize)
                     .scrollDismissesKeyboard(.interactively)
 
@@ -267,6 +262,7 @@ struct QuickEntrySheet: View {
 
                         saveButton
                     }
+                    .frame(maxWidth: ReadableColumn.maxWidth)
                     .padding(.horizontal, 20)
                     .padding(.top, 6)
                     .padding(.bottom, 12)
@@ -296,34 +292,6 @@ struct QuickEntrySheet: View {
                     addCustomCategory()
                 }
                 Button("Hủy", role: .cancel) {}
-            }
-            .confirmationDialog(
-                "Xóa danh mục này?",
-                isPresented: hasCategoryDeletion,
-                titleVisibility: .visible,
-                presenting: pendingCategoryDeletion
-            ) { category in
-                Button("Xóa danh mục", role: .destructive) {
-                    deleteCustomCategory(category)
-                }
-                Button("Hủy", role: .cancel) {}
-            } message: { category in
-                Text("Các giao dịch thuộc \u{201C}\(category.name)\u{201D} sẽ chuyển về Chưa phân loại.")
-            }
-            .confirmationDialog(
-                "Xác nhận lưu giao dịch",
-                isPresented: $showingWarningsConfirm,
-                titleVisibility: .visible
-            ) {
-                Button(confirmWarningButtonTitle) {
-                    confirmSave()
-                }
-                Button("Hủy", role: .cancel) {
-                    pendingWarnings = []
-                    isSaving = false
-                }
-            } message: {
-                Text(warningMessage)
             }
             .alert("Lỗi dữ liệu", isPresented: hasError) {
                 Button("Đóng", role: .cancel) {}
@@ -520,6 +488,21 @@ struct QuickEntrySheet: View {
         }
         .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
         .disabled(!canSave)
+        .confirmationDialog(
+            "Xác nhận lưu giao dịch",
+            isPresented: $showingWarningsConfirm,
+            titleVisibility: .visible
+        ) {
+            Button(confirmWarningButtonTitle) {
+                confirmSave()
+            }
+            Button("Hủy", role: .cancel) {
+                pendingWarnings = []
+                isSaving = false
+            }
+        } message: {
+            Text(warningMessage)
+        }
     }
 
     private var confirmWarningButtonTitle: String {
@@ -997,9 +980,10 @@ private struct QuickEntryCategoryGrid: View {
     let categories: [SpendingCategory]
     let selectedID: String?
     let builtInIDs: Set<String>
+    @Binding var pendingDeletion: SpendingCategory?
     let onSelect: (String?) -> Void
     let onAdd: () -> Void
-    let onRequestDelete: (SpendingCategory) -> Void
+    let onConfirmDelete: (SpendingCategory) -> Void
 
     private var columns: [GridItem] {
         let count = dynamicTypeSize.isAccessibilitySize ? 2 : 6
@@ -1014,15 +998,31 @@ private struct QuickEntryCategoryGrid: View {
             ForEach(categories) { category in
                 let isSelected = selectedID == category.id
                 let isCustom = !builtInIDs.contains(category.id)
+                let isConfirmingDelete = Binding<Bool>(
+                    get: { pendingDeletion?.id == category.id },
+                    set: { if !$0 && pendingDeletion?.id == category.id { pendingDeletion = nil } }
+                )
                 categoryCell(category, isSelected: isSelected)
                     .contextMenu {
                         if isCustom {
                             Button(role: .destructive) {
-                                onRequestDelete(category)
+                                pendingDeletion = category
                             } label: {
                                 Label("Xóa danh mục", systemImage: "trash")
                             }
                         }
+                    }
+                    .confirmationDialog(
+                        "Xóa danh mục này?",
+                        isPresented: isConfirmingDelete,
+                        titleVisibility: .visible
+                    ) {
+                        Button("Xóa danh mục", role: .destructive) {
+                            onConfirmDelete(category)
+                        }
+                        Button("Hủy", role: .cancel) {}
+                    } message: {
+                        Text("Các giao dịch thuộc \u{201C}\(category.name)\u{201D} sẽ chuyển về Chưa phân loại.")
                     }
             }
 

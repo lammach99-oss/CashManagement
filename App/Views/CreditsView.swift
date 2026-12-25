@@ -195,6 +195,7 @@ struct CreditsView: View {
                 .padding(.top, 4)
                 .padding(.bottom, 28)
             }
+            .readableColumn()
             .clearsBottomBar()
             .background(LedgerColors.canvas.ignoresSafeArea())
             .navigationTitle("Tín dụng")

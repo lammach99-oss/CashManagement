@@ -9,6 +9,7 @@ struct CashManagementApp: App {
     init() {
         UNUserNotificationCenter.current().delegate = ReminderDelegate.shared
         AppFont.applyNavigationTitle()
+        Appearance.shared.apply()
     }
 
     var body: some Scene {
@@ -82,6 +83,7 @@ private struct StoreRoot: View {
         }
         .background(SceneReader { id in
             sceneID = id
+            Appearance.shared.apply()
             lock.updateCover()
         })
         .overlay {
@@ -100,7 +102,12 @@ private struct StoreRoot: View {
         .onChange(of: lock.isLocked) { _, locked in
             if !locked { showRestoreFailureIfNeeded() }
         }
-        .onChange(of: scenePhase, initial: true) { _, phase in lock.sceneChanged(to: phase) }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .active {
+                Appearance.shared.apply()
+            }
+            lock.sceneChanged(to: phase)
+        }
         .task { open() }
     }
 
@@ -138,6 +145,12 @@ private struct SceneReader: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            if let window {
+                Appearance.shared.apply(to: window)
+                if let scene = window.windowScene {
+                    Appearance.shared.apply(to: scene)
+                }
+            }
             DispatchQueue.main.async { [weak self] in
                 self?.changed?(self?.window?.windowScene.map { ObjectIdentifier($0) })
             }

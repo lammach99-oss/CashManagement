@@ -186,18 +186,6 @@ struct CreditFormSheet: View {
                     }
                 }
             }
-            .confirmationDialog(
-                "Xác nhận lưu giao dịch",
-                isPresented: $showingWarningsConfirm,
-                titleVisibility: .visible
-            ) {
-                Button(CreditFormat.warningButton(pendingWarnings)) {
-                    handleSave(accepting: pendingWarnings)
-                }
-                Button("Hủy", role: .cancel) { pendingWarnings = [] }
-            } message: {
-                Text(CreditFormat.warningMessage(pendingWarnings, now: Date()))
-            }
             .sheet(isPresented: $showingCategoryPicker) {
                 CategoryPickerSheet(
                     direction: .outgoing,
@@ -267,6 +255,7 @@ struct CreditFormSheet: View {
             .padding(.top, 12)
             .padding(.bottom, 24)
         }
+        .readableColumn()
     }
 
     private func kindChoiceRow(
@@ -367,10 +356,12 @@ struct CreditFormSheet: View {
                 .padding(.top, 12)
                 .padding(.bottom, 16)
             }
+            .readableColumn()
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
 
             saveButton
+                .frame(maxWidth: ReadableColumn.maxWidth)
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
                 .padding(.bottom, 16)
@@ -680,6 +671,18 @@ struct CreditFormSheet: View {
         }
         .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
         .disabled(!canSave)
+        .confirmationDialog(
+            "Xác nhận lưu giao dịch",
+            isPresented: $showingWarningsConfirm,
+            titleVisibility: .visible
+        ) {
+            Button(CreditFormat.warningButton(pendingWarnings)) {
+                handleSave(accepting: pendingWarnings)
+            }
+            Button("Hủy", role: .cancel) { pendingWarnings = [] }
+        } message: {
+            Text(CreditFormat.warningMessage(pendingWarnings, now: Date()))
+        }
     }
 
     private var hairline: some View {

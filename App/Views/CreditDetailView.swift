@@ -89,18 +89,6 @@ struct CreditDetailView: View {
                 demoPrefill: false
             )
         }
-        .confirmationDialog(
-            "Xóa khoản này?",
-            isPresented: $confirmingDelete,
-            titleVisibility: .visible
-        ) {
-            Button("Xóa", role: .destructive) {
-                deleteCredit()
-            }
-            Button("Hủy", role: .cancel) {}
-        } message: {
-            Text("Các giao dịch đã ghi vẫn được giữ lại và tiếp tục không tính vào chi tiêu.")
-        }
         .alert("Lỗi dữ liệu", isPresented: hasError) {
             Button("Đóng", role: .cancel) {}
         } message: {
@@ -136,6 +124,18 @@ struct CreditDetailView: View {
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                 }
+                .confirmationDialog(
+                    "Xóa khoản này?",
+                    isPresented: $confirmingDelete,
+                    titleVisibility: .visible
+                ) {
+                    Button("Xóa", role: .destructive) {
+                        deleteCredit()
+                    }
+                    Button("Hủy", role: .cancel) {}
+                } message: {
+                    Text("Các giao dịch đã ghi vẫn được giữ lại và tiếp tục không tính vào chi tiêu.")
+                }
                 .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
                 .listRowSeparatorTint(LedgerColors.separator)
                 .listRowBackground(LedgerColors.canvas)
@@ -144,6 +144,7 @@ struct CreditDetailView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
+        .readableColumn()
         .clearsBottomBar()
     }
 

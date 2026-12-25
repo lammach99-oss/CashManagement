@@ -122,6 +122,7 @@ struct CreditPaySheet: View {
                         .padding(.horizontal, 20)
                         .padding(.bottom, 10)
                     }
+                    .readableColumn()
                     .scrollBounceBehavior(.basedOnSize)
                     .scrollDismissesKeyboard(.interactively)
 
@@ -139,6 +140,7 @@ struct CreditPaySheet: View {
 
                         saveButton
                     }
+                    .frame(maxWidth: ReadableColumn.maxWidth)
                     .padding(.horizontal, 20)
                     .padding(.top, 6)
                     .padding(.bottom, 12)
@@ -161,20 +163,6 @@ struct CreditPaySheet: View {
                         isNoteFocused = false
                     }
                 }
-            }
-            .confirmationDialog(
-                "Xác nhận lưu giao dịch",
-                isPresented: $showingWarningsConfirm,
-                titleVisibility: .visible
-            ) {
-                Button(CreditFormat.warningButton(pendingWarnings)) {
-                    commitSave(accepting: pendingWarnings)
-                }
-                Button("Hủy", role: .cancel) {
-                    pendingWarnings = []
-                }
-            } message: {
-                Text(CreditFormat.warningMessage(pendingWarnings, now: maxDate))
             }
             .alert("Lỗi dữ liệu", isPresented: hasError) {
                 Button("Đóng", role: .cancel) {}
@@ -290,6 +278,20 @@ struct CreditPaySheet: View {
         }
         .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
         .disabled(!canSave)
+        .confirmationDialog(
+            "Xác nhận lưu giao dịch",
+            isPresented: $showingWarningsConfirm,
+            titleVisibility: .visible
+        ) {
+            Button(CreditFormat.warningButton(pendingWarnings)) {
+                commitSave(accepting: pendingWarnings)
+            }
+            Button("Hủy", role: .cancel) {
+                pendingWarnings = []
+            }
+        } message: {
+            Text(CreditFormat.warningMessage(pendingWarnings, now: maxDate))
+        }
     }
 
     private func walletPreview(for choice: CardChoice) -> WalletPreview? {

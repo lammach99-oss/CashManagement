@@ -487,7 +487,7 @@ struct CreditRemindersCard: View {
                         .foregroundStyle(.primary)
                     Text(isScheduleNone
                          ? "Chọn ngày hẹn để nhận thông báo nhắc."
-                         : "Nhắc trên iPhone, không hiển thị số tiền.")
+                         : "Nhắc trên máy, không hiển thị số tiền.")
                         .font(AppFont.label)
                         .foregroundStyle(LedgerColors.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)

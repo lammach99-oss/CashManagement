@@ -93,6 +93,7 @@ struct GoldPriceHistorySheet: View {
                 .padding(.top, 8)
                 .padding(.bottom, 28)
             }
+            .readableColumn()
             .refreshable {
                 await priceStore.refresh(force: true)
             }

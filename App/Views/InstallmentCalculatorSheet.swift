@@ -221,6 +221,7 @@ struct InstallmentCalculatorSheet: View {
                 .padding(.top, 8)
                 .padding(.bottom, 24)
             }
+            .readableColumn()
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -931,8 +932,10 @@ struct InstallmentCalculatorSheet: View {
                     .disabled(!isValid)
                 }
             }
+            .frame(maxWidth: ReadableColumn.maxWidth)
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
             .background(LedgerColors.canvas)
         }
     }
@@ -1111,6 +1114,7 @@ private struct InstallmentSaveSheet: View {
                     .padding(.top, 12)
                     .padding(.bottom, 16)
                 }
+                .readableColumn()
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
 
@@ -1128,6 +1132,7 @@ private struct InstallmentSaveSheet: View {
                 }
                 .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
                 .disabled(trimmedName.isEmpty)
+                .frame(maxWidth: ReadableColumn.maxWidth)
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
                 .padding(.bottom, 16)

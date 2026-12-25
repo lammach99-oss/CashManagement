@@ -40,13 +40,6 @@ struct GoldTradesView: View {
         self.autoOpenNewForm = autoOpenNewForm
     }
 
-    private var hasDeletion: Binding<Bool> {
-        Binding(
-            get: { pendingDeletion != nil },
-            set: { if !$0 { pendingDeletion = nil } }
-        )
-    }
-
     private var hasError: Binding<Bool> {
         Binding(
             get: { errorMessage != nil },
@@ -80,21 +73,6 @@ struct GoldTradesView: View {
                 hasExistingTrades: !trades.isEmpty,
                 typedCardChi: typedCardChi
             )
-        }
-        .confirmationDialog(
-            "Xóa giao dịch vàng này?",
-            isPresented: hasDeletion,
-            titleVisibility: .visible,
-            presenting: pendingDeletion
-        ) { target in
-            Button("Xóa giao dịch", role: .destructive) {
-                deleteTrade(target)
-            }
-            Button("Hủy", role: .cancel) {}
-        } message: { _ in
-            Text(SheetSync.shared.status != .disconnected
-                 ? "Giao dịch này sẽ bị xóa khỏi iPhone và cập nhật trong Google Sheet."
-                 : "Giao dịch này sẽ bị xóa khỏi iPhone.")
         }
         .alert("Không thể thực hiện", isPresented: hasError) {
             Button("Đóng", role: .cancel) {}
@@ -154,6 +132,7 @@ struct GoldTradesView: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 48)
         }
+        .readableColumn()
         .clearsBottomBar()
         .background(LedgerColors.canvas.ignoresSafeArea())
     }
@@ -194,6 +173,10 @@ struct GoldTradesView: View {
 
             Section {
                 ForEach(trades) { trade in
+                    let isConfirmingDelete = Binding<Bool>(
+                        get: { pendingDeletion?.id == trade.id },
+                        set: { if !$0 && pendingDeletion?.id == trade.id { pendingDeletion = nil } }
+                    )
                     Button {
                         formTarget = GoldTradeFormTarget(mode: .edit(trade))
                     } label: {
@@ -209,6 +192,20 @@ struct GoldTradesView: View {
                             pendingDeletion = trade
                         }
                         .tint(LedgerColors.destructive)
+                    }
+                    .confirmationDialog(
+                        "Xóa giao dịch vàng này?",
+                        isPresented: isConfirmingDelete,
+                        titleVisibility: .visible
+                    ) {
+                        Button("Xóa giao dịch", role: .destructive) {
+                            deleteTrade(trade)
+                        }
+                        Button("Hủy", role: .cancel) {}
+                    } message: {
+                        Text(SheetSync.shared.status != .disconnected
+                             ? "Giao dịch này sẽ bị xóa khỏi máy này và cập nhật trong Google Sheet."
+                             : "Giao dịch này sẽ bị xóa khỏi máy này.")
                     }
                     .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
                     .listRowSeparatorTint(LedgerColors.separator)
@@ -228,6 +225,7 @@ struct GoldTradesView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
+        .readableColumn()
         .clearsBottomBar()
         .refreshable {
             await priceStore.refresh(force: true)

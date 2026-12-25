@@ -61,6 +61,7 @@ struct NetWorthView: View {
             .padding(.top, 12)
             .padding(.bottom, 28)
         }
+        .readableColumn()
         .clearsBottomBar()
         .background(LedgerColors.canvas.ignoresSafeArea())
         .navigationTitle("Biến động tài sản")

@@ -12,13 +12,6 @@ struct RecurringView: View {
     @State private var pendingDeletion: RecurringSnapshot?
     @State private var errorMessage: String?
 
-    private var hasDeletion: Binding<Bool> {
-        Binding(
-            get: { pendingDeletion != nil },
-            set: { if !$0 { pendingDeletion = nil } }
-        )
-    }
-
     private var hasError: Binding<Bool> {
         Binding(
             get: { errorMessage != nil },
@@ -53,19 +46,6 @@ struct RecurringView: View {
         }
         .sheet(item: $formTarget) { target in
             RecurringFormSheet(editing: target.editing)
-        }
-        .confirmationDialog(
-            "Xóa khoản lặp lại này?",
-            isPresented: hasDeletion,
-            titleVisibility: .visible,
-            presenting: pendingDeletion
-        ) { target in
-            Button("Xóa khoản lặp lại", role: .destructive) {
-                handleDelete(target)
-            }
-            Button("Hủy", role: .cancel) {}
-        } message: { _ in
-            Text("Các giao dịch đã ghi trước đó vẫn được giữ lại.")
         }
         .alert("Lỗi dữ liệu", isPresented: hasError) {
             Button("Đóng", role: .cancel) {}
@@ -106,6 +86,10 @@ struct RecurringView: View {
 
             Section {
                 ForEach(snapshots) { snapshot in
+                    let isConfirmingDelete = Binding<Bool>(
+                        get: { pendingDeletion?.id == snapshot.id },
+                        set: { if !$0 && pendingDeletion?.id == snapshot.id { pendingDeletion = nil } }
+                    )
                     let row = RecurringTemplateRow(
                         snapshot: snapshot,
                         categoryName: snapshot.draft.entry.categoryID.flatMap { categoryNames[$0] },
@@ -127,6 +111,18 @@ struct RecurringView: View {
                         }
                         .tint(LedgerColors.destructive)
                     }
+                    .confirmationDialog(
+                        "Xóa khoản lặp lại này?",
+                        isPresented: isConfirmingDelete,
+                        titleVisibility: .visible
+                    ) {
+                        Button("Xóa khoản lặp lại", role: .destructive) {
+                            handleDelete(snapshot)
+                        }
+                        Button("Hủy", role: .cancel) {}
+                    } message: {
+                        Text("Các giao dịch đã ghi trước đó vẫn được giữ lại.")
+                    }
                     .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
                     .listRowSeparatorTint(LedgerColors.separator)
                     .listRowBackground(LedgerColors.canvas)
@@ -141,6 +137,7 @@ struct RecurringView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
+        .readableColumn()
     }
 
     @MainActor
