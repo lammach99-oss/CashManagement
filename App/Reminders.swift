@@ -69,16 +69,21 @@ final class Reminders {
     }
 
     // Nested editors (e.g. inside BudgetsView) own their own sheet bindings.
-    // Release the notification callback immediately while they finish.
+    func waitForSheets() async throws {
+        while UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).contains(where: { scene in
+            scene.windows.contains {
+                !$0.isHidden && $0.windowLevel == .normal && $0.rootViewController?.presentedViewController != nil
+            }
+        }) {
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        try Task.checkCancellation()
+    }
+
+    // Release the notification callback immediately while editors finish.
     private func afterSheets(_ open: @escaping @MainActor () -> Void) {
         Task { @MainActor in
-            while UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).contains(where: { scene in
-                scene.windows.contains {
-                    !$0.isHidden && $0.windowLevel == .normal && $0.rootViewController?.presentedViewController != nil
-                }
-            }) {
-                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-            }
+            do { try await self.waitForSheets() } catch { return }
             open()
         }
     }
@@ -114,9 +119,11 @@ final class Reminders {
             afterSheets { self.openedBudgets = true }
         case .credit(let key):
             guard action == UNNotificationDefaultActionIdentifier else { return }
-            let query = FetchDescriptor<StoredCredit>(predicate: #Predicate { $0.reminderID == key })
-            if let credit = try? NoticeStore.container().mainContext.fetch(query).first {
-                openedCredit = credit.persistentModelID
+            afterSheets {
+                let query = FetchDescriptor<StoredCredit>(predicate: #Predicate { $0.reminderID == key })
+                if let credit = try? NoticeStore.container().mainContext.fetch(query).first {
+                    self.openedCredit = credit.persistentModelID
+                }
             }
         case .signature:
             break

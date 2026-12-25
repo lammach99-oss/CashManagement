@@ -10,7 +10,9 @@ struct OpenQuickEntryIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         if try BackupStore.shared.captureBlocked { throw BackupStore.shared.writeError ?? NoticeError.restorePending }
-        QuickEntryRouter.shared.openNew()
+        let router = QuickEntryRouter.shared
+        if case .new = router.target?.mode { return .result() }
+        router.shortcutPending = true
         return .result()
     }
 }

@@ -51,6 +51,8 @@ struct CreditsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
 
+    let isSelected: Bool
+
     @State private var credits: [CreditSnapshot] = []
     @State private var totals: CreditTotals?
     @State private var segment: CreditSegment = Self.initialSegment()
@@ -66,6 +68,14 @@ struct CreditsView: View {
 
     private var reminders: Reminders { Reminders.shared }
     private var privacy: Privacy { Privacy.shared }
+
+    private var pendingCreditID: PersistentIdentifier? {
+        let lock = AppLock.shared
+        guard isSelected, !lock.isLocked, !lock.isCovered, totals != nil,
+              formPresentation == nil, payPresentation == nil, installmentPresentation == nil,
+              reminders.openedRecurring.isEmpty else { return nil }
+        return reminders.openedCredit
+    }
 
     private var segmentItems: [CreditSnapshot] {
         credits.filter { segment.includes($0.kind) }
@@ -285,14 +295,12 @@ struct CreditsView: View {
         }
         .onLedgerRefresh {
             reload(animate: totals != nil)
-            handleOpenedCreditIfNeeded()
             #if DEBUG
             applyDemoScreenIfNeeded()
             #endif
         }
-        .onAppear { handleOpenedCreditIfNeeded() }
-        .onChange(of: reminders.openedCredit) { _, _ in
-            handleOpenedCreditIfNeeded()
+        .task(id: pendingCreditID) {
+            await handleOpenedCreditIfNeeded()
         }
     }
 
@@ -576,8 +584,11 @@ struct CreditsView: View {
     }
 
     @MainActor
-    private func handleOpenedCreditIfNeeded() {
-        guard totals != nil, let targetID = reminders.openedCredit else { return }
+    private func handleOpenedCreditIfNeeded() async {
+        guard let targetID = pendingCreditID else { return }
+        // A detail editor may have opened while the route waited for the tab or lock.
+        do { try await reminders.waitForSheets() } catch { return }
+        guard pendingCreditID == targetID else { return }
         if let match = credits.first(where: { $0.id == targetID }) {
             segment = match.kind == .lent ? .lent : .debts
             navigationPath = [.detail(match.id)]

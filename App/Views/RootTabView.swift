@@ -48,6 +48,14 @@ struct RootTabView: View {
 
     private var showsBottomBar: Bool { !isKeyboardVisible }
 
+    private var rootSheetAvailable: Bool {
+        quickEntryRouter.target == nil && recordingOccurrence == nil
+    }
+
+    private var canOpenShortcut: Bool {
+        quickEntryRouter.shortcutPending && !lock.isLocked && !lock.isCovered && rootSheetAvailable
+    }
+
     private var hasUndoError: Binding<Bool> {
         Binding(
             get: { quickEntryRouter.undoErrorMessage != nil },
@@ -80,7 +88,9 @@ struct RootTabView: View {
             }
 
             Tab(value: AppTab.credits) {
-                CreditsView()
+                CreditsView(
+                    isSelected: selectedTab == .credits && rootSheetAvailable && !quickEntryRouter.shortcutPending
+                )
                     .toolbar(.hidden, for: .tabBar)
                     .background(tabBridge(for: .credits))
             } label: {
@@ -90,7 +100,7 @@ struct RootTabView: View {
             Tab(value: AppTab.report) {
                 ReportView(
                     openCurrentMonthToken: openCurrentMonthReportToken,
-                    isSelected: selectedTab == .report && quickEntryRouter.target == nil && recordingOccurrence == nil
+                    isSelected: selectedTab == .report && rootSheetAvailable
                 )
                     .toolbar(.hidden, for: .tabBar)
                     .background(tabBridge(for: .report))
@@ -144,6 +154,9 @@ struct RootTabView: View {
         .onChange(of: lock.isLocked) { _, _ in
             handleReminderRoutes()
         }
+        .task(id: canOpenShortcut) {
+            await openShortcutIfNeeded()
+        }
         .onChange(of: reminders.openedCredit) { _, _ in
             handleReminderRoutes()
         }
@@ -181,8 +194,17 @@ struct RootTabView: View {
         .accessibilityHidden(true)
     }
 
+    private func openShortcutIfNeeded() async {
+        guard canOpenShortcut else { return }
+        // WaitingSection can also present a recurring editor below the root.
+        do { try await reminders.waitForSheets() } catch { return }
+        guard canOpenShortcut else { return }
+        quickEntryRouter.shortcutPending = false
+        quickEntryRouter.openNew()
+    }
+
     private func handleReminderRoutes() {
-        guard !lock.isLocked, quickEntryRouter.target == nil, recordingOccurrence == nil else { return }
+        guard !lock.isLocked, rootSheetAvailable, !quickEntryRouter.shortcutPending else { return }
         while let id = reminders.openedRecurring.first {
             do {
                 let occurrence = try RecurringStore.occurrence(id, in: context)

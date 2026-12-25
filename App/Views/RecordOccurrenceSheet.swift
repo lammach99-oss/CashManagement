@@ -337,16 +337,19 @@ struct RecordOccurrenceSheet: View {
         .disabled(!canSave)
     }
 
-    private var cardPreview: WalletPreview? {
+    private var entryDraft: EntryDraft? {
         guard expression.problem == nil, let amount = expression.value, amount > 0 else { return nil }
-        let draft = EntryDraft(
-            direction: direction,
-            amount: amount,
-            categoryID: categoryID,
-            content: content,
-            date: min(date, maxDate),
-            card: card
-        )
+        var draft = occurrence.entry
+        draft.amount = amount
+        draft.categoryID = categoryID
+        draft.content = content
+        draft.date = min(date, maxDate)
+        draft.card = card
+        return draft
+    }
+
+    private var cardPreview: WalletPreview? {
+        guard let draft = entryDraft else { return nil }
         return try? EntryStore.preview(draft, editing: nil, in: context)
     }
 
@@ -418,15 +421,7 @@ struct RecordOccurrenceSheet: View {
 
     @MainActor
     private func commitSave(accepting: [EntryWarning]) {
-        guard expression.problem == nil, let amount = expression.value, amount > 0 else { return }
-        let draft = EntryDraft(
-            direction: direction,
-            amount: amount,
-            categoryID: categoryID,
-            content: content,
-            date: min(date, maxDate),
-            card: card
-        )
+        guard let draft = entryDraft else { return }
         do {
             try RecurringStore.record(occurrence.id, entry: draft, accepting: accepting, in: context)
             dismiss()

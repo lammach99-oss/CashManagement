@@ -31,7 +31,9 @@ struct TransactionsView: View {
 
     var body: some View {
         let calendar = LedgerFormat.calendar
-        let availableMonths = Ledger.months(snapshots.map(\.receivedAt), now: referenceNow, calendar: calendar)
+        let availableMonths = Ledger.months(
+            snapshots.map(\.receivedAt) + gaps.map(\.date), now: referenceNow, calendar: calendar
+        )
         let currentMonth = Ledger.month(of: referenceNow, calendar: calendar)
         let effectiveMonth = resolvedMonth(
             selected: selectedMonth,
@@ -211,16 +213,8 @@ struct TransactionsView: View {
         effectiveMonth: Date,
         currentMonth: Date
     ) -> some View {
-        if snapshots.isEmpty {
-            if hasWaiting {
-                List {
-                    WaitingSection()
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .background(LedgerColors.canvas)
-                .clearsBottomBar()
-            } else if errorMessage == nil {
+        if snapshots.isEmpty && !hasWaiting {
+            if errorMessage == nil {
                 ContentUnavailableView {
                     Label("Chưa có giao dịch", systemImage: "list.bullet.rectangle.portrait")
                 } description: {
@@ -319,7 +313,9 @@ struct TransactionsView: View {
         return List {
             if showsCalendar {
                 WaitingSection()
+            }
 
+            if showsCalendar && !snapshots.isEmpty {
                 Section {
                     dayHeroSection(
                         day: effectiveDay,
@@ -421,7 +417,7 @@ struct TransactionsView: View {
                         calendar: calendar
                     )
                 }
-            } else {
+            } else if !showsCalendar {
                 if let summaryText = activeFilterSummary {
                     activeFilterRow(summary: summaryText)
                 }
