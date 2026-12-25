@@ -132,6 +132,8 @@ enum BackupError: LocalizedError {
         guard BackupSchedule.due(last: lastBackup, revision: defaults.string(forKey: Self.revisionKey),
                                  uploaded: defaults.string(forKey: Self.uploadedKey),
                                  now: Date(), calendar: .current) else { return }
+        // An automatic backup of an untouched store would block its next empty sync.
+        guard (try? SheetSync.hasLocalData(in: NoticeStore.container().mainContext)) == true else { return }
         try? await backUpNow()
     }
 
@@ -154,7 +156,7 @@ enum BackupError: LocalizedError {
     func backUpNow() async throws {
         try await perform {
             let target = try connection()
-            guard !SheetSync.shared.waitingForRestore else { throw SheetSyncError.waiting }
+            try await SheetSync.shared.prepareBackup(on: target)
             let (data, revision) = try await archive()
             guard let parts = BackupHeader.parts(data) else { throw BackupError.storage }
             let id = UUID().uuidString

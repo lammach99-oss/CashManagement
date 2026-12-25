@@ -27,9 +27,20 @@ enum RestoreFiles {
         return try exists(next) || exists(live.appendingPathComponent(marker))
     }
 
-    static func completedConnection() throws -> UUID? {
-        guard try exists(finished) else { return nil }
-        let data = try Data(contentsOf: finished)
+    // Only the live directory keeps this half of the start-fresh permission.
+    private static let fresh = live.appendingPathComponent("sheet.fresh")
+
+    static func startFresh(_ id: UUID) throws {
+        try Data(id.uuidString.utf8).write(to: fresh, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    static func freshConnection() throws -> UUID? { try connectionID(at: fresh) }
+
+    static func completedConnection() throws -> UUID? { try connectionID(at: finished) }
+
+    private static func connectionID(at url: URL) throws -> UUID? {
+        guard try exists(url) else { return nil }
+        let data = try Data(contentsOf: url)
         guard !data.isEmpty else { return nil }
         guard let id = UUID(uuidString: String(decoding: data, as: UTF8.self)) else { throw BackupError.storage }
         return id
@@ -50,12 +61,18 @@ enum RestoreFiles {
     }
 
     private static func rememberStore() throws {
-        guard try !exists(hadStore) else { return }
-        var marker = hadStore
-        try Data().write(to: marker, options: .completeFileProtectionUntilFirstUserAuthentication)
         var localOnly = URLResourceValues()
         localOnly.isExcludedFromBackup = true
-        try marker.setResourceValues(localOnly)
+        var marker = hadStore
+        if try exists(marker) {
+            try marker.setResourceValues(localOnly)
+            return
+        }
+        var temporary = support.appendingPathComponent(UUID().uuidString)
+        defer { try? files.removeItem(at: temporary) }
+        try Data().write(to: temporary, options: .completeFileProtectionUntilFirstUserAuthentication)
+        try temporary.setResourceValues(localOnly)
+        try files.moveItem(at: temporary, to: marker)
     }
 
     private static func loadInbox() throws -> RestoreInbox {

@@ -6,10 +6,12 @@ final class DuplicateRecountTests: XCTestCase {
     private func time(_ seconds: Double) -> Date { Date(timeIntervalSince1970: seconds) }
 
     private func bank(_ seconds: Double, body: String = "Số dư: VND 900", balance: Int64? = 900,
-                      group: String? = nil, arrivedAt: Date? = nil, countedByUser: Bool = false) -> DuplicateRule.Bank {
+                      group: String? = nil, arrivedAt: Date? = nil, countedByUser: Bool = false,
+                      creditID: String? = nil) -> DuplicateRule.Bank {
         let input = BankNotice(source: .techcombank, title: "- VND 123", subtitle: "", body: body,
                                receivedAt: time(seconds))
-        return DuplicateRule.Bank(input, balance: balance, group: group, arrivedAt: arrivedAt, countedByUser: countedByUser)
+        return DuplicateRule.Bank(input, balance: balance, group: group, arrivedAt: arrivedAt,
+                                  countedByUser: countedByUser, creditID: creditID)
     }
 
     func testBankBalanceCoversOnlyPairedManualPostingInEitherOrder() {
@@ -44,6 +46,33 @@ final class DuplicateRecountTests: XCTestCase {
         XCTAssertFalse(DuplicateRule.canMatch(credit: .card, transfer: nil))
         XCTAssertTrue(DuplicateRule.canMatch(credit: .card, transfer: .payDebt))
         XCTAssertTrue(DuplicateRule.canMatch(credit: .loan, transfer: nil))
+    }
+
+    func testSameAmountRequiresCompatibleCreditsEvenWithoutABalance() {
+        let loan = DuplicateRule.Manual(time(0), creditID: "loan")
+        let card = bank(1, balance: nil, creditID: "card")
+        XCTAssertFalse(DuplicateRule.recount([card], entries: [loan])[0].matchesEntry)
+        let unlinked = DuplicateRule.Manual(time(0))
+        let match = DuplicateRule.recount([card], entries: [unlinked])[0]
+        XCTAssertEqual(match.matchedEntry, 0)
+        XCTAssertNil(match.coveredEntry)
+        XCTAssertEqual(DuplicateRule.recount([bank(1)], entries: [loan])[0].matchedEntry, 0)
+    }
+
+    func testBlockedFirstPairLeavesBothSidesAvailable() {
+        let a = DuplicateRule.Manual(time(0), creditID: "a")
+        let b = DuplicateRule.Manual(time(1), creditID: "b")
+        let first = bank(2, creditID: "b")
+        let last = bank(3, body: "Other", creditID: "a")
+        XCTAssertEqual(DuplicateRule.recount([first], entries: [a, b])[0].coveredEntry, 1)
+        XCTAssertEqual(DuplicateRule.recount([first, last], entries: [a]).map(\.matchesEntry), [false, true])
+        XCTAssertEqual(DuplicateRule.recount([last, first], entries: [b, a]).map(\.coveredEntry), [1, 0])
+    }
+
+    func testPromotedRepeatUsesInheritedCreditBeforeMatching() {
+        let rows = [bank(0, creditID: "a"), bank(1)]
+        let entry = DuplicateRule.Manual(time(2), creditID: "b")
+        XCTAssertFalse(DuplicateRule.recount(rows, entries: [entry], deleting: 0)[1].matchesEntry)
     }
 
     func testOnlyPromotedRepeatWithoutItsOwnLinkInherits() {

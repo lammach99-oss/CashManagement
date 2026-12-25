@@ -53,11 +53,25 @@ final class RestoreTests: XCTestCase {
         XCTAssertFalse(RestoreState.canCreate(hadStore: false, previous: false, staged: true))
     }
 
+    func testEmptyStoreProbesUnlessThisConnectionStartedFreshHere() {
+        let id = UUID()
+        XCTAssertTrue(SheetRestore.shouldProbe(hasLocalData: false, freshID: nil, localID: nil))
+        XCTAssertTrue(SheetRestore.shouldProbe(hasLocalData: false, freshID: id, localID: nil))
+        XCTAssertTrue(SheetRestore.shouldProbe(hasLocalData: false, freshID: nil, localID: id))
+        XCTAssertTrue(SheetRestore.shouldProbe(hasLocalData: false, freshID: id, localID: UUID()))
+        XCTAssertFalse(SheetRestore.shouldProbe(hasLocalData: false, freshID: id, localID: id))
+        XCTAssertFalse(SheetRestore.shouldProbe(hasLocalData: true, freshID: nil, localID: nil))
+    }
+
+    func testRemoteDataOrBackupsRequireAChoice() {
+        XCTAssertFalse(SheetRestore.shouldWait(hasBackups: false, hasData: false))
+        XCTAssertTrue(SheetRestore.shouldWait(hasBackups: false, hasData: true))
+        XCTAssertTrue(SheetRestore.shouldWait(hasBackups: true, hasData: false))
+        XCTAssertTrue(SheetRestore.shouldWait(hasBackups: true, hasData: true))
+    }
+
     func testReadOnlyConnectionRequiresMatchingCompletedRestore() {
         let id = UUID()
-        XCTAssertTrue(SheetRestore.shouldProbe(connecting: true, hasLocalData: false))
-        XCTAssertFalse(SheetRestore.shouldProbe(connecting: true, hasLocalData: true))
-        XCTAssertFalse(SheetRestore.shouldProbe(connecting: false, hasLocalData: false))
         XCTAssertTrue(SheetRestore.waiting(id, completed: nil))
         XCTAssertTrue(SheetRestore.waiting(id, completed: UUID()))
         XCTAssertFalse(SheetRestore.waiting(id, completed: id))

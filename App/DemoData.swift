@@ -316,8 +316,8 @@ enum DemoScreen: String {
         guard let bank = cards.first(where: { $0.isAutomatic }), let cash = cards.first(where: { !$0.isAutomatic })
         else { fatalError("Missing test wallets") }
 
-        func capture(_ title: String, _ body: String) throws -> StoredNotice {
-            let row = StoredNotice(BankNotice(source: .techcombank, title: title, subtitle: "", body: body, receivedAt: Date()))
+        func capture(_ title: String, _ body: String, at date: Date = Date()) throws -> StoredNotice {
+            let row = StoredNotice(BankNotice(source: .techcombank, title: title, subtitle: "", body: body, receivedAt: date))
             context.insert(row)
             try NoticeStore.save(context)
             try NoticeStore.process(row, in: context)
@@ -331,7 +331,8 @@ enum DemoScreen: String {
             let title = outgoing ? "- VND 100,000" : "+ VND 100,000"
             try AssetStore.setAmount(outgoing ? 1_000_000 : 800_000, id: bank.id, in: context)
             let notice = try capture(title, "Số dư: VND 900,000")
-            var draft = EntryDraft(direction: direction, amount: 100_000, card: .asset(bank.id))
+            var draft = EntryDraft(direction: direction, amount: 100_000, categoryID: outgoing ? "di-lai" : nil,
+                                   card: .asset(bank.id))
             let warnings = try EntryStore.warnings(for: draft, editing: nil, in: context)
             guard try EntryStore.preview(draft, editing: nil, in: context) == .remaining(900_000)
             else { fatalError("Preview charged a repeat") }
@@ -350,9 +351,31 @@ enum DemoScreen: String {
             let later = try capture(title, "Số dư: VND 900,000")
             guard later.matchesEntry, try balance() == 900_000 else { fatalError("Late bank posting") }
             try NoticeStore.delete(EntryStore.record(id, in: context), in: context)
-            guard !later.matchesEntry, try balance() == 900_000 else { fatalError("Lost bank reading") }
+            guard !later.matchesEntry, later.categoryID == draft.categoryID, try balance() == 900_000
+            else { fatalError("Lost bank reading or category") }
             try NoticeStore.delete(later, in: context)
         }
+
+        try AssetStore.setAmount(1_000_000, id: bank.id, in: context)
+        let received = Date()
+        let debt = try CreditStore.save(CreditDraft(kind: .loan, name: "Xe", amount: 500_000), editing: nil, in: context)
+        let move = CreditMoveDraft(creditID: debt, transfer: .payDebt, amount: 100_000, card: .asset(bank.id))
+        let payment = try CreditStore.record(move, accepting: [], in: context)
+        // A delayed notice can predate the typed balance even though the payment came after it.
+        let unlinked = try capture("- VND 100,000", "Số dư: VND 900,000", at: received)
+        let typed = try EntryStore.record(payment, in: context)
+        let linked = typed.creditAt
+        guard unlinked.matchesEntry, unlinked.credit == nil, try balance() == 900_000,
+              try CreditStore.draft(for: debt, in: context).amount == 400_000
+        else { fatalError("Payment did not match the delayed notice") }
+        try NoticeStore.delete(typed, in: context)
+        guard !unlinked.possibleDuplicate, unlinked.credit?.persistentModelID == debt, unlinked.creditAt == linked,
+              unlinked.transferKind == Transfer.payDebt.rawValue, try balance() == 900_000,
+              try CreditStore.draft(for: debt, in: context).amount == 400_000,
+              try AssetStore.monthSummary(now: Date(), calendar: LedgerFormat.calendar, in: context).outgoing == 0
+        else { fatalError("Deleting a matched payment changed debt, wallet or spending") }
+        try NoticeStore.delete(unlinked, in: context)
+        try CreditStore.delete(id: debt, in: context)
 
         try AssetStore.setAmount(500, id: cash.id, in: context)
         let id = try EntryStore.save(EntryDraft(amount: 100, card: .asset(cash.id)), editing: nil, accepting: [], in: context)
@@ -401,11 +424,11 @@ enum DemoScreen: String {
         guard warnings.count == 2, repeatNotice.matchesEntry, stored.installment == 100,
               stored.status(now: Date()).state == .toPay(amount: 100, daysLeft: 0)
         else { fatalError("Opening installment missing") }
-        try checkPlan(in: context)
+        try checkPlan(card: card, bank: bank.id, in: context)
     }
 
     @MainActor
-    private static func checkPlan(in context: ModelContext) throws {
+    private static func checkPlan(card: PersistentIdentifier, bank: PersistentIdentifier, in context: ModelContext) throws {
         let calendar = LedgerFormat.calendar
         guard let first = calendar.date(from: DateComponents(year: 2099, month: 1, day: 31))
         else { fatalError("Invalid first due date") }
@@ -421,11 +444,15 @@ enum DemoScreen: String {
         let id = try CreditStore.save(draft, editing: nil, in: context)
         let stored = try CreditStore.find(id, in: context)
         let typedAt = stored.typedAt
-        let move = CreditMoveDraft(creditID: id, transfer: .payDebt, amount: 100_000)
-        // The bank notice of the same amount above must ask before this payment is saved.
-        let warnings = try CreditStore.warnings(for: move, in: context)
-        guard case .possibleDuplicate? = warnings.first, warnings.count == 1 else { fatalError("Missed a repeated payment") }
-        let payment = try CreditStore.record(move, accepting: warnings, in: context)
+        let move = CreditMoveDraft(creditID: id, transfer: .payDebt, amount: 100_000, card: .asset(bank))
+        // The notice of the same amount repaid the card, not this loan.
+        guard try CreditStore.warnings(for: move, in: context).isEmpty,
+              try CreditStore.preview(for: move, in: context) == .remaining(700_000)
+        else { fatalError("Unrelated repayment affected loan preview") }
+        let payment = try CreditStore.record(move, accepting: [], in: context)
+        guard try CreditStore.draft(for: card, in: context).amount == -100_000,
+              try EntryStore.cards(in: context).first(where: { $0.id == bank })?.amount == 700_000
+        else { fatalError("Loan payment hid a card repayment") }
         var edit = try CreditStore.draft(for: id, in: context)
         let original = try plan(0).result().get().open(afterPaid: 0)
         guard edit.firstDue == first, edit.plan == plan(0), edit.amount == original - 100_000,

@@ -18,6 +18,20 @@ public enum DuplicateRule {
         credit != .card || transfer != nil
     }
 
+    public static func compatible(_ entry: String?, _ notice: String?) -> Bool {
+        entry == nil || notice == nil || entry == notice
+    }
+
+    public struct Manual {
+        let date: Date
+        let creditID: String?
+
+        public init(_ date: Date, creditID: String? = nil) {
+            self.date = date
+            self.creditID = creditID
+        }
+    }
+
     public struct Bank {
         let notice: BankNotice
         let balance: Int64?
@@ -25,15 +39,20 @@ public enum DuplicateRule {
         let arrivedAt: Date
         let countedByUser: Bool
         let legacyRepeat: Bool
+        let creditID: String?
+        let hasTransfer: Bool
 
         public init(_ notice: BankNotice, balance: Int64?, group: String?,
-                    arrivedAt: Date? = nil, countedByUser: Bool = false, legacyRepeat: Bool = false) {
+                    arrivedAt: Date? = nil, countedByUser: Bool = false, legacyRepeat: Bool = false,
+                    creditID: String? = nil, hasTransfer: Bool = false) {
             self.notice = notice
             self.balance = balance
             self.group = group
             self.arrivedAt = arrivedAt ?? notice.receivedAt
             self.countedByUser = countedByUser
             self.legacyRepeat = legacyRepeat
+            self.creditID = creditID
+            self.hasTransfer = hasTransfer
         }
     }
 
@@ -41,7 +60,8 @@ public enum DuplicateRule {
         public let group: String
         public let receivedAt: Date
         fileprivate let isRepeat: Bool
-        public fileprivate(set) var matchesEntry = false
+        public fileprivate(set) var matchedEntry: Int?
+        public var matchesEntry: Bool { matchedEntry != nil }
         public fileprivate(set) var coveredEntry: Int?
         fileprivate var promoted = false
 
@@ -83,6 +103,10 @@ public enum DuplicateRule {
 
     /// One amount and direction. Deleted and user-counted rows link repeats but never match entries.
     public static func recount(_ banks: [Bank], manual: [Date], deleting: Int? = nil) -> [Decision] {
+        recount(banks, entries: manual.map { Manual($0) }, deleting: deleting)
+    }
+
+    public static func recount(_ banks: [Bank], entries: [Manual], deleting: Int? = nil) -> [Decision] {
         var result = banks.map { Decision(group: "", receivedAt: $0.notice.receivedAt, isRepeat: false) }
         var originals = [Int]()
         for members in chains(banks) {
@@ -102,24 +126,32 @@ public enum DuplicateRule {
             }
         }
 
-        // A successor may have inherited an earlier date. Pair the earliest compatible
-        // rows, skipping only a side too early to match any remaining row on the other.
+        // A successor may have inherited an earlier date. Keep blocked entries
+        // available to later notices until they fall outside the time window.
         originals.sort {
             let a = result[$0].receivedAt, b = result[$1].receivedAt
             return a == b ? $0 < $1 : a < b
         }
-        let entries = manual.indices.sorted { manual[$0] < manual[$1] }
-        var j = 0
+        let order = entries.indices.sorted { entries[$0].date < entries[$1].date }
+        var used = Set<Int>()
+        var start = 0
         for i in originals {
             let date = result[i].receivedAt
-            while j < entries.count && date.timeIntervalSince(manual[entries[j]]) > manualWindow { j += 1 }
-            guard j < entries.count else { break }
-            if manual[entries[j]].timeIntervalSince(date) <= manualWindow {
-                result[i].matchesEntry = true
+            while start < order.count && (used.contains(order[start]) ||
+                date.timeIntervalSince(entries[order[start]].date) > manualWindow) { start += 1 }
+            var creditID = banks[i].creditID
+            if let deleting, result[i].inheritsLink(hasOwn: creditID != nil || banks[i].hasTransfer) {
+                creditID = banks[deleting].creditID
+            }
+            for j in order.dropFirst(start) {
+                if entries[j].date.timeIntervalSince(date) > manualWindow { break }
+                guard !used.contains(j), compatible(entries[j].creditID, creditID) else { continue }
+                used.insert(j)
+                result[i].matchedEntry = j
                 if banks[i].balance != nil && banks[i].notice.source == .techcombank {
-                    result[i].coveredEntry = entries[j]
+                    result[i].coveredEntry = j
                 }
-                j += 1
+                break
             }
         }
         return result

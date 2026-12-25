@@ -9,6 +9,7 @@ struct EntryDraft {
     var content = ""
     var date = Date()
     var card: CardChoice = .none
+    var moveCreditID: String?
 }
 
 enum CardChoice: Hashable {
@@ -117,12 +118,17 @@ enum EntryStore {
 
     // A prospective entry uses exactly the same pairing as a saved entry.
     private static func matches(_ amount: Int64, direction: String, in rows: [StoredNotice],
-                                excluding: StoredNotice? = nil, adding date: Date? = nil)
+                                excluding: StoredNotice? = nil, adding entry: DuplicateRule.Manual? = nil)
         -> (manual: [StoredNotice], notices: [StoredNotice], decisions: [DuplicateRule.Decision]) {
         var manual = [StoredNotice]()
         var notices = [StoredNotice]()
         var banks = [DuplicateRule.Bank]()
-        for row in rows where row.amount == amount && row.direction == direction {
+        // Stable tie order across fetches, including the recount before a deletion.
+        let ordered = rows.sorted {
+            if $0.syncID == $1.syncID { return $0.persistentModelID < $1.persistentModelID }
+            return ($0.syncID ?? "") < ($1.syncID ?? "")
+        }
+        for row in ordered where row.amount == amount && row.direction == direction {
             if row.isManual {
                 let transfer = row.transferKind.flatMap(Transfer.init(rawValue:))
                 if row !== excluding, DuplicateRule.canMatch(credit: row.credit?.kind, transfer: transfer) {
@@ -132,17 +138,26 @@ enum EntryStore {
                 notices.append(row)
                 banks.append(.init(input, balance: row.balance, group: row.repeatGroup,
                                    arrivedAt: row.arrivedAt, countedByUser: row.countedByUser,
-                                   legacyRepeat: row.repeatGroup == nil && row.possibleDuplicate && !row.matchesEntry))
+                                   legacyRepeat: row.repeatGroup == nil && row.possibleDuplicate && !row.matchesEntry,
+                                   creditID: row.credit?.reminderID, hasTransfer: row.transferKind != nil))
             }
         }
-        var dates = manual.map(\.receivedAt)
-        if let date { dates.append(date) }
+        var entries = manual.map { DuplicateRule.Manual($0.receivedAt, creditID: $0.credit?.reminderID) }
+        if let entry { entries.append(entry) }
         let index = notices.firstIndex { $0 === excluding }
-        return (manual, notices, DuplicateRule.recount(banks, manual: dates, deleting: index))
+        return (manual, notices, DuplicateRule.recount(banks, entries: entries, deleting: index))
     }
 
     /// Work only on prefetched rows, including a new record or the original about to be deleted.
     static func recount(_ amount: Int64, direction: String, in rows: [StoredNotice], deleting: StoredNotice? = nil) {
+        var formerMatch: StoredNotice?
+        if let deleting, deleting.isManual {
+            let before = matches(amount, direction: direction, in: rows)
+            if let index = before.manual.firstIndex(where: { $0 === deleting }),
+               let bank = before.decisions.firstIndex(where: { $0.matchedEntry == index }) {
+                formerMatch = before.notices[bank]
+            }
+        }
         let (manual, notices, decisions) = matches(amount, direction: direction, in: rows, excluding: deleting)
         var coverage = [Int: Date]()
         for decision in decisions {
@@ -152,13 +167,26 @@ enum EntryStore {
             row.coveredAt = coverage[i]
         }
         for (row, decision) in zip(notices, decisions) where row !== deleting {
-            if let deleting, deleting.credit != nil || deleting.transferKind != nil,
-               decision.inheritsLink(hasOwn: row.credit != nil || row.transferKind != nil) {
-                row.credit = deleting.credit
-                row.creditAt = deleting.creditAt
-                row.transferKind = deleting.transferKind
-                row.categoryID = deleting.categoryID
-                row.categoryName = deleting.categoryName
+            let released = row === formerMatch && !decision.matchesEntry
+            let promoted = decision.inheritsLink(hasOwn: row.credit != nil || row.transferKind != nil)
+            if let deleting, released || promoted {
+                if row.credit == nil, deleting.credit != nil || deleting.transferKind != nil {
+                    row.credit = deleting.credit
+                    row.creditAt = deleting.creditAt
+                    row.isCreditOpening = deleting.isCreditOpening
+                    row.transferKind = deleting.transferKind
+                    row.categoryID = deleting.categoryID
+                    row.categoryName = deleting.categoryName
+                    // Keep the wallet delta only when the bank reading does not already include it.
+                    if let card = deleting.card, !card.isAutomatic || deleting.coveredAt == nil {
+                        row.card = card
+                        row.enteredAt = deleting.enteredAt
+                        row.cardDelta = deleting.cardDelta
+                    }
+                } else if released, deleting.credit == nil, row.categoryID == nil, row.categoryName == nil {
+                    row.categoryID = deleting.categoryID
+                    row.categoryName = deleting.categoryName
+                }
             }
             if row.possibleDuplicate != decision.possibleDuplicate || row.receivedAt != decision.receivedAt {
                 row.credit?.updatedAt = Date()
@@ -176,6 +204,7 @@ enum EntryStore {
         let amount: Int64
         var card: StoredAsset?
         var purchase: StoredCredit?
+        var moveCreditID: String?
         var creditAt: Date?
         var enteredAt: Date?
         var delta: Int64 = 0
@@ -191,6 +220,7 @@ enum EntryStore {
         var change = Change(record: row, amount: amount)
         // Payments and borrowing use a wallet independently of the linked credit.
         let isMove = row?.transferKind != nil || (row?.credit != nil && row?.credit?.kind != .card)
+        change.moveCreditID = isMove ? row?.credit?.reminderID : draft.moveCreditID
         if isMove {
             guard row?.direction == draft.direction.rawValue else { throw CreditError.move }
             if case .credit = draft.card { throw CreditError.move }
@@ -235,7 +265,8 @@ enum EntryStore {
         var coveredAt: Date?
         if bank != nil {
             let rows = try peers(amount, in: context)
-            let result = matches(amount, direction: draft.direction.rawValue, in: rows, excluding: row, adding: draft.date)
+            let entry = DuplicateRule.Manual(draft.date, creditID: change.moveCreditID)
+            let result = matches(amount, direction: draft.direction.rawValue, in: rows, excluding: row, adding: entry)
             coveredAt = result.decisions.first { $0.coveredEntry == result.manual.count }?.receivedAt
         }
         guard let posting = wallet.posting(amount, draft.direction, at: date, coveredAt: coveredAt)
@@ -256,7 +287,9 @@ enum EntryStore {
                                  in context: ModelContext) throws -> [EntryWarning] {
         var warnings: [EntryWarning] = []
         if change.purchase == nil, let bank = peers.filter({
-            !$0.isManual && !$0.countedByUser && $0.amount == change.amount && $0.direction == draft.direction.rawValue &&
+            !$0.isManual && !$0.countedByUser && (!$0.possibleDuplicate || $0.matchesEntry) &&
+            $0.amount == change.amount && $0.direction == draft.direction.rawValue &&
+            DuplicateRule.compatible(change.moveCreditID, $0.credit?.reminderID) &&
             abs($0.receivedAt.timeIntervalSince(draft.date)) <= DuplicateRule.manualWindow
         }).max(by: { $0.receivedAt < $1.receivedAt }) {
             warnings.append(.possibleDuplicate(NoticeSnapshot(bank)))
@@ -294,6 +327,8 @@ enum EntryStore {
     @discardableResult
     static func stage(_ draft: EntryDraft, editing id: PersistentIdentifier?, accepting: [EntryWarning],
                       move: StoredCredit?, in context: ModelContext) throws -> StoredNotice {
+        var draft = draft
+        draft.moveCreditID = move?.reminderID
         let change = try prepare(draft, editing: id, in: context)
         let transfer = move.flatMap { Transfer.move(for: $0.kind, direction: draft.direction) }
         if move != nil && transfer == nil { throw CreditError.move }

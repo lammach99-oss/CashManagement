@@ -25,7 +25,9 @@ struct CreditDraft {
 
     var openingEntry: EntryDraft? {
         guard openingCard != .none else { return nil }
-        return EntryDraft(direction: kind == .lent ? .outgoing : .incoming, amount: amount, card: openingCard)
+        // A new credit cannot own any of the notices already on file.
+        return EntryDraft(direction: kind == .lent ? .outgoing : .incoming, amount: amount,
+                          card: openingCard, moveCreditID: UUID().uuidString)
     }
 }
 
@@ -241,9 +243,18 @@ enum CreditStore {
 
     static func delete(id: PersistentIdentifier, in context: ModelContext) throws {
         let credit = try find(id, in: context)
-        for entry in credit.entries ?? [] {
+        let entries = credit.entries ?? []
+        let groups = try Set(entries.compactMap(\.amount)).map { amount in
+            (amount, try EntryStore.peers(amount, in: context))
+        }
+        for entry in entries {
             entry.credit = nil
             entry.creditAt = nil
+        }
+        for (amount, rows) in groups {
+            for direction in Set(rows.compactMap(\.direction)) {
+                EntryStore.recount(amount, direction: direction, in: rows)
+            }
         }
         context.delete(credit)
         try EntryStore.commit(in: context)
@@ -278,7 +289,12 @@ enum CreditStore {
         let spending = move.transfer.isSpending(for: credit.kind, paymentsAreSpending: credit.paymentsAreSpending)
         let category = spending ? credit.spendingCategoryID : nil
         return EntryDraft(direction: direction, amount: move.amount, categoryID: category,
-                          content: move.note, date: move.date, card: move.card)
+                          content: move.note, date: move.date, card: move.card, moveCreditID: credit.reminderID)
+    }
+
+    static func preview(for move: CreditMoveDraft, in context: ModelContext) throws -> WalletPreview? {
+        let credit = try find(move.creditID, in: context)
+        return try EntryStore.preview(entry(for: move, on: credit), editing: nil, in: context)
     }
 
     static func warnings(for move: CreditMoveDraft, in context: ModelContext) throws -> [EntryWarning] {
@@ -320,7 +336,9 @@ enum CreditStore {
                      in context: ModelContext) throws {
         let row = try EntryStore.record(id, in: context)
         guard !row.isManual, row.processed, row.reviewReason == nil,
-              let direction = row.direction.flatMap(Direction.init(rawValue:)) else { throw CreditError.move }
+              let amount = row.amount, let direction = row.direction.flatMap(Direction.init(rawValue:))
+        else { throw CreditError.move }
+        let rows = try EntryStore.peers(amount, in: context)
         let credit = try creditID.map { try find($0, in: context) }
         let now = Date()
         if let credit {
@@ -332,8 +350,11 @@ enum CreditStore {
         }
         row.credit?.updatedAt = now
         row.credit = credit
-        row.creditAt = credit == nil ? nil : now
+        // A directly linked bank payment uses its receipt date, even on a later relink.
+        row.creditAt = nil
+        row.isCreditOpening = false
         credit?.updatedAt = now
+        EntryStore.recount(amount, direction: direction.rawValue, in: rows)
         try EntryStore.commit(in: context)
     }
 

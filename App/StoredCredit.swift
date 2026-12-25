@@ -56,8 +56,9 @@ final class StoredCredit {
 
     func status(now: Date, excluding row: StoredNotice? = nil, adding extra: CreditEntry? = nil) -> CreditStatus {
         var movements = (entries ?? []).compactMap { entry -> CreditEntry? in
-            let linked = entry.isManual ? entry.creditAt : entry.receivedAt
-            guard entry !== row, let since = linked else { return nil }
+            guard entry !== row else { return nil }
+            // A bank notice can take over a typed payment made after the last balance correction.
+            let since = entry.creditAt ?? entry.receivedAt
             return NoticeSnapshot(entry).ledgerItem.creditEntry(for: kind, since: since, isOpening: entry.isCreditOpening)
         }
         if let extra { movements.append(extra) }

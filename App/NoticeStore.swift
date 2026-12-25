@@ -122,6 +122,8 @@ enum NoticeStore {
 
     static func record(_ input: BankNotice, id: String? = nil, in context: ModelContext) throws {
         if let id {
+            let deleted = FetchDescriptor<PendingSheetDeletion>(predicate: #Predicate { $0.syncID == id })
+            guard try context.fetchCount(deleted) == 0 else { return }
             let query = FetchDescriptor<StoredNotice>(predicate: #Predicate { $0.syncID == id })
             if let saved = try context.fetch(query).first {
                 try process(saved, in: context)

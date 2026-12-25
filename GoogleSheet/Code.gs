@@ -568,7 +568,16 @@ function backupAction_(data, props) {
       !validPart(chunk, bytes, index))) return invalid;
 
   const book = SpreadsheetApp.openById(props.getProperty('book'));
-  const list = (copies, hasBackups) => ({ ok: true, spreadsheetName: book.getName(), copies, hasBackups });
+  const list = (copies, hasBackups) => {
+    // Chỉ xét các cột dữ liệu, bỏ qua phần tổng hợp vàng ở K–L.
+    const hasData = [[LEDGER, LEDGER_HEADER.length], [ASSETS, 4], [CREDITS, CREDIT_HEADER.length],
+      [GOLD, GOLD_HEADER.length]].some(([name, width]) => {
+      const tab = findSheet_(book, props, name);
+      const last = tab ? tab.getLastRow() : 0;
+      return last > 1 && !tab.getRange(2, 1, last - 1, width).isBlank();
+    });
+    return { ok: true, spreadsheetName: book.getName(), copies, hasBackups, hasData };
+  };
   let sheet = findSheet_(book, props, BACKUPS);
   if (!sheet) {
     if (action === 'list') return list([], false);

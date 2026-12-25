@@ -1134,12 +1134,40 @@ test('read-only connection lists valid copies without touching the workbook', ()
   const { post, sheets } = setup();
   const before = JSON.stringify(sheets);
   assert.deepEqual(post({ action: 'list' }), {
-    ok: true, version: 3, spreadsheetName: 'Sổ của tôi', copies: [], hasBackups: false
+    ok: true, version: 3, spreadsheetName: 'Sổ của tôi', copies: [], hasBackups: false, hasData: false
   });
   assert.equal(JSON.stringify(sheets), before);
   assert.equal(post(part(randomUUID(), 61, 0, 'a'.repeat(82) + '==')).code, 'data');
   assert.ok(post(part(randomUUID(), 62, 0, 'a'.repeat(83) + '=')).ok);
   assert.equal(post({ action: 'list' }).hasBackups, true);
+});
+
+for (const [name, data] of [
+  ['Giao dịch', { notices: [notice('one')] }],
+  ['Tài sản', { assets: [{ name: 'Ví', amount: 20, percent: 100, updated: 0 }] }],
+  ['Tín dụng', { credits: [{ kind: 'loan', name: 'Xe', owed: 100, updated: 0 }] }],
+  ['Vàng', { gold: goldBook() }]
+]) {
+  test('list detects ' + name + ' data without backups and ignores headers', () => {
+    const { sync, post, sheet, sheets } = setup();
+    sync(data);
+    const tab = sheet(name);
+    tab.name = 'Renamed';
+    const before = JSON.stringify(sheets);
+    const result = post({ action: 'list' });
+    assert.equal(result.hasBackups, false);
+    assert.equal(result.hasData, true);
+    assert.equal(JSON.stringify(sheets), before);
+    tab.rows.length = 1;
+    assert.equal(post({ action: 'list' }).hasData, false);
+  });
+}
+
+test('list ignores empty trade rows beside the gold summary', () => {
+  const { sync, post, sheet } = setup();
+  sync({ gold: goldBook() });
+  sheet('Vàng').getRange(2, 1, 2, 9).clearContent();
+  assert.equal(post({ action: 'list' }).hasData, false);
 });
 
 test('bad parts and malformed metadata never displace usable backups', () => {
