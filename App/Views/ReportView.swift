@@ -10,18 +10,25 @@ struct ReportView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    let openCurrentMonthToken: Int
+
     @State private var snapshots: [NoticeSnapshot] = []
     @State private var outgoingCategories: [SpendingCategory] = []
     @State private var navigationPath: [ReportDestination] = []
     @State private var referenceNow = Date()
     @State private var period: ReportPeriod = Self.initialPeriod()
     @State private var periodStart: Date?
+    @State private var handledOpenCurrentMonthToken = 0
     @State private var showingSheetSync = false
     @State private var errorMessage: String?
     #if DEBUG
     @State private var didApplyDemoScreen = false
     @State private var pendingScrollToCategory = false
     #endif
+
+    init(openCurrentMonthToken: Int = 0) {
+        self.openCurrentMonthToken = openCurrentMonthToken
+    }
 
     private var sheetSync: SheetSync { SheetSync.shared }
     private var privacy: Privacy { Privacy.shared }
@@ -193,6 +200,7 @@ struct ReportView: View {
                     .padding(.bottom, 28)
                 }
                 .onAppear {
+                    applyOpenCurrentMonthIfNeeded()
                     reload()
                     #if DEBUG
                     applyDemoScreenIfNeeded(scrollProxy: scrollProxy)
@@ -234,6 +242,9 @@ struct ReportView: View {
             } message: {
                 Text(errorMessage ?? "")
             }
+        }
+        .onChange(of: openCurrentMonthToken) { _, _ in
+            applyOpenCurrentMonthIfNeeded()
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
@@ -328,7 +339,7 @@ struct ReportView: View {
                 .overlay(alignment: .topTrailing) {
                     if isFailed {
                         Circle()
-                            .fill(LedgerColors.attention)
+                            .fill(LedgerColors.moneyOut)
                             .frame(width: 7, height: 7)
                             .offset(x: 4, y: -4)
                             .accessibilityHidden(true)
@@ -416,6 +427,18 @@ struct ReportView: View {
             .sorted { $0.amount > $1.amount }
         let uncategorized = mapped.filter { $0.categoryID == nil }
         return named + uncategorized
+    }
+
+    @MainActor
+    private func applyOpenCurrentMonthIfNeeded() {
+        guard openCurrentMonthToken != handledOpenCurrentMonthToken else { return }
+        handledOpenCurrentMonthToken = openCurrentMonthToken
+        referenceNow = Date()
+        period = .month
+        periodStart = nil
+        if !navigationPath.isEmpty {
+            navigationPath.removeAll()
+        }
     }
 
     @MainActor

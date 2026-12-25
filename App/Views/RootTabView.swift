@@ -38,6 +38,7 @@ struct RootTabView: View {
     @State private var selectedTab: AppTab = Self.initialTab()
     @State private var quickEntryRouter = QuickEntryRouter.shared
     @State private var walletReselectCount = 0
+    @State private var openCurrentMonthReportToken = 0
     @State private var popToRootToken: [AppTab: Int] = [:]
     @State private var isKeyboardVisible = false
 
@@ -58,6 +59,7 @@ struct RootTabView: View {
                 WalletView(
                     reselectToken: walletReselectCount,
                     onOpenReport: {
+                        openCurrentMonthReportToken += 1
                         selectedTab = .report
                     }
                 )
@@ -84,7 +86,7 @@ struct RootTabView: View {
             }
 
             Tab(value: AppTab.report) {
-                ReportView()
+                ReportView(openCurrentMonthToken: openCurrentMonthReportToken)
                     .toolbar(.hidden, for: .tabBar)
                     .background(tabBridge(for: .report))
             } label: {

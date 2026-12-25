@@ -709,7 +709,7 @@ struct CreditFormSheet: View {
 
     private func openingPreview(for choice: CardChoice, direction: Direction) -> WalletPreview? {
         guard let amount = parsedAmount, amount > 0 else { return nil }
-        let draft = EntryDraft(direction: direction, amount: amount, card: choice)
+        let draft = EntryDraft(direction: direction, amount: amount, card: choice, moveCreditID: UUID().uuidString)
         return try? EntryStore.preview(draft, editing: nil, in: context)
     }
 

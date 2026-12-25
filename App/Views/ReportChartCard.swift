@@ -145,6 +145,8 @@ struct ReportChartCard: View {
                         Text(verbatim: chartAccessibilityLabel(for: bucket))
                     }
                 }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Tiền ra")
             }
         }
         .onChange(of: chartKey) { _, _ in
@@ -172,6 +174,7 @@ struct ReportChartCard: View {
             }
             .frame(minHeight: 20)
             .accessibilityElement(children: .combine)
+            .accessibilityLabel(LedgerFormat.spoken("\(title), tiền ra \(amountText)"))
         } else {
             Color.clear
                 .frame(height: 20)

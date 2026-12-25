@@ -337,8 +337,8 @@ struct CreditPaySheet: View {
 
     private func walletPreview(for choice: CardChoice) -> WalletPreview? {
         guard expression.problem == nil, let amount = expression.value, amount > 0 else { return nil }
-        let draft = EntryDraft(direction: CreditFormat.transferDirection(activeTransfer), amount: amount, card: choice)
-        return try? EntryStore.preview(draft, editing: nil, in: context)
+        let move = CreditMoveDraft(creditID: credit.id, transfer: activeTransfer, amount: amount, card: choice)
+        return try? CreditStore.preview(for: move, in: context)
     }
 
     @MainActor

@@ -191,7 +191,7 @@ struct CalendarMonthView: View {
                                     .foregroundStyle(isSelected ? LedgerColors.onAccent : LedgerColors.moneyIn)
                             }
                             if cell.outgoing == 0 && cell.incoming == 0 {
-                                Text("Không có giao dịch")
+                                Text(cell.itemCount == 0 ? "Không có giao dịch" : "Không tính vào thu chi")
                                     .font(AppFont.label)
                                     .foregroundStyle(isSelected ? LedgerColors.onAccent.opacity(0.85) : LedgerColors.secondaryText)
                             }
@@ -272,7 +272,7 @@ struct CalendarMonthView: View {
             parts.append("tiền vào \(LedgerFormat.displayAmount(cell.incoming))")
         }
         if cell.outgoing == 0 && cell.incoming == 0 {
-            parts.append("không có giao dịch")
+            parts.append(cell.itemCount == 0 ? "không có giao dịch" : "không tính vào thu chi")
         }
         return LedgerFormat.spoken(parts.joined(separator: ", "))
     }
