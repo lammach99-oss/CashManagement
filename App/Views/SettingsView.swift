@@ -1,20 +1,28 @@
+import SwiftData
 import SwiftUI
 import UIKit
 
 enum SettingsRoute: Hashable {
     case googleSheet
     case backup
+    case recurring
+    case categoryRules
     case setupGuide
 }
 
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
     @Environment(\.openURL) private var openURL
 
     @State private var navigationPath: [SettingsRoute] = Self.initialPath()
     @State private var isUpdatingLock = false
     @State private var lockError: String?
     @State private var referenceNow = Date()
+    @State private var recurringCount = 0
+    @State private var categoryRuleCount = 0
+    @State private var monthlySummaryEnabled = true
+    @State private var errorMessage: String?
     #if DEBUG
     @State private var demoLockEnabled = true
     @State private var demoHidesAmounts = false
@@ -23,6 +31,13 @@ struct SettingsView: View {
     private var sheetSync: SheetSync { SheetSync.shared }
     private var reminders: Reminders { Reminders.shared }
     private var privacy: Privacy { Privacy.shared }
+
+    private var hasError: Binding<Bool> {
+        Binding(
+            get: { errorMessage != nil },
+            set: { if !$0 { errorMessage = nil } }
+        )
+    }
 
     var body: some View {
         let calendar = LedgerFormat.calendar
@@ -109,46 +124,88 @@ struct SettingsView: View {
                         .textCase(nil)
                 }
 
-                if reminders.signatureExpiration != nil || reminders.isDenied {
-                    Section {
-                        if let expiration = reminders.signatureExpiration {
-                            SettingsRowLabel(
-                                title: "Chữ ký ứng dụng",
-                                state: Reminders.signatureState(expiration, calendar: calendar),
-                                stateColor: expiration.timeIntervalSince(referenceNow) <= 86_400
-                                    ? LedgerColors.attention : LedgerColors.secondaryText,
-                                symbol: "signature"
-                            )
-                            .accessibilityElement(children: .combine)
-                            .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
-                            .listRowSeparatorTint(LedgerColors.separator)
-                            .listRowBackground(LedgerColors.canvas)
-                        }
-
-                        if reminders.isDenied {
-                            Button {
-                                if let url = URL(string: UIApplication.openSettingsURLString) {
-                                    openURL(url)
-                                }
-                            } label: {
-                                SettingsRowLabel(
-                                    title: "Thông báo đang tắt",
-                                    state: "Mở Cài đặt trên iPhone",
-                                    stateColor: LedgerColors.attention,
-                                    symbol: "bell.slash"
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
-                            .listRowSeparatorTint(LedgerColors.separator)
-                            .listRowBackground(LedgerColors.canvas)
-                        }
-                    } header: {
-                        Text("Lời nhắc")
-                            .font(AppFont.sectionHeading)
-                            .foregroundStyle(.primary)
-                            .textCase(nil)
+                Section {
+                    NavigationLink(value: SettingsRoute.recurring) {
+                        SettingsRowLabel(
+                            title: "Khoản lặp lại",
+                            state: recurringStateText,
+                            stateColor: LedgerColors.secondaryText,
+                            symbol: "repeat"
+                        )
                     }
+                    .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                    .listRowSeparatorTint(LedgerColors.separator)
+                    .listRowBackground(LedgerColors.canvas)
+
+                    NavigationLink(value: SettingsRoute.categoryRules) {
+                        SettingsRowLabel(
+                            title: "Danh mục tự xếp",
+                            state: categoryRuleStateText,
+                            stateColor: LedgerColors.secondaryText,
+                            symbol: "tag"
+                        )
+                    }
+                    .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                    .listRowSeparatorTint(LedgerColors.separator)
+                    .listRowBackground(LedgerColors.canvas)
+                } header: {
+                    Text("Tự động")
+                        .font(AppFont.sectionHeading)
+                        .foregroundStyle(.primary)
+                        .textCase(nil)
+                }
+
+                Section {
+                    Toggle(isOn: monthlySummaryToggleBinding) {
+                        SettingsRowLabel(
+                            title: "Tổng kết hằng tháng",
+                            state: "Ngày 1, lúc 8 giờ",
+                            stateColor: LedgerColors.secondaryText,
+                            symbol: "bell"
+                        )
+                    }
+                    .tint(LedgerColors.switchOn)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                    .listRowSeparatorTint(LedgerColors.separator)
+                    .listRowBackground(LedgerColors.canvas)
+
+                    if let expiration = reminders.signatureExpiration {
+                        SettingsRowLabel(
+                            title: "Chữ ký ứng dụng",
+                            state: Reminders.signatureState(expiration, calendar: calendar),
+                            stateColor: expiration.timeIntervalSince(referenceNow) <= 86_400
+                                ? LedgerColors.attention : LedgerColors.secondaryText,
+                            symbol: "signature"
+                        )
+                        .accessibilityElement(children: .combine)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                        .listRowSeparatorTint(LedgerColors.separator)
+                        .listRowBackground(LedgerColors.canvas)
+                    }
+
+                    if reminders.isDenied {
+                        Button {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                openURL(url)
+                            }
+                        } label: {
+                            SettingsRowLabel(
+                                title: "Thông báo đang tắt",
+                                state: "Mở Cài đặt trên iPhone",
+                                stateColor: LedgerColors.attention,
+                                symbol: "bell.slash"
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                        .listRowSeparatorTint(LedgerColors.separator)
+                        .listRowBackground(LedgerColors.canvas)
+                    }
+                } header: {
+                    Text("Lời nhắc")
+                        .font(AppFont.sectionHeading)
+                        .foregroundStyle(.primary)
+                        .textCase(nil)
                 }
 
                 Section {
@@ -198,12 +255,21 @@ struct SettingsView: View {
                     GoogleSheetView(embedded: true)
                 case .backup:
                     BackupView()
+                case .recurring:
+                    RecurringView()
+                case .categoryRules:
+                    CategoryRulesView()
                 case .setupGuide:
                     SetupGuideSheet(embedded: true)
                 }
             }
+            .alert("Lỗi dữ liệu", isPresented: hasError) {
+                Button("Đóng", role: .cancel) {}
+            } message: {
+                Text(errorMessage ?? "")
+            }
             .onLedgerRefresh {
-                referenceNow = Date()
+                reload()
             }
         }
     }
@@ -334,6 +400,41 @@ struct SettingsView: View {
         )
     }
 
+    private var recurringStateText: String {
+        recurringCount > 0 ? "\(recurringCount) khoản" : "Chưa có"
+    }
+
+    private var categoryRuleStateText: String {
+        categoryRuleCount > 0 ? "\(categoryRuleCount) quy tắc" : "Chưa có"
+    }
+
+    private var monthlySummaryToggleBinding: Binding<Bool> {
+        Binding(
+            get: { monthlySummaryEnabled },
+            set: { newValue in
+                guard newValue != monthlySummaryEnabled else { return }
+                do {
+                    try MonthlySummary.setEnabled(newValue, in: context)
+                    monthlySummaryEnabled = newValue
+                } catch {
+                    errorMessage = error.localizedDescription
+                }
+            }
+        )
+    }
+
+    @MainActor
+    private func reload() {
+        referenceNow = Date()
+        do {
+            recurringCount = try RecurringStore.load(in: context).count
+            categoryRuleCount = try CategoryRuleStore.load(in: context).count
+            monthlySummaryEnabled = try MonthlySummary.isEnabled(in: context)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     private var appVersionText: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.4"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
@@ -348,6 +449,10 @@ struct SettingsView: View {
         switch DemoScreen.current {
         case .backup, .backupRestore:
             return [.backup]
+        case .recurring, .waiting:
+            return [.recurring]
+        case .categoryRules:
+            return [.categoryRules]
         default:
             return []
         }
