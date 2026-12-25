@@ -6,6 +6,7 @@ import UIKit
 enum WalletRoute: Hashable {
     case goldTrades(GoldTradesRoute)
     case transaction(NoticeSnapshot)
+    case netWorth
 }
 
 struct WalletView: View {
@@ -147,6 +148,8 @@ struct WalletView: View {
                                 try NoticeSnapshotQueries.delete(id: id, in: context)
                             }
                         )
+                    case .netWorth:
+                        NetWorthView()
                     }
                 }
                 .alert("Thêm thẻ", isPresented: $showingAddAlert) {
@@ -511,12 +514,30 @@ struct WalletView: View {
                     .padding(.top, 6)
             }
 
+            NavigationLink(value: WalletRoute.netWorth) {
+                HStack(spacing: 4) {
+                    Text("Biến động")
+                        .font(AppFont.labelMedium)
+                        .foregroundStyle(LedgerColors.secondaryText)
+                    Image(systemName: "chevron.right")
+                        .symbolVariant(.none)
+                        .font(AppFont.caption.weight(.semibold))
+                        .foregroundStyle(LedgerColors.secondaryText)
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Biến động tài sản")
+            .accessibilityHint("Mở biểu đồ biến động tài sản")
+
             if !hasAnyEntered {
                 Text("Chạm vào một thẻ để nhập số tiền.")
                     .font(AppFont.label)
                     .foregroundStyle(LedgerColors.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 6)
+                    .padding(.top, 2)
             }
 
             MonthOverviewButton(
@@ -524,7 +545,7 @@ struct WalletView: View {
                 summary: monthSummary,
                 action: onOpenReport
             )
-            .padding(.top, 16)
+            .padding(.top, 4)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -844,6 +865,8 @@ struct WalletView: View {
             }
         case .settings, .backup, .backupRestore:
             showingSettings = true
+        case .netWorth:
+            navigationPath = [.netWorth]
         default:
             break
         }
