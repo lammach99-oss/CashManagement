@@ -75,7 +75,7 @@ enum NoticeStore {
                 StoredGoldDay.self, StoredCoinPrice.self, StoredGoldTrade.self, PendingGoldDeletion.self,
                 StoredCategory.self, EntryPreference.self, StoredCredit.self, DailyTotal.self,
                 StoredBudget.self, StoredCategoryRule.self, StoredIgnoredGap.self,
-                StoredRecurring.self, StoredSummaryPreference.self])
+                StoredRecurring.self, StoredSummaryPreference.self, StoredSyncBase.self, StoredSyncState.self])
     }
 
     static func openStore(at url: URL) throws -> ModelContainer {
@@ -92,6 +92,8 @@ enum NoticeStore {
         legacy.fetchLimit = 1
         let assets = try context.fetch(FetchDescriptor<StoredAsset>())
         try AfterSave.attempt(in: context) {
+            try MissingNoticeStore.migrateIDs(in: context)
+            for card in assets where card.syncKey == nil { card.syncKey = UUID().uuidString }
             for card in assets where card.walletRole == nil {
                 card.walletRole = !card.isAutomatic && card.name == BankSource.momo.profile.walletName
                     ? BankSource.momo.profile.wallet.rawValue : ""

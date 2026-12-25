@@ -241,7 +241,8 @@ enum EntryStore {
             value.syncID = row.syncID ?? key
         } else {
             let deleted = FetchDescriptor<PendingSheetDeletion>(predicate: #Predicate { $0.syncID == key })
-            let reused = try context.fetchCount(deleted) > 0 || session.result.rows.values.contains { $0.syncID == key }
+            let existing = FetchDescriptor<StoredNotice>(predicate: #Predicate { $0.syncID == key })
+            let reused = try context.fetchCount(deleted) > 0 || context.fetchCount(existing) > 0
             value.syncID = reused ? row.syncID : key
         }
         value.arrivedAt = row.arrivedAt
@@ -309,7 +310,13 @@ enum EntryStore {
 
     static func countDuplicate(id: PersistentIdentifier, counted: Bool = true, in context: ModelContext) throws {
         try AfterSave.begin(in: context)
-        try PostingSession.stage(.count(id, counted), in: context)
+        let row = try record(id, in: context)
+        if row.isManual && (row.possibleDuplicate || row.countedByUser) {
+            row.countedByUser = counted
+            row.possibleDuplicate = !counted
+        } else {
+            try PostingSession.stage(.count(id, counted), in: context)
+        }
         try AfterSave.commit(in: context)
     }
 

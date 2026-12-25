@@ -7,6 +7,7 @@ final class StoredAsset {
     @Relationship(deleteRule: .nullify, inverse: \StoredNotice.card) var entries: [StoredNotice]?
     @Relationship(deleteRule: .nullify, inverse: \StoredNotice.otherCard) var otherEntries: [StoredNotice]?
     @Relationship(deleteRule: .nullify, inverse: \EntryPreference.lastCard) var preferences: [EntryPreference]?
+    var syncKey: String?
     var name: String
     var isAutomatic: Bool
     var walletRole: String?
@@ -39,6 +40,7 @@ final class StoredAsset {
     }
 
     init(name: String, isAutomatic: Bool = false, colorIndex: Int, sortOrder: Int) {
+        syncKey = UUID().uuidString
         self.name = name
         walletRole = ""
         self.isAutomatic = isAutomatic

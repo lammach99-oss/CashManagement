@@ -23,6 +23,38 @@ struct MissingNotice: Identifiable, Equatable {
 
 @MainActor
 enum MissingNoticeStore {
+    static func migrateIDs(in context: ModelContext) throws {
+        let missing = FetchDescriptor<StoredNotice>(predicate: #Predicate { $0.syncID == nil })
+        for row in try context.fetch(missing) { row.syncID = UUID().uuidString }
+
+        // 1.5 used sorted JSON PersistentIdentifiers encoded as base64 in two length-prefixed components.
+        let gaps = try context.fetch(FetchDescriptor<StoredIgnoredGap>()).filter { $0.key.contains(":ey") }
+        guard !gaps.isEmpty else { return }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        var replacements = [String: String]()
+        for row in try context.fetch(FetchDescriptor<StoredNotice>()) {
+            let old = try encoder.encode(row.persistentModelID).base64EncodedString()
+            replacements[old] = row.syncID
+        }
+        for gap in gaps {
+            var bytes = gap.key.utf8[...]
+            var fields = [String]()
+            for _ in 0..<3 {
+                guard let colon = bytes.firstIndex(of: 58),
+                      let size = Int(String(decoding: bytes[..<colon], as: UTF8.self)), size >= 0 else { break }
+                bytes = bytes[bytes.index(after: colon)...]
+                guard bytes.count >= size else { break }
+                fields.append(String(decoding: bytes.prefix(size), as: UTF8.self))
+                bytes = bytes.dropFirst(size)
+            }
+            guard fields.count == 3, bytes.isEmpty else { continue }
+            for i in 1...2 { fields[i] = replacements[fields[i]] ?? fields[i] }
+            let key = fields.map { "\($0.utf8.count):\($0)" }.joined()
+            if gap.key != key { gap.key = key }
+        }
+    }
+
     private static func signed(_ row: StoredNotice) -> Int64? {
         guard let amount = row.amount, amount > 0,
               let direction = row.direction.flatMap(Direction.init(rawValue:)) else { return nil }
@@ -52,12 +84,9 @@ enum MissingNoticeStore {
         }
         var readings: [String: [MissingNotices.Reading]] = [:]
         var byID: [String: StoredNotice] = [:]
-        // Legacy rows may still be waiting for Sheet sync to assign their first syncID.
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
         for row in rows where !row.isManual && row.source == BankSource.techcombank.rawValue {
             guard let account = row.accountLast4, let balance = row.balance, let amount = signed(row) else { continue }
-            let id = try encoder.encode(row.persistentModelID).base64EncodedString()
+            guard let id = row.syncID, byID[id] == nil else { throw SyncError.invalidRecord }
             byID[id] = row
             readings[account, default: []].append(.init(id: id, date: row.receivedAt, amount: amount,
                                                         balance: balance, isRepeat: row.possibleDuplicate && !row.matchesEntry))

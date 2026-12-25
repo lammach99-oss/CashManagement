@@ -111,6 +111,7 @@ enum BackupArchive {
         defer { try? FileManager.default.removeItem(at: folder) }
         let url = folder.appendingPathComponent("snapshot")
         try snapshot(from: store, to: url)
+        try stripSyncCopy(url)
         try check(url)
         let raw = try read(url, limit: BackupHeader.maxOriginal)
         guard let header = BackupHeader(build: build, salt: key.salt, originalBytes: raw.count) else {
@@ -171,6 +172,21 @@ enum BackupArchive {
         guard step == SQLITE_DONE, finish == SQLITE_OK,
               sqlite3_exec(output, "PRAGMA journal_mode=DELETE", nil, nil, nil) == SQLITE_OK else {
             throw BackupError.storage
+        }
+    }
+
+    // Only touch the isolated SQLite snapshot. Vacuum removes the freed base pages before encryption.
+    private static func stripSyncCopy(_ url: URL) throws {
+        let db = try database(url, flags: SQLITE_OPEN_READWRITE)
+        defer { sqlite3_close(db) }
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT 1 FROM ZSTOREDSYNCBASE LIMIT 1", -1, &statement, nil) == SQLITE_OK
+        else { return }
+        let hasRows = sqlite3_step(statement) == SQLITE_ROW
+        sqlite3_finalize(statement)
+        if hasRows {
+            let sql = "DELETE FROM ZSTOREDSYNCBASE; DELETE FROM ZSTOREDSYNCSTATE; VACUUM;"
+            guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw BackupError.storage }
         }
     }
 

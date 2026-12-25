@@ -56,6 +56,7 @@ final class StoredNotice {
     }
 
     init(_ notice: BankNotice) {
+        syncID = UUID().uuidString
         source = notice.source.rawValue
         title = notice.title
         subtitle = notice.subtitle

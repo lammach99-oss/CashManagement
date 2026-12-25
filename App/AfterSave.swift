@@ -29,6 +29,12 @@ enum AfterSave {
 
     static func rawNoticeSaved() {
         signal.revision += 1
+        if SheetSync.shared.device.isOn { SheetSync.shared.schedule() }
+    }
+
+    static func merged(in context: ModelContext) {
+        BackupStore.changed()
+        pending = followUp(in: context, merged: true)
     }
 
     // SwiftData saves and rolls back the entire context. Leave another writer's insert alone.
@@ -75,12 +81,12 @@ enum AfterSave {
         await SheetSync.shared.syncAfterCapture()
     }
 
-    private static func followUp(in context: ModelContext, opening: Bool = false) -> Task<Void, Never> {
+    private static func followUp(in context: ModelContext, opening: Bool = false, merged: Bool = false) -> Task<Void, Never> {
         DailyTotal.record(in: context)
         signal.revision += 1
         if opening {
             Task { await SheetSync.shared.sync() }
-        } else {
+        } else if !merged {
             SheetSync.shared.schedule()
         }
         return Task {

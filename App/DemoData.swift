@@ -4,6 +4,7 @@ import Foundation
 import SwiftData
 
 enum DemoScreen: String {
+    case syncOff, syncOn, syncJoin, syncAgain, syncFailed, syncCheck
     case list, detail, review, duplicate, empty, guide
     case budgets, budgetForm, categoryRule, categoryRules, missingNotice, recurring, recurringForm, waiting, netWorth
     case quickEntry, quickCalc, quickReview, entrySaved, reportCategory, detailManual, move, categoryFilter
@@ -35,7 +36,7 @@ enum DemoScreen: String {
 
     /// Tells the picture script that the data is loaded, its checks passed and the tabs are up.
     static func reportReady() {
-        guard current != nil else { return }
+        guard current != nil, current != .syncCheck else { return }
         FileHandle.standardError.write(Data("demo-ready\n".utf8))
     }
 
@@ -558,7 +559,8 @@ enum DemoScreen: String {
         guard deletions.map(\.syncID) == (version == .v13 ? ["deleted"] : []) else {
             fatalError("Migration lost pending Sheet deletions")
         }
-        guard notices.count == (version == .v12 ? 4 : 1), let row = notices.first, row.syncID == (version == .v13 ? "saved" : nil),
+        guard notices.count == (version == .v12 ? 4 : 1), let row = notices.first, row.syncID != nil,
+              version != .v13 || row.syncID == "saved",
               row.body == input.body, row.title == input.title, row.processed,
               row.credit == nil, row.creditAt == nil, row.transferKind == nil,
               !row.isManual, row.categoryID == nil, row.card == nil, row.cardDelta == 0,

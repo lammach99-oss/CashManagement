@@ -124,6 +124,7 @@ final class StoredCoinPrice {
                 lastError = "Không lưu được giá trên iPhone."
             }
         } while pending
+        if force && DeviceSync.shared.isOn { await SheetSync.shared.sync() }
     }
 
     private func fetchPrices(in context: ModelContext) async throws {

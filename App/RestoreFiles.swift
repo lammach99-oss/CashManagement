@@ -110,9 +110,15 @@ enum RestoreFiles {
         }, persist: { try persist($0) })
     }
 
+    static func requireSyncOff(in context: ModelContext) throws {
+        let state = try StoredSyncState.read(in: context)
+        if state?.epoch != nil || state?.starting != nil { throw SheetSyncError.turnOff }
+    }
+
     // Publish a complete directory with a single rename. The marker travels with the
     // candidate until SwiftData has successfully opened it in its final location.
     static func stage(_ data: Data?, replacing current: ModelContext) throws {
+        try requireSyncOff(in: current)
         guard !BackupEnvironment.demo, try !exists(next) else { throw BackupError.storage }
         let scratch = try BackupArchive.temporaryDirectory()
         defer { try? files.removeItem(at: scratch) }
@@ -134,6 +140,7 @@ enum RestoreFiles {
             let container: ModelContainer
             do { container = try NoticeStore.openStore(at: probe) }
             catch { throw BackupError.damaged }
+            try StoredSyncState.clear(in: container.mainContext)
             try reconcile(current: current, restored: container.mainContext)
             // Include migrations and deletion records even if still in the probe WAL.
             try BackupArchive.snapshot(from: probe, to: destination)

@@ -8,10 +8,26 @@ import UIKit
 private let sheetTimeout: TimeInterval = 60
 
 enum SheetSyncError: LocalizedError {
+    case syncOn, stale, epoch, syncLayout, syncFull, password, weakPassword, confirmation, unsaved, interrupted
+    case notConnected, turnOff, disconnectFirst, syncData(String)
     case invalidCode, busy, waiting, keychain, localData, network, access, response, outdated, refused(String?)
 
     var errorDescription: String? {
         switch self {
+        case .syncOn: return "Google Sheet đã bật đồng bộ giữa các máy. Hãy tham gia để tiếp tục."
+        case .stale: return "Google Sheet đang bận đồng bộ với máy khác. Hãy thử lại sau."
+        case .epoch: return "Phiên đồng bộ đã thay đổi. Hãy tham gia lại trên máy này."
+        case .syncLayout: return "Trang Đồng bộ bị hỏng hoặc đã bị xóa. Hãy kiểm tra dữ liệu rồi chọn “Dùng dữ liệu của máy này cho mọi máy”."
+        case .syncFull: return "Nhật ký đồng bộ đã đầy. Hãy chọn “Dùng dữ liệu của máy này cho mọi máy” để tạo phiên mới."
+        case .password: return "Mật khẩu không đúng."
+        case .weakPassword: return "Hãy dùng mật khẩu có ít nhất 8 ký tự."
+        case .confirmation: return "Hãy xác nhận thay thế dữ liệu trên máy này bằng dữ liệu từ Google Sheet."
+        case .unsaved: return "Có thay đổi chưa lưu. Ứng dụng sẽ thử đồng bộ lại sau."
+        case .interrupted: return "Phiên đồng bộ chưa được tạo. Hãy thử bật lại."
+        case .notConnected: return "Hãy kết nối Google Sheet trước khi đồng bộ giữa các máy."
+        case .disconnectFirst: return "Hãy tắt đồng bộ giữa các máy trước khi đổi kết nối Google Sheet."
+        case .turnOff: return "Hãy tắt đồng bộ giữa các máy trên máy này trước khi khôi phục dữ liệu."
+        case .syncData(let message): return message
         case .invalidCode: return "Mã kết nối không hợp lệ. Hãy sao chép lại cả ô."
         case .waiting: return "Hãy khôi phục bản sao lưu hoặc chọn bắt đầu mới trước khi đồng bộ."
         case .busy: return "Đang đồng bộ. Hãy thử lại sau."
@@ -38,6 +54,29 @@ enum SheetSyncError: LocalizedError {
 
 @MainActor @Observable final class SheetSync {
     static let shared = SheetSync()
+    typealias Transport = @MainActor (any Encodable) async throws -> Reply
+    let keys = SyncKeys()
+    @ObservationIgnored lazy var device = DeviceSync(sheet: self)
+    @ObservationIgnored private var transport: Transport?
+    @ObservationIgnored private var container: ModelContainer?
+
+    func ensureWritable() throws {
+        guard try !BackupStore.shared.captureBlocked else { throw SheetSyncError.busy }
+    }
+
+    func store() throws -> ModelContext {
+        if let container { return container.mainContext }
+        return try NoticeStore.container().mainContext
+    }
+
+    #if DEBUG
+    init(store: ModelContainer, transport: @escaping Transport) {
+        self.container = store
+        self.transport = transport
+        connection = SheetConnection(code: "https://script.google.com/macros/s/demo/exec#" + UUID().uuidString)
+        status = .idle
+    }
+    #endif
     enum Status: Equatable { case disconnected, idle, syncing, failed(String) }
 
     private(set) var status: Status = .disconnected
@@ -50,6 +89,7 @@ enum SheetSyncError: LocalizedError {
     @ObservationIgnored private var debounce: Task<Void, Never>?
     @ObservationIgnored private var session: URLSession?
     @ObservationIgnored private var pending = false
+    @ObservationIgnored private var lastPoll: ContinuousClock.Instant?
     @ObservationIgnored private var probing = false
     @ObservationIgnored private var demo = false
 
@@ -57,7 +97,7 @@ enum SheetSyncError: LocalizedError {
         #if DEBUG
         if let screen = DemoScreen.current {
             demo = true
-            if screen == .sheetOn {
+            if [DemoScreen.sheetOn, .syncOff, .syncOn, .syncJoin, .syncAgain, .syncFailed].contains(screen) {
                 status = .idle
                 spreadsheetName = "Quản lý tài chính"
                 lastSuccess = Date()
@@ -108,7 +148,7 @@ enum SheetSyncError: LocalizedError {
         guard !demo, let target = SheetConnection(code: code) else { throw SheetSyncError.invalidCode }
         guard session == nil, !BackupStore.shared.isWorking else { throw SheetSyncError.busy }
         guard !waitingForRestore else { throw SheetSyncError.waiting }
-        try await send(to: target)
+        try await send(to: target, connecting: true)
     }
 
     func startFresh() async throws {
@@ -120,10 +160,20 @@ enum SheetSyncError: LocalizedError {
         try await send(to: connection)
     }
 
+    func leaveSync() throws {
+        guard !demo, session == nil, !BackupStore.shared.isWorking,
+              try !BackupStore.shared.captureBlocked else { throw SheetSyncError.busy }
+        try device.forget(disconnecting: false)
+        debounce?.cancel()
+        status = .idle
+    }
+
     func disconnect() throws {
         guard !BackupStore.shared.isWorking, try !BackupStore.shared.captureBlocked else { throw SheetSyncError.busy }
+        guard session == nil else { throw SheetSyncError.busy }
         if !demo {
-            try SavedSheet.remove()
+            try device.forget(disconnecting: true)
+            if transport == nil { try SavedSheet.remove() }
             BackupStore.shared.resetHistory()
         }
         waitingID = nil
@@ -152,6 +202,22 @@ enum SheetSyncError: LocalizedError {
         try? await send(to: connection)
     }
 
+    func perform(_ operation: DeviceSync.Operation) async throws {
+        guard !demo, let connection else { throw SheetSyncError.notConnected }
+        guard !waitingForRestore else { throw SheetSyncError.waiting }
+        guard !BackupStore.shared.isWorking else { throw SheetSyncError.busy }
+        try await send(to: connection, operation: operation)
+    }
+
+    func poll() async {
+        guard !demo, session == nil, device.isOn, device.state != .joinAgain else { return }
+        // Multiple active iPad windows share one poll interval.
+        let now = ContinuousClock.Instant.now
+        if let lastPoll, lastPoll.duration(to: now) < .seconds(60) { return }
+        lastPoll = now
+        try? await perform(.poll)
+    }
+
     // Give Shortcuts a brief head start on the upload. Never wait for a network timeout.
     func syncAfterCapture() async {
         guard status != .disconnected else { return }
@@ -175,25 +241,31 @@ enum SheetSyncError: LocalizedError {
         if try context.fetchCount(FetchDescriptor<StoredNotice>()) > 0 ||
             context.fetchCount(FetchDescriptor<StoredGoldTrade>()) > 0 ||
             context.fetchCount(FetchDescriptor<StoredCredit>()) > 0 ||
+            context.fetchCount(FetchDescriptor<StoredCategory>()) > 0 ||
             context.fetchCount(FetchDescriptor<StoredBudget>()) > 0 ||
             context.fetchCount(FetchDescriptor<StoredCategoryRule>()) > 0 ||
             context.fetchCount(FetchDescriptor<StoredIgnoredGap>()) > 0 ||
             context.fetchCount(FetchDescriptor<StoredRecurring>()) > 0 ||
             context.fetchCount(FetchDescriptor<StoredSummaryPreference>()) > 0 { return true }
+        let today = LedgerFormat.vietnamCalendar.startOfDay(for: Date())
+        if try context.fetchCount(FetchDescriptor<DailyTotal>(predicate: #Predicate { $0.day < today })) > 0 {
+            return true
+        }
         let assets = try context.fetch(FetchDescriptor<StoredAsset>(sortBy: [SortDescriptor(\.sortOrder)]))
         guard !assets.isEmpty else { return false }
         // Wallet loading creates empty cards even on the very first launch.
         let seeds = AssetStore.initialCards()
         return assets.count != seeds.count || zip(assets, seeds).contains { asset, seed in
             asset.amount != 0 || asset.updatedAt != nil || asset.holdingsData != nil || asset.usesGoldTrades ||
-            asset.name != seed.name || asset.isAutomatic != seed.isAutomatic ||
+            asset.name != seed.name || asset.isAutomatic != seed.isAutomatic || asset.walletRole != seed.walletRole ||
             asset.sortOrder != seed.sortOrder || asset.colorIndex != seed.colorIndex
         }
     }
 
-    private func send(to target: SheetConnection, probeOnly: Bool = false) async throws {
+    private func send(to target: SheetConnection, probeOnly: Bool = false, connecting: Bool = false,
+                      operation: DeviceSync.Operation = .sync) async throws {
         guard session == nil, !waitingForRestore, try !BackupStore.shared.captureBlocked else { throw SheetSyncError.busy }
-        if !probeOnly { debounce?.cancel() }
+        if case .sync = operation, !probeOnly { debounce?.cancel() }
         let client = makeClient()
         session = client
         status = .syncing
@@ -205,69 +277,132 @@ enum SheetSyncError: LocalizedError {
                 Task { await self.sync() }
             }
         }
-
-        do {
-            let context = try NoticeStore.container().mainContext
-            let code = target.url.absoluteString + "#" + target.token
-            let sameConnection = connection?.url == target.url && connection?.token == target.token
-            // Ask before the first write, even if a few notices arrived before connecting.
-            if try !RestoreFiles.allowsSheet(target.url) {
-                probing = true
-                defer { probing = false }
-                let probe = BackupRequest(action: "list", token: target.token)
-                let result = try await post(probe, to: target.url, using: client)
-                guard status == .syncing, try !BackupStore.shared.captureBlocked else { throw SheetSyncError.busy }
-                guard result.ok else { throw SheetSyncError.refused(result.code) }
-                guard (result.version ?? 0) >= 3, let copies = result.copies,
-                      let hasBackups = result.hasBackups, let hasData = result.hasData else { throw SheetSyncError.outdated }
-                if SheetRestore.shouldWait(hasBackups: copies.hasEntries || hasBackups, hasData: hasData) {
-                    let id = UUID()
-                    let name = result.spreadsheetName ?? "Google Sheet"
-                    try SavedSheet(code: code, name: name, date: nil, waitingID: id).save()
-                    BackupStore.shared.resetHistory()
-                    waitingID = id
-                    connection = target
-                    spreadsheetName = name
-                    lastSuccess = nil
-                    status = .idle
-                    return
+        let code = target.url.absoluteString + "#" + target.token
+        let same = connection?.url == target.url && connection?.token == target.token
+        func remember(_ name: String, date: Date?, waiting: UUID? = nil) throws {
+            if transport == nil {
+                try SavedSheet(code: code, name: name, date: date, waitingID: waiting).save()
+                if !same { BackupStore.shared.resetHistory() }
+            }
+            connection = target
+            spreadsheetName = name
+            lastSuccess = date
+            waitingID = waiting
+            status = .idle
+        }
+        let request: Transport = { [self] payload in
+            try Task.checkCancellation()
+            try ensureWritable()
+            let body: any Encodable
+            if var command = payload as? SyncRequest {
+                command.token = target.token
+                body = command
+            } else { body = payload }
+            let reply: Reply
+            if let transport { reply = try await transport(body) }
+            else { reply = try await post(body, to: target.url, using: client) }
+            try Task.checkCancellation()
+            try ensureWritable()
+            if !reply.ok {
+                switch reply.code {
+                case "syncOn": throw SheetSyncError.syncOn
+                case "epoch": throw SheetSyncError.epoch
+                case "stale": throw SheetSyncError.stale
+                case "syncLayout": throw SheetSyncError.syncLayout
+                case "syncFull": throw SheetSyncError.syncFull
+                case "data" where (reply.version ?? 0) < 4 && payload is SyncRequest: throw SheetSyncError.outdated
+                default: throw SheetSyncError.refused(reply.code)
                 }
-                try RestoreFiles.allowSheet(target.url)
+            }
+            let minimum = payload is SyncRequest || payload is VisibleWrite ? 4 : 3
+            guard (reply.version ?? 0) >= minimum else { throw SheetSyncError.outdated }
+            return reply
+        }
+        do {
+            let context = try store()
+            let stored = try StoredSyncState.read(in: context)
+            let active = stored?.epoch != nil || stored?.starting != nil
+            if active && !same { throw SheetSyncError.disconnectFirst }
+            var ordinary = false
+            if case .sync = operation { ordinary = true }
+            if case .poll = operation, !active { status = .idle; return }
+            if !active && (ordinary || probeOnly) {
+                let known = transport == nil ? try RestoreFiles.allowsSheet(target.url) : !connecting
+                if !known || connecting || stored?.history == true {
+                    probing = true
+                    defer { probing = false }
+                    let result: Reply
+                    do { result = try await request(SyncRequest(action: "syncInfo")) }
+                    catch SheetSyncError.outdated {
+                        result = try await request(BackupRequest(action: "list", token: target.token))
+                        guard result.copies != nil else { throw SheetSyncError.outdated }
+                    }
+                    let name = result.spreadsheetName ?? "Google Sheet"
+                    let version = result.version ?? 0
+                    let history = result.sync != nil
+                    guard let backups = result.hasBackups, let data = result.hasData else { throw SheetSyncError.response }
+                    if history {
+                        try remember(name, date: same ? lastSuccess : nil)
+                        try device.discovered(version: version, history: true, in: context)
+                        if result.sync?.damaged == true { throw SheetSyncError.syncLayout }
+                        if !connecting { throw SheetSyncError.syncOn }
+                        return
+                    }
+                    if !known && SheetRestore.shouldWait(hasBackups: backups || result.copies?.hasEntries == true,
+                                                         hasData: data) {
+                        try remember(name, date: nil, waiting: UUID())
+                        try device.discovered(version: version, history: false, in: context)
+                        return
+                    }
+                    if !known && transport == nil { try RestoreFiles.allowSheet(target.url) }
+                    if same { try device.discovered(version: version, history: false, in: context) }
+                }
             }
             if probeOnly {
                 status = .idle
                 return
             }
-            let payload = try snapshot(in: context, token: target.token)
-            let reply = try await post(payload, to: target.url, using: client)
-            guard reply.ok else { throw SheetSyncError.refused(reply.code) }
-            guard (reply.version ?? 0) >= 3 else { throw SheetSyncError.outdated }
+            let reply: Reply
+            if active || !ordinary {
+                let result = try await device.run(operation, in: context, token: target.token, send: request)
+                if !active && device.isOn && transport == nil { try RestoreFiles.allowSheet(target.url) }
+                guard let result else { status = .idle; return }
+                reply = result
+            } else {
+                reply = try await request(Self.snapshot(in: context, token: target.token))
+            }
             guard let name = reply.spreadsheetName else { throw SheetSyncError.response }
-            guard status == .syncing, try !BackupStore.shared.captureBlocked else { throw SheetSyncError.network }
-            let date = Date()
-            try SavedSheet(code: code, name: name, date: date).save()
-            if !sameConnection { BackupStore.shared.resetHistory() }
-            connection = target
-            spreadsheetName = name
-            lastSuccess = date
-            status = .idle
-            if UIApplication.shared.applicationState == .active {
+            try remember(name, date: Date())
+            if !active && ordinary {
+                try device.discovered(version: reply.version ?? 0, history: false, in: context)
+            }
+            if transport == nil && UIApplication.shared.applicationState == .active {
                 Task { await BackupStore.shared.backUpIfNeeded() }
             }
+        } catch is CancellationError {
+            status = connection == nil ? .disconnected : .idle
+            device.reload()
+            throw SheetSyncError.network
         } catch {
-            let failure = error as? SheetSyncError ?? .localData
-            if status == .syncing {
-                status = connection == nil ? .disconnected : .failed(failure.localizedDescription)
+            let failure: SheetSyncError
+            if let error = error as? SheetSyncError { failure = error }
+            else if let error = error as? SyncError { failure = .syncData(error.localizedDescription) }
+            else { failure = .localData }
+            status = connection == nil ? .disconnected : .failed(failure.localizedDescription)
+            if let context = try? store(), connection != nil, same || connection?.url == target.url {
+                device.failed(failure, in: context)
+                if case .unsaved = failure, transport == nil { schedule() }
             }
             throw failure
         }
     }
 
-    private func snapshot(in context: ModelContext, token: String) throws -> SheetPayload {
+    static func snapshot(in context: ModelContext, token: String, complete: Bool = false) throws -> SheetPayload {
         let records = try context.fetch(FetchDescriptor<StoredNotice>(sortBy: [SortDescriptor(\.receivedAt)]))
         let assets = try AssetStore.sheetAssets(in: context)
         let credits = try CreditStore.sheetCredits(in: context)
-        let gold = try GoldTradeStore.sheetGold(in: context)
+        var gold = try GoldTradeStore.sheetGold(in: context)
+        if complete && gold == nil { gold = try SheetGold(trades: [], prices: [:], deletedIDs: []) }
         // Keep sending every deletion, including when switching spreadsheets.
         let deleted = try context.fetch(FetchDescriptor<PendingSheetDeletion>()).map(\.syncID)
         let rows = records.map { record in
@@ -302,13 +437,19 @@ enum SheetSyncError: LocalizedError {
         let hasBackups: Bool?
         let hasData: Bool?
         let chunk: String?
+        let sync: SyncInfo?
+        let head: Int?
+        let more: Bool?
+        let rows: [PulledRow]?
     }
 
     var backupConnection: SheetConnection? { demo ? nil : connection }
 
     // A manual backup can be the first write from this store.
     func prepareBackup(on target: SheetConnection) async throws {
+        if device.historyFound && !device.isOn { throw SheetSyncError.syncOn }
         guard !waitingForRestore else { throw SheetSyncError.waiting }
+        if device.isOn { return }
         if try !RestoreFiles.allowsSheet(target.url) {
             try await send(to: target, probeOnly: true)
             guard !waitingForRestore else { throw SheetSyncError.waiting }
@@ -317,6 +458,7 @@ enum SheetSyncError: LocalizedError {
 
     func backup(_ request: BackupRequest, on target: SheetConnection) async throws -> Reply {
         if request.action == "save" {
+            if device.historyFound && !device.isOn { throw SheetSyncError.syncOn }
             guard !waitingForRestore else { throw SheetSyncError.waiting }
             guard !probing else { throw SheetSyncError.busy }
         }
@@ -343,7 +485,7 @@ enum SheetSyncError: LocalizedError {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(payload)
-        let limit = 128 * 1024
+        let limit = (payload as? SyncRequest)?.action == "syncPull" ? 2 * 1024 * 1024 : 128 * 1024
         do {
             let (bytes, reply) = try await client.bytes(for: request, delegate: SheetRedirect())
             defer { bytes.task.cancel() }

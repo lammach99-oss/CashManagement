@@ -205,6 +205,7 @@ enum BackupError: LocalizedError {
     // Called synchronously by the confirmation button, before creating the download task.
     func startRestore(_ source: Source, password: String) throws -> Task<Void, Error> {
         let context = try NoticeStore.container().mainContext
+        try RestoreFiles.requireSyncOff(in: context)
         try begin()
         restoreState = .preparing
         return Task { @MainActor in
@@ -250,6 +251,7 @@ enum BackupError: LocalizedError {
     }
 
     func stagePreviousData() throws {
+        try RestoreFiles.requireSyncOff(in: NoticeStore.container().mainContext)
         try begin()
         defer { isWorking = false }
         do {

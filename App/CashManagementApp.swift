@@ -50,6 +50,13 @@ private struct StoreRoot: View {
                             await Reminders.shared.requestPermissionIfNeeded(onStart: true)
                         }
                     }
+                    .task(id: scenePhase == .active && DeviceSync.shared.isOn) {
+                        guard scenePhase == .active, DeviceSync.shared.isOn, !BackupEnvironment.demo else { return }
+                        while !Task.isCancelled {
+                            do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                            await SheetSync.shared.poll()
+                        }
+                    }
                     .task(id: scenePhase) {
                         if scenePhase == .active {
                             await AfterSave.opened(in: container.mainContext)
@@ -198,7 +205,7 @@ private struct DemoScreenPresenter: ViewModifier {
         guard !didApply, let screen = DemoScreen.current else { return }
         didApply = true
         switch screen {
-        case .recurring, .categoryRules:
+        case .recurring, .categoryRules, .syncOff, .syncOn, .syncJoin, .syncAgain, .syncFailed:
             showDemoSettings = true
         case .recurringForm:
             showDemoRecurringForm = true

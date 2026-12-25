@@ -81,7 +81,7 @@ file_prefix=""
 launch() {
     local result pid
     : > "$PWD/app-errors.txt"
-    result=$(xcrun simctl launch --terminate-running-process --stderr="$PWD/app-errors.txt" "$target_udid" "$bundle" \
+    result=$(SIMCTL_CHILD_SYNC_SOURCES="$PWD/GoogleSheet" xcrun simctl launch --terminate-running-process --stderr="$PWD/app-errors.txt" "$target_udid" "$bundle" \
         -AppleLanguages "(vi)" -AppleLocale vi_VN -demoScreen "$1" ${2:+"$2"})
     pid=${result##* }
     # Slow machines need longer to start; a picture taken too early is blank.
@@ -131,6 +131,7 @@ xcrun simctl ui "$udid" appearance light
 xcrun simctl ui "$udid" content_size large
 launch list || exit 1
 launch migrate || failed=1
+launch syncCheck || failed=1
 for screen in budgets budgetForm netWorth recurring recurringForm waiting categoryRule categoryRules missingNotice move categoryFilter wallet entry walletEmpty manyAssets cardOpen cardOpenGold goldEntry coinEntry goldHistory goldRing list detail review duplicate empty guide migrate report reportQuarter reportYear sheetOff sheetOn quickEntry quickCalc quickReview entrySaved detailManual reportCategory goldTrades goldTradeForm creditDebts creditLent creditForm creditDetail creditPay installment creditEmpty settings backup backupRestore lock walletHidden transactionsHidden creditHidden; do capture "$screen" light; done
 for screen in walletEmpty manyAssets list detail report goldTrades creditDetail; do capture "$screen" light -demoEnd; done
 xcrun simctl ui "$udid" appearance dark

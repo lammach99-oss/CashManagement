@@ -186,7 +186,7 @@ enum FeatureDemo {
         else { fatalError("Skipping a month added a row or left the month open") }
     }
 
-    private static func seedGap(in context: ModelContext) throws {
+    static func seedGap(in context: ModelContext) throws {
         let now = Date()
         let first = BankNotice(source: .techcombank, title: "+ VND 500,000", subtitle: "",
                                body: "TK: 0000\nSố dư: VND 3,000,000\nQuỹ đi chơi",
@@ -256,6 +256,9 @@ enum FeatureDemo {
     static func populate(_ screen: DemoScreen, in context: ModelContext) throws -> Bool {
         let calendar = LedgerFormat.calendar, now = Date()
         switch screen {
+        case .syncCheck:
+            Task { await SyncCheck.run() }
+            return true
         case .migrate:
             do { try checkMigration() } catch { fatalError("1.5 migration checks failed: \(error)") }
             return false
