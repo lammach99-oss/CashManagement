@@ -71,7 +71,7 @@ enum MissingNoticeStore {
     static func ignore(_ gap: MissingNotice, in context: ModelContext) throws {
         guard try gaps(in: context).contains(gap) else { return }
         context.insert(StoredIgnoredGap(gap.id))
-        try EntryStore.commit(in: context)
+        try AfterSave.commit(in: context)
     }
 
     @discardableResult
@@ -96,7 +96,7 @@ enum MissingNoticeStore {
             // Identical timestamps have no interior date for CashCore to find.
             context.insert(StoredIgnoredGap(gap.id, entryID: row.syncID))
         }
-        try EntryStore.commit(in: context)
+        try AfterSave.commit(in: context)
         return row.persistentModelID
     }
 }

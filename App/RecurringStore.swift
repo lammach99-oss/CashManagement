@@ -120,14 +120,14 @@ enum RecurringStore {
         row.everyMonths = draft.everyMonths
         row.startKey = start
         row.endKey = end
-        try EntryStore.commit(in: context)
+        try AfterSave.commit(in: context)
         Task { await Reminders.shared.requestPermissionIfNeeded() }
         return row.key
     }
 
     static func delete(id: String, in context: ModelContext) throws {
         context.delete(try find(id, in: context))
-        try EntryStore.commit(in: context)
+        try AfterSave.commit(in: context)
     }
 
     static func deletingCard(_ card: CardChoice, in context: ModelContext) throws {
@@ -183,6 +183,6 @@ enum RecurringStore {
     static func skip(_ id: RecurringID, in context: ModelContext) throws {
         let (row, _) = try open(id, in: context)
         row.handled.append(id.dayKey)
-        try EntryStore.commit(in: context)
+        try AfterSave.commit(in: context)
     }
 }

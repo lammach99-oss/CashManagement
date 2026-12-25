@@ -107,14 +107,14 @@ enum CategoryRuleStore {
                 row.categoryName = suggestion.target.name
             }
         }
-        try EntryStore.commit(in: context)
+        try AfterSave.commit(in: context)
     }
 
     static func delete(id: String, in context: ModelContext) throws {
         let query = FetchDescriptor<StoredCategoryRule>(predicate: #Predicate { $0.key == id })
         guard let rule = try context.fetch(query).first else { throw EntryError.unavailable }
         context.delete(rule)
-        try EntryStore.commit(in: context)
+        try AfterSave.commit(in: context)
     }
 
     static func deletingCategory(_ id: String, in context: ModelContext) throws {

@@ -3,6 +3,9 @@ import Foundation
 public enum ReminderRoute: Codable, Equatable {
     case credit(String)
     case signature
+    case recurring(String, day: Int)
+    case report(month: Int)
+    case budgets
 }
 
 public struct ReminderAlert: Equatable {

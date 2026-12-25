@@ -225,7 +225,7 @@ enum FeatureDemo {
                 let totals = CreditTotals(debts: 12_000_000, lent: 2_000_000, assets: assets)
                 context.insert(DailyTotal(day: date, totals: totals))
             }
-            try NoticeStore.save(context)
+            try AfterSave.saveOnly(context)
         default: return false
         }
         return true

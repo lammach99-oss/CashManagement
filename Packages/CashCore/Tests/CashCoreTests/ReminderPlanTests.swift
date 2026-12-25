@@ -56,7 +56,7 @@ final class ReminderPlanTests: XCTestCase {
         XCTAssertEqual(plan.keep, [credit])
         XCTAssertEqual(plan.add, [updated])
         XCTAssertEqual(plan.remove, [previous.identifier])
-        for route in [credit.route, updated.route] {
+        for route in [credit.route, updated.route, .recurring("a", day: 20260105), .report(month: 20260101), .budgets] {
             let payload = try JSONEncoder().encode(route)
             XCTAssertEqual(try JSONDecoder().decode(ReminderRoute.self, from: payload), route)
         }

@@ -19,7 +19,7 @@ enum MonthlySummary {
         let preference = try context.fetch(FetchDescriptor<StoredSummaryPreference>()).first ?? StoredSummaryPreference()
         if preference.modelContext == nil { context.insert(preference) }
         preference.enabled = enabled
-        try EntryStore.commit(in: context)
+        try AfterSave.commit(in: context)
         if enabled { Task { await Reminders.shared.requestPermissionIfNeeded() } }
     }
 }

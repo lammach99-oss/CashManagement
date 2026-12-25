@@ -89,10 +89,7 @@ enum BudgetStore {
         } else {
             budget.nearLimits.append(warning.state.limit)
         }
-        do { try NoticeStore.save(context) } catch {
-            context.rollback()
-            throw error
-        }
+        try AfterSave.saveOnly(context)
     }
 
     static func set(limit: Int64, categoryID: String?, in context: ModelContext) throws {
@@ -102,7 +99,7 @@ enum BudgetStore {
         let budget = budgets.first { $0.categoryID == categoryID } ?? StoredBudget(categoryID: categoryID)
         if budget.modelContext == nil { context.insert(budget) }
         budget.limit = limit
-        try EntryStore.commit(in: context)
+        try AfterSave.commit(in: context)
         Task { await Reminders.shared.requestPermissionIfNeeded() }
     }
 
@@ -110,6 +107,6 @@ enum BudgetStore {
         for budget in try context.fetch(FetchDescriptor<StoredBudget>()) where budget.categoryID == categoryID {
             context.delete(budget)
         }
-        try EntryStore.commit(in: context)
+        try AfterSave.commit(in: context)
     }
 }

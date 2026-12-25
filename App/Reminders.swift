@@ -18,14 +18,6 @@ private enum RecurringAction {
     }
 }
 
-// CashCore's only keyed route is .credit. Actual credit keys are UUIDs, so reserve
-// namespaced keys for the extra destinations without changing the planner's wire format.
-private extension ReminderRoute {
-    static func recurring(_ id: RecurringID) -> Self { .credit("recurring.\(id.key).\(id.dayKey)") }
-    static func report(_ month: Int) -> Self { .credit("report.\(month)") }
-    static var budgets: Self { .credit("budgets") }
-}
-
 // UNUserNotificationCenter holds its delegate weakly. Install this before the first scene opens.
 final class ReminderDelegate: NSObject, UNUserNotificationCenterDelegate {
     static let shared = ReminderDelegate()
@@ -76,11 +68,9 @@ final class Reminders {
 
     fileprivate func handle(_ route: ReminderRoute, action: String) async {
         switch route {
-        case .credit(let key) where key.hasPrefix("recurring."):
-            let parts = key.split(separator: ".")
-            guard parts.count == 3, let day = Int(parts[2]),
-                  let context = try? NoticeStore.container().mainContext else { return }
-            let id = RecurringID(key: String(parts[1]), dayKey: day)
+        case .recurring(let key, let day):
+            guard let context = try? NoticeStore.container().mainContext else { return }
+            let id = RecurringID(key: key, dayKey: day)
             guard let due = try? RecurringStore.occurrence(id, in: context) else { return }
             switch action {
             case RecurringAction.skip:
@@ -98,11 +88,10 @@ final class Reminders {
             default: return
             }
             await refresh()
-        case .credit(let key) where key.hasPrefix("report."):
-            guard action == UNNotificationDefaultActionIdentifier,
-                  let month = Int(key.dropFirst("report.".count)) else { return }
+        case .report(let month):
+            guard action == UNNotificationDefaultActionIdentifier else { return }
             openedReportMonth = Credit.date(forDay: month, calendar: LedgerFormat.calendar)
-        case .credit("budgets"):
+        case .budgets:
             if action == UNNotificationDefaultActionIdentifier { openedBudgets = true }
         case .credit(let key):
             guard action == UNNotificationDefaultActionIdentifier else { return }
@@ -274,7 +263,7 @@ private struct ReminderSources {
             let key = Credit.dayKey(month, calendar: calendar)
             return ReminderAlert(key: "summary.\(key)", subject: "summary", fireDate: fire,
                                  title: "Báo cáo tháng đã sẵn sàng",
-                                 body: "Mở Sổ giao dịch để xem thu chi tháng vừa qua.", route: .report(key))
+                                 body: "Mở Sổ giao dịch để xem thu chi tháng vừa qua.", route: .report(month: key))
         }
     }
 
@@ -285,7 +274,7 @@ private struct ReminderSources {
         let title = notificationName(row.content, fallback: "Giao dịch định kỳ")
         return ReminderAlert(key: "\(subject).\(id.dayKey).\(reminder.daysLeft)", subject: subject,
                              fireDate: reminder.fireDate, title: title, body: "Kỳ ngày \(due) đang chờ ghi.",
-                             route: .recurring(id), actionSet: RecurringAction.category)
+                             route: .recurring(id.key, day: id.dayKey), actionSet: RecurringAction.category)
     }
 
     private func signature() -> [ReminderAlert] {
@@ -323,10 +312,9 @@ private struct ReminderSources {
         default: suffix = "\(action) sau \(reminder.daysLeft) ngày"
         }
         let due = LedgerFormat.dayMonth(reminder.due, calendar: calendar)
-        let name = notificationName(credit.name, fallback: "Khoản tín dụng")
         let subject = "credit.\(credit.reminderID)"
         return ReminderAlert(key: "\(subject).\(Int64(reminder.fireDate.timeIntervalSince1970))",
-                             subject: subject, fireDate: reminder.fireDate, title: "\(name) \(suffix)",
+                             subject: subject, fireDate: reminder.fireDate, title: "\(credit.name) \(suffix)",
                              body: "Hạn trả \(due). Mở Sổ giao dịch để xem số cần trả.",
                              route: .credit(credit.reminderID))
     }
