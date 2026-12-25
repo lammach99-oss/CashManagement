@@ -199,7 +199,7 @@ struct TransactionsView: View {
             .searchable(
                 text: $query.text,
                 isPresented: $isSearchPresented,
-                placement: .navigationBarDrawer(displayMode: .automatic),
+                placement: .navigationBarDrawer(displayMode: dynamicTypeSize.isAccessibilitySize ? .always : .automatic),
                 prompt: LedgerFormat.hidesAmounts ? "Tìm nội dung" : "Tìm nội dung hoặc số tiền"
             )
         }
