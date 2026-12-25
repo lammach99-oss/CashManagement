@@ -445,6 +445,12 @@ enum SheetSyncError: LocalizedError {
 
     var backupConnection: SheetConnection? { demo ? nil : connection }
 
+    /// What the setup tab of the spreadsheet shows. It gives access to the spreadsheet: never display or log it.
+    var connectionCode: String? {
+        guard !demo, !waitingForRestore, let connection else { return nil }
+        return connection.url.absoluteString + "#" + connection.token
+    }
+
     // A manual backup can be the first write from this store.
     func prepareBackup(on target: SheetConnection) async throws {
         if device.historyFound && !device.isOn { throw SheetSyncError.syncOn }

@@ -134,6 +134,12 @@ final class DeviceSync {
     func syncNow() async throws { try await sheet.perform(.sync) }
     func leave() throws { try sheet.leaveSync() }
 
+    func dismissGoldMessage() {
+        goldMessage = nil
+        guard let context = try? sheet.store(), let stored = try? StoredSyncState.read(in: context) else { return }
+        try? save(context) { stored.goldMessage = nil }
+    }
+
     private func display(_ stored: StoredSyncState?) {
         isOn = stored?.epoch != nil || stored?.starting != nil
         historyFound = stored?.history == true
