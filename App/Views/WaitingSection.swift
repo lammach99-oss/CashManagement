@@ -5,10 +5,6 @@ import SwiftUI
 struct WaitingSection: View {
     @Environment(\.modelContext) private var context
 
-    @State private var items: [RecurringOccurrence] = []
-    @State private var categoryNames: [String: String] = [:]
-    @State private var loadedRevision: Int?
-    @State private var referenceNow = Date()
     @State private var recordingOccurrence: RecurringOccurrence?
     @State private var pendingRecordOccurrence: RecurringOccurrence?
     @State private var pendingWarnings: [EntryWarning] = []
@@ -26,32 +22,18 @@ struct WaitingSection: View {
     }
 
     var body: some View {
-        // An empty section has no row to run onAppear, so it follows the refresh signal here.
-        let revision = AfterSave.revision
-        let activeItems: [RecurringOccurrence]
-        let loadError: String?
-        if loadedRevision == revision {
-            activeItems = items
-            loadError = nil
-        } else {
-            do {
-                activeItems = try RecurringStore.waiting(in: context)
-                loadError = nil
-            } catch {
-                activeItems = items
-                loadError = error.localizedDescription
-            }
-        }
-        let activeCategoryNames = loadedRevision == revision ? categoryNames : loadCategoryNames()
-        let shouldShow = !activeItems.isEmpty
-            || loadError != nil
+        // An empty section has no row to run onAppear, so it reads the few entries here.
+        let _ = AfterSave.revision
+        let waiting = loadWaiting()
+        let shouldShow = !waiting.items.isEmpty
+            || waiting.error != nil
             || errorMessage != nil
             || recordingOccurrence != nil
             || showingWarningsConfirm
 
         if shouldShow {
             Section {
-                if let loadError, activeItems.isEmpty {
+                if let loadError = waiting.error {
                     Text(verbatim: loadError)
                         .font(AppFont.label)
                         .foregroundStyle(LedgerColors.moneyOut)
@@ -61,11 +43,11 @@ struct WaitingSection: View {
                         .listRowBackground(LedgerColors.canvas)
                 }
 
-                ForEach(activeItems) { occurrence in
+                ForEach(waiting.items) { occurrence in
                     WaitingOccurrenceRow(
                         occurrence: occurrence,
-                        categoryName: occurrence.entry.categoryID.flatMap { activeCategoryNames[$0] },
-                        referenceNow: referenceNow,
+                        categoryName: occurrence.entry.categoryID.flatMap { waiting.categoryNames[$0] },
+                        referenceNow: Date(),
                         onRecord: { handleRecordTapped(occurrence) },
                         onSkip: { handleSkipTapped(occurrence) }
                     )
@@ -85,7 +67,6 @@ struct WaitingSection: View {
             .font(AppFont.sectionHeading)
             .foregroundStyle(.primary)
             .textCase(nil)
-            .onLedgerRefresh { reload() }
             .sheet(item: $recordingOccurrence) { occurrence in
                 RecordOccurrenceSheet(occurrence: occurrence)
             }
@@ -104,7 +85,7 @@ struct WaitingSection: View {
                     pendingRecordOccurrence = nil
                 }
             } message: {
-                Text(CreditFormat.warningMessage(pendingWarnings, now: referenceNow))
+                Text(CreditFormat.warningMessage(pendingWarnings, now: Date()))
             }
             .alert("Lỗi dữ liệu", isPresented: hasError) {
                 Button("Đóng", role: .cancel) {}
@@ -115,14 +96,12 @@ struct WaitingSection: View {
     }
 
     @MainActor
-    private func reload() {
-        referenceNow = Date()
+    private func loadWaiting() -> (items: [RecurringOccurrence], categoryNames: [String: String], error: String?) {
         do {
-            items = try RecurringStore.waiting(in: context)
-            categoryNames = loadCategoryNames()
-            loadedRevision = AfterSave.revision
+            let items = try RecurringStore.waiting(in: context)
+            return (items, items.isEmpty ? [:] : loadCategoryNames(), nil)
         } catch {
-            errorMessage = error.localizedDescription
+            return ([], [:], error.localizedDescription)
         }
     }
 

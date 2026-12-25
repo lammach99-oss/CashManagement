@@ -56,12 +56,9 @@ struct ReportView: View {
         let dataEarliestStart = oldestDate.map {
             min(Report.start(of: period, containing: $0, calendar: calendar), currentStart)
         } ?? currentStart
-        let earliestStart: Date
-        if period == .month, let routedMonth {
-            earliestStart = min(dataEarliestStart, Report.start(of: .month, containing: routedMonth, calendar: calendar))
-        } else {
-            earliestStart = dataEarliestStart
-        }
+        let earliestStart = routedMonth.map {
+            min(dataEarliestStart, Report.start(of: .month, containing: $0, calendar: calendar))
+        } ?? dataEarliestStart
         let effectiveStart = resolvedStart(
             earliestStart: earliestStart,
             currentStart: currentStart,
