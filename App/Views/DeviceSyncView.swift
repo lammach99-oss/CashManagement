@@ -109,8 +109,8 @@ struct DeviceSyncView: View {
 
     private var syncListContent: some View {
         List {
-            if let goldMessage = deviceSync.goldMessage, !goldMessage.isEmpty {
-                goldMessageSection(goldMessage)
+            if let message = deviceSync.message, !message.isEmpty {
+                messageSection(message)
             }
 
             stateContent
@@ -290,9 +290,9 @@ struct DeviceSyncView: View {
         }
     }
 
-    // MARK: - Gold Warning
+    // MARK: - Merge Message
 
-    private func goldMessageSection(_ message: String) -> some View {
+    private func messageSection(_ message: String) -> some View {
         Section {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 10) {
@@ -310,7 +310,7 @@ struct DeviceSyncView: View {
                 .accessibilityElement(children: .combine)
 
                 Button {
-                    deviceSync.dismissGoldMessage()
+                    deviceSync.dismissMessage()
                 } label: {
                     Text("Đã hiểu")
                         .font(AppFont.strong)
