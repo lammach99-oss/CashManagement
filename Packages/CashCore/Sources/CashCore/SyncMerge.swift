@@ -1,0 +1,180 @@
+import Foundation
+
+public struct SyncMerge: Sendable {
+    public let apply: [SyncChange]
+    /// Sheet state at the pull cursor. Advance only by batches the Sheet accepts.
+    public let base: [SyncRecord]
+    public let upload: [SyncChange]
+    public let needsRebuild: Bool
+
+    /// Local and base are complete snapshots. Remote contains only changes after the cursor.
+    public init(base: [SyncRecord], local: [SyncRecord], remote: [SyncChange]) throws {
+        try self.init(base: base, local: local, remote: remote, joining: false)
+    }
+
+    /// Remote must be the complete pull from cursor zero.
+    public static func join(local: [SyncRecord], remote: [SyncChange]) throws -> Self {
+        try Self(base: [], local: local, remote: remote, joining: true)
+    }
+
+    private init(base: [SyncRecord], local: [SyncRecord], remote: [SyncChange], joining: Bool) throws {
+        let old = try Self.index(base)
+        let here = try Self.index(local)
+        var sheet = old
+        var changed = Set<SyncKey>()
+        for change in remote {
+            try change.key.validate()
+            guard changed.insert(change.key).inserted else { throw SyncError.duplicate(change.key) }
+            sheet[change.key] = change.record
+        }
+
+        var apply: [SyncChange] = []
+        var upload: [SyncChange] = []
+        var localNotices = false
+        var remoteNotices = false
+        let keys = Set(old.keys).union(here.keys).union(changed)
+        for key in keys where key.kind.isKnown {
+            let before = old[key]
+            let there = sheet[key]
+            var current = here[key]
+            var relink = false
+            // A missing target materializes as nil. Preserve the ID unless this
+            // device actually had the target and could have detached it.
+            for (name, kind) in key.kind.links {
+                guard case .string(let id)? = before?.fields[name], current != nil,
+                      current?.fields[name] == nil || current?.fields[name] == .null else { continue }
+                let target = SyncKey(kind: kind, id: id)
+                if old[target] == nil {
+                    current?.fields[name] = .string(id)
+                    if sheet[target] != nil || here[target] != nil { relink = true }
+                }
+            }
+
+            if !relink && current == before && there == before { continue }
+            let result: SyncRecord?
+            if joining {
+                result = there
+            } else {
+                if key.kind == .notice {
+                    if !Self.sameContent(current, before) { localNotices = true }
+                    if !Self.sameContent(there, before) { remoteNotices = true }
+                }
+                result = try Self.resolve(key, base: before, local: current, sheet: there,
+                                          deleted: changed.contains(key) && there == nil)
+            }
+            let change = result.map(SyncChange.upsert) ?? .delete(key)
+            if relink || !Self.sameContent(current, result) { apply.append(change) }
+            if result != there { upload.append(change) }
+        }
+        self.apply = apply.sorted(by: SyncChange.precedes)
+        self.base = sheet.values.sorted { $0.key.precedes($1.key) }
+        self.upload = upload.sorted(by: SyncChange.precedes)
+        needsRebuild = localNotices && remoteNotices
+    }
+
+    // Compared only within one key. An older device cannot materialize newer fields.
+    private static func sameContent(_ a: SyncRecord?, _ b: SyncRecord?) -> Bool {
+        guard let a, let b else { return a == nil && b == nil }
+        return a.kind.groups.allSatisfy { group in
+            group.allSatisfy { a.fields[$0] == b.fields[$0] }
+        }
+    }
+
+    private static func index(_ rows: [SyncRecord]) throws -> [SyncKey: SyncRecord] {
+        var result: [SyncKey: SyncRecord] = [:]
+        for row in rows {
+            try row.key.validate()
+            guard result.updateValue(row, forKey: row.key) == nil else { throw SyncError.duplicate(row.key) }
+        }
+        return result
+    }
+
+    /// Nil remote means unchanged. A deletion must be explicit, even for a concurrent creation.
+    public static func record(base: SyncRecord?, local: SyncRecord?, remote: SyncChange?) throws -> SyncRecord? {
+        guard let key = base?.key ?? local?.key ?? remote?.key else { return nil }
+        try key.validate()
+        guard [base?.key, local?.key, remote?.key].allSatisfy({ $0 == nil || $0 == key }) else {
+            throw SyncError.invalidRecord
+        }
+        return try resolve(key, base: base, local: local, sheet: remote == nil ? base : remote?.record,
+                           deleted: remote != nil && remote?.record == nil)
+    }
+
+    private static func resolve(_ key: SyncKey, base: SyncRecord?, local: SyncRecord?,
+                                sheet: SyncRecord?, deleted: Bool) throws -> SyncRecord? {
+        guard key.kind.isKnown else { return sheet }
+        if key.kind == .day { return sheet ?? local }
+        if deleted || (base != nil && local == nil) { return nil }
+        guard let local, !sameContent(local, base) else { return sheet }
+        guard var merged = sheet else { return local }
+        let before = base?.fields ?? [:]
+        let here = local.fields
+        let there = merged.fields
+        // Start from the Sheet so a field this version cannot express is never overwritten.
+        for group in key.kind.groups where group.contains(where: { here[$0] != before[$0] }) {
+            for name in group { merged.fields[name] = here[name] }
+        }
+        if key.kind == .recurring {
+            let past = try handled(before["handled"])
+            let left = try handled(here["handled"])
+            let right = try handled(there["handled"])
+            let days = left.union(right).subtracting(past.subtracting(left.intersection(right)))
+            if days == right {
+                merged.fields["handled"] = there["handled"]
+            } else {
+                merged.fields["handled"] = .array(days.sorted().map(SyncValue.integer))
+            }
+        }
+        if key.kind == .credit, !sameContent(sheet, base),
+           let a = here["updatedAt"], let b = there["updatedAt"] {
+            guard let left = a.dateValue, let right = b.dateValue else { throw SyncError.invalidRecord }
+            merged.fields["updatedAt"] = left > right ? a : b
+        }
+        return merged
+    }
+
+    private static func handled(_ value: SyncValue?) throws -> Set<Int64> {
+        guard let value else { return [] }
+        guard case .array(let items) = value else { throw SyncError.invalidRecord }
+        return try Set(items.map { item -> Int64 in
+            guard case .integer(let day) = item else { throw SyncError.invalidRecord }
+            return day
+        })
+    }
+}
+
+private extension SyncKind {
+    var links: [String: Self] {
+        switch self {
+        case .notice: return ["card": .asset, "otherCard": .asset, "credit": .credit]
+        case .recurring: return ["asset": .asset, "credit": .credit]
+        default: return [:]
+        }
+    }
+
+    static let schema: [Self: [[String]]] = [
+        .category: [["name"], ["direction"]],
+        .asset: [["amount", "updatedAt", "holdingsData", "usesGoldTrades"], ["name"],
+                 ["colorIndex", "sortOrder"], ["isAutomatic"], ["walletRole"]],
+        .credit: [["typed", "typedAt"],
+                  ["dueDateKey", "dueDay", "statementDay", "settledStatement", "installment", "planData", "limit"],
+                  ["remindersOn", "reminderDays", "hour", "minute"], ["paymentsAreSpending", "spendingCategoryID"],
+                  ["updatedAt"], ["name"], ["note"], ["rawKind"], ["createdAt"], ["colorIndex"]],
+        .notice: [["receivedAt", "amount", "direction", "processed", "reviewReason", "isManual", "isHistoryOnly",
+                   "balance", "accountLast4", "arrivedAt", "repeatGroup", "countedByUser", "matchesEntry",
+                   "possibleDuplicate", "credit", "isDetachedCardEntry", "creditAt", "isCreditOpening",
+                   "transferKind", "card", "enteredAt", "coveredAt", "cardDelta", "otherCard", "otherEnteredAt", "joinID"],
+                  ["categoryID", "categoryName"], ["memo"],
+                  ["source", "title", "subtitle", "body", "templateVersion", "missingTemplate"]],
+        .rule: [["words"], ["source"], ["direction"], ["categoryID"]],
+        .budget: [["limit"], ["categoryID"]],
+        .recurring: [["content"], ["amount"], ["direction"], ["categoryID"], ["asset"], ["credit"],
+                     ["day"], ["everyMonths"], ["startKey"], ["endKey"], ["handled"]],
+        .gold: [["entryOrder"], ["isBuy"], ["code"], ["quantity"], ["pricePerChi"], ["date"], ["note"]],
+        .gap: [["key"], ["entryID"]],
+        .day: [["assets"], ["debts"], ["lent"], ["overpaid"]],
+        .summary: [["enabled"]]
+    ]
+
+    var groups: [[String]] { Self.schema[self] ?? [] }
+}
