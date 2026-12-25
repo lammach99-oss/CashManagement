@@ -130,6 +130,8 @@ struct NetWorthView: View {
         do {
             series = try NetWorth.load(range: selectedRange, in: context)
         } catch {
+            selectedDate = nil
+            series = NetWorthSeries([], range: selectedRange, today: Date(), calendar: LedgerFormat.vietnamCalendar)
             errorMessage = error.localizedDescription
         }
     }

@@ -2,6 +2,7 @@ import CashCore
 import Foundation
 import Observation
 import SwiftData
+import UIKit
 import UserNotifications
 
 private enum RecurringAction {
@@ -52,10 +53,11 @@ final class Reminders {
     var openedCredit: PersistentIdentifier?
     var openedReportMonth: Date?
     var openedBudgets = false
-    var openedRecurring: RecurringOccurrence?
+    var openedRecurring: [RecurringID] = []
 
     @ObservationIgnored private var worker: Task<Void, Never>?
     @ObservationIgnored private var pending = false
+    @ObservationIgnored private var unacknowledged: [BudgetSnapshot] = []
     @ObservationIgnored private var requesting = false
     @ObservationIgnored private var checkedStart = false
     private let center = UNUserNotificationCenter.current()
@@ -66,12 +68,31 @@ final class Reminders {
         }
     }
 
+    // Nested editors (e.g. inside BudgetsView) own their own sheet bindings.
+    // Release the notification callback immediately while they finish.
+    private func afterSheets(_ open: @escaping @MainActor () -> Void) {
+        Task { @MainActor in
+            while UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).contains(where: { scene in
+                scene.windows.contains {
+                    !$0.isHidden && $0.windowLevel == .normal && $0.rootViewController?.presentedViewController != nil
+                }
+            }) {
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            }
+            open()
+        }
+    }
+
     fileprivate func handle(_ route: ReminderRoute, action: String) async {
         switch route {
         case .recurring(let key, let day):
-            guard let context = try? NoticeStore.container().mainContext else { return }
             let id = RecurringID(key: key, dayKey: day)
-            guard let due = try? RecurringStore.occurrence(id, in: context) else { return }
+            if action == UNNotificationDefaultActionIdentifier {
+                afterSheets { self.openedRecurring.append(id) }
+                return
+            }
+            guard let context = try? NoticeStore.container().mainContext,
+                  let due = try? RecurringStore.occurrence(id, in: context) else { return }
             switch action {
             case RecurringAction.skip:
                 try? RecurringStore.skip(id, in: context)
@@ -79,20 +100,18 @@ final class Reminders {
                 // EntryStore rejects unconfirmed warnings before saving anything.
                 guard due.entry.amount != nil,
                       (try? RecurringStore.record(id, entry: due.entry, in: context)) != nil else {
-                    openedRecurring = due
+                    afterSheets { self.openedRecurring.append(id) }
                     return
                 }
-            case UNNotificationDefaultActionIdentifier:
-                openedRecurring = due
-                return
             default: return
             }
             await refresh()
         case .report(let month):
             guard action == UNNotificationDefaultActionIdentifier else { return }
-            openedReportMonth = Credit.date(forDay: month, calendar: LedgerFormat.calendar)
+            afterSheets { self.openedReportMonth = Credit.date(forDay: month, calendar: LedgerFormat.calendar) }
         case .budgets:
-            if action == UNNotificationDefaultActionIdentifier { openedBudgets = true }
+            guard action == UNNotificationDefaultActionIdentifier else { return }
+            afterSheets { self.openedBudgets = true }
         case .credit(let key):
             guard action == UNNotificationDefaultActionIdentifier else { return }
             let query = FetchDescriptor<StoredCredit>(predicate: #Predicate { $0.reminderID == key })
@@ -142,6 +161,15 @@ final class Reminders {
         await task.value
     }
 
+    private func acknowledge(_ warning: BudgetSnapshot) -> Bool {
+        do {
+            try BudgetStore.markSent(warning, in: NoticeStore.container().mainContext)
+            return true
+        } catch {
+            return false
+        }
+    }
+
     private func replaceRequests() async {
         signatureExpiration = Self.loadExpiration()
         let settings = await center.notificationSettings()
@@ -149,24 +177,36 @@ final class Reminders {
         let requests = await center.pendingNotificationRequests()
         // An immediate alert may still be in transit when a second refresh starts.
         let existing = requests.filter { $0.trigger != nil }.map(\.pendingReminder)
-        let capacity = 64 - requests.count + existing.filter(\.owned).count
+        let inTransit = requests.filter { $0.trigger == nil && !$0.pendingReminder.owned }
+        let capacity = 64 - inTransit.count - existing.filter { !$0.owned }.count
+        unacknowledged = unacknowledged.filter { !acknowledge($0) }
         let calendar = LedgerFormat.calendar
         var wanted: [ReminderAlert] = []
         var warnings: [String: BudgetSnapshot] = [:]
         if !isDenied && settings.authorizationStatus != .notDetermined {
             let sources = ReminderSources(now: Date(), calendar: calendar, expiration: signatureExpiration)
             guard let alerts = try? sources.alerts(warnings: &warnings) else { return }
-            wanted = alerts
+            wanted = alerts.filter { alert in
+                guard let warning = warnings[alert.identifier] else { return true }
+                return !unacknowledged.contains {
+                    $0.id == warning.id && $0.monthKey == warning.monthKey && $0.state.limit == warning.state.limit &&
+                    ($0.state.level == .over || $0.state.level == warning.state.level)
+                }
+            }
         }
         let plan = ReminderPlan(wanted: wanted, pending: existing, capacity: capacity)
         if !plan.remove.isEmpty { center.removePendingNotificationRequests(withIdentifiers: plan.remove) }
+        // If foreign requests left less headroom, refill any slots borrowed for immediate delivery.
+        var refill = false
+        defer { if refill { pending = true } }
         for alert in plan.add {
             if pending { return }
             if let date = alert.fireDate, date <= Date() { continue }
             do {
                 try await center.add(request(for: alert, calendar: calendar))
                 if let warning = warnings[alert.identifier] {
-                    try BudgetStore.markSent(warning, in: NoticeStore.container().mainContext)
+                    if !acknowledge(warning) { unacknowledged.append(warning) }
+                    if capacity < ReminderPlan.limit + warnings.count { refill = true }
                 }
             } catch { continue }
         }

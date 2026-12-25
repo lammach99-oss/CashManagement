@@ -237,10 +237,10 @@ struct ReportView: View {
             .navigationDestination(isPresented: $showingBudgets) {
                 BudgetsView()
             }
-            .sheet(isPresented: $showingSheetSync) {
+            .sheet(isPresented: $showingSheetSync, onDismiss: handleReminderRoutesIfNeeded) {
                 GoogleSheetView()
             }
-            .sheet(item: $budgetFormTarget) { target in
+            .sheet(item: $budgetFormTarget, onDismiss: handleReminderRoutesIfNeeded) { target in
                 BudgetFormSheet(target: target)
             }
             .alert("Lỗi dữ liệu", isPresented: hasError) {
@@ -260,6 +260,9 @@ struct ReportView: View {
             handleReminderRoutesIfNeeded()
         }
         .onChange(of: lock.isLocked) { _, _ in
+            handleReminderRoutesIfNeeded()
+        }
+        .onChange(of: reminders.openedRecurring.isEmpty) { _, _ in
             handleReminderRoutesIfNeeded()
         }
         .onChange(of: reminders.openedBudgets) { _, _ in
@@ -490,15 +493,14 @@ struct ReportView: View {
 
     @MainActor
     private func handleReminderRoutesIfNeeded() {
-        guard isSelected, !lock.isLocked, didLoad else { return }
+        guard isSelected, !lock.isLocked, didLoad, !showingSheetSync,
+              budgetFormTarget == nil, reminders.openedRecurring.isEmpty else { return }
         if reminders.openedBudgets {
             reminders.openedBudgets = false
             referenceNow = Date()
             period = .month
             periodStart = nil
             routedMonth = nil
-            showingSheetSync = false
-            budgetFormTarget = nil
             reloadBudgets(for: Report.start(of: .month, containing: referenceNow, calendar: LedgerFormat.calendar))
             if !navigationPath.isEmpty {
                 navigationPath.removeAll()
@@ -520,8 +522,6 @@ struct ReportView: View {
             period = .month
             periodStart = resolved
             routedMonth = resolved
-            showingSheetSync = false
-            budgetFormTarget = nil
             showingBudgets = false
             if !navigationPath.isEmpty {
                 navigationPath.removeAll()
@@ -552,6 +552,7 @@ struct ReportView: View {
         do {
             budgets = try BudgetStore.load(month: month, in: context)
         } catch {
+            budgets = []
             errorMessage = error.localizedDescription
         }
     }

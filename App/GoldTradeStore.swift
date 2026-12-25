@@ -89,6 +89,7 @@ enum GoldTradeStore {
                               order: order, note: draft.note)
         let others = try rows.filter { $0.syncID != id }.map { try $0.trade() }
         _ = try GoldTrades.ledger(others + [trade], prices: [:])
+        try AfterSave.begin(in: context)
         if rows.isEmpty { try linkCard(in: context) }
         if let old { context.delete(old) }
         context.insert(StoredGoldTrade(trade))
@@ -100,6 +101,7 @@ enum GoldTradeStore {
         guard let old = rows.first(where: { $0.syncID == id }) else { throw AssetError.save }
         let others = try rows.filter { $0.syncID != id }.map { try $0.trade() }
         _ = try GoldTrades.ledger(others, prices: [:])
+        try AfterSave.begin(in: context)
         if others.isEmpty {
             let assets = try context.fetch(FetchDescriptor<StoredAsset>())
             if let card = assets.first(where: { $0.usesGoldTrades }) {

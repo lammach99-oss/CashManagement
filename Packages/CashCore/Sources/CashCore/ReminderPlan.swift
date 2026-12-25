@@ -62,17 +62,21 @@ public struct ReminderPlan {
         }
         var keys = Set<String>()
         var subjects = Set<String>()
+        var immediate: [ReminderAlert] = []
         var first: [ReminderAlert] = []
         var rest: [ReminderAlert] = []
         for alert in ordered where keys.insert(alert.identifier).inserted {
-            if subjects.insert(alert.subject).inserted {
+            if alert.fireDate == nil {
+                immediate.append(alert)
+            } else if subjects.insert(alert.subject).inserted {
                 first.append(alert)
             } else {
                 rest.append(alert)
             }
         }
 
-        let selected = (first + rest).prefix(max(0, min(Self.limit, capacity)))
+        let scheduled = (first + rest).prefix(Self.limit)
+        let selected = (immediate + Array(scheduled)).prefix(max(0, capacity))
         let owned = pending.filter(\.owned)
         var current: [String: ReminderAlert] = [:]
         for request in owned { current[request.identifier] = request.alert }

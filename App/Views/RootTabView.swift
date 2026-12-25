@@ -90,7 +90,7 @@ struct RootTabView: View {
             Tab(value: AppTab.report) {
                 ReportView(
                     openCurrentMonthToken: openCurrentMonthReportToken,
-                    isSelected: selectedTab == .report
+                    isSelected: selectedTab == .report && quickEntryRouter.target == nil && recordingOccurrence == nil
                 )
                     .toolbar(.hidden, for: .tabBar)
                     .background(tabBridge(for: .report))
@@ -121,10 +121,11 @@ struct RootTabView: View {
         #endif
         .sheet(item: $quickEntryRouter.target, onDismiss: {
             quickEntryRouter.handleEntrySheetDismissed(in: context)
+            handleReminderRoutes()
         }) { target in
             QuickEntrySheet(target: target)
         }
-        .sheet(item: $recordingOccurrence) { occurrence in
+        .sheet(item: $recordingOccurrence, onDismiss: handleReminderRoutes) { occurrence in
             RecordOccurrenceSheet(occurrence: occurrence)
         }
         .alert("Lỗi dữ liệu", isPresented: hasUndoError) {
@@ -146,7 +147,7 @@ struct RootTabView: View {
         .onChange(of: reminders.openedCredit) { _, _ in
             handleReminderRoutes()
         }
-        .onChange(of: reminders.openedRecurring?.id) { _, _ in
+        .onChange(of: reminders.openedRecurring) { _, _ in
             handleReminderRoutes()
         }
         .onChange(of: reminders.openedBudgets) { _, _ in
@@ -166,6 +167,7 @@ struct RootTabView: View {
         }
         .onLedgerRefresh {
             quickEntryRouter.reconcileSavedToast(in: context)
+            handleReminderRoutes()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.voiceOverStatusDidChangeNotification)) { _ in
             quickEntryRouter.handleVoiceOverStatusChanged()
@@ -180,11 +182,20 @@ struct RootTabView: View {
     }
 
     private func handleReminderRoutes() {
-        guard !lock.isLocked else { return }
-        if let occurrence = reminders.openedRecurring {
-            reminders.openedRecurring = nil
-            selectedTab = .transactions
-            recordingOccurrence = occurrence
+        guard !lock.isLocked, quickEntryRouter.target == nil, recordingOccurrence == nil else { return }
+        while let id = reminders.openedRecurring.first {
+            do {
+                let occurrence = try RecurringStore.occurrence(id, in: context)
+                reminders.openedRecurring.removeFirst()
+                selectedTab = .transactions
+                recordingOccurrence = occurrence
+                return
+            } catch EntryError.unavailable {
+                // Already handled or deleted while another form was open.
+                reminders.openedRecurring.removeFirst()
+            } catch {
+                return
+            }
         }
         if reminders.openedCredit != nil {
             selectedTab = .credits

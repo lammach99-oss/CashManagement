@@ -14,24 +14,44 @@ enum AfterSave {
     private static let signal = Signal()
     static var revision: Int { signal.revision }
 
-    private static let clock = Publishers.Merge3(
+    private static let clock: AnyCancellable = Publishers.Merge3(
         NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange),
         NotificationCenter.default.publisher(for: .NSCalendarDayChanged),
         NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
     )
     .debounce(for: .milliseconds(100), scheduler: DispatchQueue.main)
-    .sink { _ in signal.revision += 1 }
+    .sink { _ in
+        Task { @MainActor in
+            guard let context = try? NoticeStore.container().mainContext else { return }
+            await opened(in: context)
+        }
+    }
+
+    static func rawNoticeSaved() {
+        signal.revision += 1
+    }
+
+    // SwiftData saves and rolls back the entire context. Leave another writer's insert alone.
+    static func begin(in context: ModelContext, including record: StoredNotice? = nil) throws {
+        guard context.insertedModelsArray.allSatisfy({ $0 === record }) else { throw AssetError.save }
+    }
+
+    static func attempt<T>(in context: ModelContext, failure: Error? = nil, _ change: () throws -> T) throws -> T {
+        do {
+            return try change()
+        } catch {
+            if context.hasChanges { context.rollback() }
+            throw failure ?? error
+        }
+    }
 
     // Raw notices, history, seed cards and sync IDs must not start another round of follow-ups.
     static func saveOnly(_ context: ModelContext, staging: Bool = false) throws {
-        do {
+        try attempt(in: context) {
             if !staging, let error = BackupStore.shared.writeError { throw error }
             let changed = context.hasChanges
             try context.save()
             if changed && !staging { BackupStore.changed() }
-        } catch {
-            context.rollback()
-            throw error
         }
     }
 
@@ -43,6 +63,7 @@ enum AfterSave {
 
     static func opened(in context: ModelContext) async {
         _ = clock
+        guard BackupStore.shared.writeError == nil, !context.hasChanges else { return }
         await followUp(in: context, opening: true).value
     }
 

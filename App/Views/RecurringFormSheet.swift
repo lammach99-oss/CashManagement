@@ -27,6 +27,7 @@ struct RecurringFormSheet: View {
     @State private var showingCategoryPicker = false
     @State private var errorMessage: String?
     @State private var didLoad = false
+    @State private var isSaving = false
 
     @State private var initialDirection: Direction = .outgoing
     @State private var initialAmountText = ""
@@ -77,7 +78,7 @@ struct RecurringFormSheet: View {
     }
 
     private var canSave: Bool {
-        didLoad && amountValidationError == nil && endDateValidationError == nil
+        didLoad && !isSaving && amountValidationError == nil && endDateValidationError == nil
     }
 
     private var hasUnsavedChanges: Bool {
@@ -272,7 +273,10 @@ struct RecurringFormSheet: View {
     }
 
     private func amountField(alignment: TextAlignment) -> some View {
-        TextField("Nhập khi ghi", text: $amountText)
+        let masked = LedgerFormat.hidesAmounts && focusedField != .amount
+            && editing?.draft.entry.amount != nil && parsedAmount == editing?.draft.entry.amount
+        let displayed = Binding(get: { masked ? "" : amountText }, set: { amountText = $0 })
+        return TextField(masked ? LedgerFormat.maskedAmount : "Nhập khi ghi", text: displayed)
             .keyboardType(.numberPad)
             .multilineTextAlignment(alignment)
             .font(AppFont.strong)
@@ -285,6 +289,7 @@ struct RecurringFormSheet: View {
                 in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
             .accessibilityLabel("Số tiền")
+            .accessibilityValue(masked ? LedgerFormat.maskedAmountSpoken : amountText)
             .onChange(of: focusedField) { oldValue, newValue in
                 if newValue == .amount {
                     if let value = CreditFormat.parseAmount(amountText, allowZero: false) {
@@ -630,8 +635,9 @@ struct RecurringFormSheet: View {
 
     @MainActor
     private func handleSave() {
+        guard canSave else { return }
+        isSaving = true
         focusedField = nil
-        guard amountValidationError == nil, endDateValidationError == nil else { return }
         let entry = EntryDraft(
             direction: direction,
             amount: parsedAmount,
@@ -651,6 +657,7 @@ struct RecurringFormSheet: View {
             try RecurringStore.save(draft, editing: editing?.id, in: context)
             dismiss()
         } catch {
+            isSaving = false
             errorMessage = error.localizedDescription
         }
     }
