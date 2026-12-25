@@ -19,7 +19,7 @@ struct ReportCategoryDrilldown: Hashable {
     let name: String
     let periodTitle: String
     let start: Date
-    let end: Date
+    let period: ReportPeriod
 }
 
 struct ReportCategoryCard: View {
@@ -27,10 +27,10 @@ struct ReportCategoryCard: View {
     @ScaledMetric(relativeTo: .callout) private var badgeSize: CGFloat = 24
 
     let rows: [ReportCategoryRow]
-    let totalOutgoing: Int64
+    let period: ReportPeriod
+    let hasRefunds: Bool
     let periodTitle: String
     let start: Date
-    let end: Date
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -47,7 +47,7 @@ struct ReportCategoryCard: View {
                             name: row.name,
                             periodTitle: periodTitle,
                             start: start,
-                            end: end
+                            period: period
                         )
                     )
                     NavigationLink(value: destination) {
@@ -73,7 +73,8 @@ struct ReportCategoryCard: View {
     @ViewBuilder
     private func rowContent(_ row: ReportCategoryRow, isFirst: Bool) -> some View {
         let baseShare = row.percent > 0 ? "\(row.percent)%" : (row.amount > 0 ? "<1%" : "0%")
-        let shareText = isFirst ? "\(baseShare) số tiền ra" : baseShare
+        let basis = hasRefunds ? "trước hoàn tiền" : "số tiền ra"
+        let shareText = isFirst ? "\(baseShare) \(basis)" : baseShare
 
         Group {
             if dynamicTypeSize.isAccessibilitySize {
@@ -154,33 +155,23 @@ struct CategoryTransactionsView: View {
     let referenceNow: Date
     let calendar: Calendar
 
-    private var matchingSnapshots: [NoticeSnapshot] {
-        allSnapshots.filter { snapshot in
-            snapshot.isCounted
-                && snapshot.direction == .outgoing
-                && snapshot.receivedAt >= drilldown.start
-                && snapshot.receivedAt < drilldown.end
-                && snapshot.categoryID == drilldown.categoryID
-        }
-    }
-
-    private var totalAmount: Int64 {
-        Portfolio.total(matchingSnapshots.compactMap(\.amount))
-    }
-
     var body: some View {
-        let groupedDays = Ledger.days(matchingSnapshots.map(\.ledgerItem), calendar: calendar)
-        let byID = Dictionary(uniqueKeysWithValues: matchingSnapshots.map { ($0.id, $0) })
+        let figures = PeriodFigures(allSnapshots.map(\.ledgerItem), period: drilldown.period,
+                                    start: drilldown.start, calendar: calendar)
+        let category = figures.categories.first { $0.categoryID == drilldown.categoryID }
+        let byID = Dictionary(uniqueKeysWithValues: allSnapshots.map { ($0.id, $0) })
+        let items = (category?.ids ?? []).compactMap { byID[$0]?.ledgerItem }
+        let groupedDays = Ledger.days(items, calendar: calendar)
 
         List {
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: drilldown.periodTitle)
                     .font(AppFont.label)
                     .foregroundStyle(LedgerColors.secondaryText)
-                AmountText(value: LedgerFormat.displayAmount(totalAmount), smallerCurrency: true)
+                AmountText(value: LedgerFormat.displayAmount(category?.amount ?? 0), smallerCurrency: true)
                     .font(AppFont.hero)
                     .foregroundStyle(.primary)
-                Text(verbatim: "\(matchingSnapshots.count) giao dịch")
+                Text(verbatim: "\(items.count) giao dịch")
                     .font(AppFont.label)
                     .monospacedDigit()
                     .foregroundStyle(LedgerColors.secondaryText)

@@ -24,7 +24,7 @@ struct WalletView: View {
     @State private var assets: [AssetSnapshot] = []
     @State private var firstGoldLinkCardID: PersistentIdentifier?
     @State private var navigationPath: [WalletRoute] = []
-    @State private var monthSummary: MonthSummary?
+    @State private var monthSummary: PeriodTotals?
     @State private var creditTotals: CreditTotals?
     @State private var referenceNow = Date()
     @State private var openedCardID: PersistentIdentifier?
@@ -532,9 +532,6 @@ struct WalletView: View {
 
     private var overviewHeader: some View {
         let totalText = LedgerFormat.displayAmount(totalAmount)
-        let incoming = monthSummary?.incoming ?? 0
-        let outgoing = monthSummary?.outgoing ?? 0
-
         return VStack(alignment: .leading, spacing: 0) {
             AmountText(value: totalText, smallerCurrency: true)
                 .font(AppFont.hero)
@@ -558,8 +555,7 @@ struct WalletView: View {
 
             MonthOverviewButton(
                 monthNumber: monthNumber,
-                incoming: incoming,
-                outgoing: outgoing,
+                summary: monthSummary,
                 action: onOpenReport
             )
             .padding(.top, 16)
@@ -912,17 +908,13 @@ private struct MonthOverviewButton: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let monthNumber: Int
-    let incoming: Int64
-    let outgoing: Int64
+    let summary: PeriodTotals?
     let action: () -> Void
 
-    private var remaining: Int64 {
-        Int64(clamping: Int128(incoming) - Int128(outgoing))
-    }
-
-    private var hasActivity: Bool {
-        incoming > 0 || outgoing > 0
-    }
+    private var incoming: Int64 { summary?.incoming ?? 0 }
+    private var outgoing: Int64 { summary?.outgoing ?? 0 }
+    private var remaining: Int64 { summary?.net ?? 0 }
+    private var hasActivity: Bool { summary?.hasCountedItems == true }
 
     private var incomingText: String {
         LedgerFormat.displayPlainAmount(incoming)

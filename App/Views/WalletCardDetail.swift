@@ -17,7 +17,7 @@ struct WalletCardDetail: View {
     let onMissingCard: () -> Void
 
     @State private var historySnapshots: [NoticeSnapshot] = []
-    @State private var monthSummary: MonthSummary?
+    @State private var monthSummary: PeriodTotals?
     @State private var hasMoreHistory = false
     @State private var pageLimit = 50
     @State private var isLoadingMore = false
@@ -204,7 +204,7 @@ struct WalletCardDetail: View {
 
     private var hasMonthActivity: Bool {
         guard let summary = monthSummary else { return false }
-        return summary.incoming > 0 || summary.outgoing > 0
+        return summary.hasCountedItems
             || summary.reviewCount > 0 || summary.duplicateCount > 0
     }
 
@@ -533,7 +533,7 @@ private struct CardMonthTotalsSection: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let monthNumber: Int
-    let summary: MonthSummary
+    let summary: PeriodTotals
 
     private var incomingText: String {
         LedgerFormat.displayPlainAmount(summary.incoming)

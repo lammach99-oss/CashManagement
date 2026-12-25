@@ -251,8 +251,8 @@ struct TransactionsView: View {
             Ledger.month(of: $0.receivedAt, calendar: calendar) == effectiveMonth
         }
         let monthItems = monthSnapshots.map(\.ledgerItem)
-        let summary = Ledger.summary(monthItems, month: effectiveMonth, calendar: calendar)
         let grid = MonthGrid.make(monthItems, month: effectiveMonth, now: referenceNow, calendar: calendar)
+        let summary = grid.summary
         let effectiveDay = resolvedDay(selected: selectedDay, in: grid)
         let selectedCell = grid.cell(for: effectiveDay)
 
@@ -375,7 +375,6 @@ struct TransactionsView: View {
                     groupedTransactionSections(
                         groupedDays: groupedDays,
                         snapshotsByID: snapshotsByID,
-                        grid: grid,
                         calendar: calendar
                     )
                 }
@@ -414,7 +413,6 @@ struct TransactionsView: View {
                     groupedTransactionSections(
                         groupedDays: groupedDays,
                         snapshotsByID: snapshotsByID,
-                        grid: isSearching ? nil : grid,
                         calendar: calendar
                     )
                 }
@@ -435,7 +433,7 @@ struct TransactionsView: View {
     private func dayHeroSection(
         day: Date,
         cell: CalendarDayCell?,
-        summary: MonthSummary,
+        summary: PeriodTotals,
         calendar: Calendar
     ) -> some View {
         let dayNumber = calendar.component(.day, from: day)
@@ -554,7 +552,6 @@ struct TransactionsView: View {
     private func groupedTransactionSections(
         groupedDays: [LedgerDay<PersistentIdentifier>],
         snapshotsByID: [PersistentIdentifier: NoticeSnapshot],
-        grid: MonthGrid?,
         calendar: Calendar
     ) -> some View {
         ForEach(groupedDays, id: \.day) { dayGroup in
@@ -566,7 +563,7 @@ struct TransactionsView: View {
                 }
             } header: {
                 let headerTitle = LedgerFormat.dayHeader(dayGroup.day, now: referenceNow, calendar: calendar)
-                let dayTotal = dayNetHeaderText(day: dayGroup.day, ids: dayGroup.ids, snapshotsByID: snapshotsByID, grid: grid)
+                let dayTotal = dayGroup.net.map { LedgerFormat.netPlainAmount($0, showPlus: true) }
 
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(verbatim: headerTitle)
@@ -603,41 +600,13 @@ struct TransactionsView: View {
         .listRowBackground(LedgerColors.canvas)
     }
 
-    private func dayNetHeaderText(
-        day: Date,
-        ids: [PersistentIdentifier],
-        snapshotsByID: [PersistentIdentifier: NoticeSnapshot],
-        grid: MonthGrid?
-    ) -> String? {
-        if let cell = grid?.cell(for: day), selectedFilter == .all {
-            guard cell.incoming > 0 || cell.outgoing > 0 else { return nil }
-            let net = Int64(clamping: Int128(cell.incoming) - Int128(cell.outgoing))
-            return LedgerFormat.netPlainAmount(net, showPlus: true)
-        }
-        var incoming: Int64 = 0
-        var outgoing: Int64 = 0
-        var hasCounted = false
-        for id in ids {
-            guard let snap = snapshotsByID[id], snap.isCounted, let amount = snap.amount else { continue }
-            hasCounted = true
-            if snap.direction == .incoming {
-                incoming = Int64(clamping: Int128(incoming) + Int128(amount))
-            } else if snap.direction == .outgoing {
-                outgoing = Int64(clamping: Int128(outgoing) + Int128(amount))
-            }
-        }
-        guard hasCounted else { return nil }
-        let net = Int64(clamping: Int128(incoming) - Int128(outgoing))
-        return LedgerFormat.netPlainAmount(net, showPlus: true)
-    }
-
     private func dayHeroVoiceOverLabel(
         day: Date,
         weekday: String,
         dayOutgoing: Int64,
         dayIncoming: Int64,
         dayItemCount: Int,
-        summary: MonthSummary,
+        summary: PeriodTotals,
         calendar: Calendar
     ) -> String {
         var parts = ["\(weekday), ngày \(LedgerFormat.shortDate(day, calendar: calendar))"]

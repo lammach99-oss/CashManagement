@@ -63,11 +63,17 @@ public struct SheetNotice: Encodable {
         time = milliseconds(item.date)
         self.bank = bank
         let transfer = review || item.possibleDuplicate ? nil : item.transfer?.rawValue
-        self.category = transfer ?? category ?? "Chưa phân loại"
+        self.category = transfer ?? (item.isRefund ? "Hoàn tiền" : category ?? "Chưa phân loại")
         direction = item.direction?.rawValue
         amount = review ? nil : item.amount
         self.memo = review ? nil : memo.map(Self.redactedMemo)
-        status = review ? "Cần xem lại" : (item.possibleDuplicate ? "Có thể trùng" : transfer ?? "Đã tính")
+        if item.isCounted {
+            status = "Đã tính"
+        } else if review {
+            status = "Cần xem lại"
+        } else {
+            status = transfer ?? "Có thể trùng"
+        }
     }
 
     static func redactedMemo(_ text: String) -> String {

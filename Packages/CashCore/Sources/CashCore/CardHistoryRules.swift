@@ -12,7 +12,7 @@ public enum CardHistoryRules {
     /// The input contains the whole current month and at least one extra match if more exist.
     public static func page<Row, ID: Hashable & Comparable>(
         _ rows: [Row], limit: Int, now: Date, calendar: Calendar, item: (Row) -> LedgerItem<ID>
-    ) -> (entries: [Row], hasMore: Bool, month: MonthSummary) {
+    ) -> (entries: [Row], hasMore: Bool, month: PeriodTotals) {
         let matches = rows.map { (row: $0, item: item($0)) }
         let month = Ledger.summary(matches.map { $0.item }, month: now, calendar: calendar)
         let ordered = matches.sorted { left, right in

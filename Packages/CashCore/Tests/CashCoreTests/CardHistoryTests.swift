@@ -58,7 +58,7 @@ final class CardHistoryTests: XCTestCase {
 
     func testTiesKeepTheSamePrefixAsLimitGrows() {
         let now = Date(timeIntervalSince1970: 0)
-        func page(_ ids: [Int], limit: Int) -> (entries: [Int], hasMore: Bool, month: MonthSummary) {
+        func page(_ ids: [Int], limit: Int) -> (entries: [Int], hasMore: Bool, month: PeriodTotals) {
             CardHistoryRules.page(ids, limit: limit, now: now, calendar: Calendar(identifier: .gregorian)) {
                 LedgerItem(id: $0, date: now, direction: .incoming, amount: 10,
                            needsReview: false, possibleDuplicate: false)
