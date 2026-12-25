@@ -48,10 +48,10 @@ function showCode_(replace) {
     }
     const sheet = ownedSheet_(book, props, SETUP);
     sheet.getRange(1, 1, 2, 1).setValues([
-      ['Trên iPhone, sao chép ô A2 rồi dán vào Sổ giao dịch → Báo cáo → Google Sheet.'],
+      ['Trên iPhone, dán mã ở A2 vào Sổ giao dịch → Báo cáo → Google Sheet. Dùng cùng mã này cho iPad.'],
       [url + '#' + token]
     ]);
-    sheet.setColumnWidth(1, 640);
+    sheet.setColumnWidth(1, 800);
     book.setActiveSheet(sheet);
     SpreadsheetApp.flush();
   } finally {
@@ -80,7 +80,8 @@ function doGet() {
 }
 
 function json_(result) {
-  return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
+  return ContentService.createTextOutput(JSON.stringify({ version: VERSION, ...result }))
+    .setMimeType(ContentService.MimeType.JSON);
 }
 
 const BUSY = { ok: false, code: 'busy', error: 'Đang đồng bộ. Hãy thử lại.' };
@@ -100,7 +101,10 @@ function doPost(event) {
       return json_({ ok: false, code: 'token', error: 'Mã kết nối không đúng.' });
     }
     if ('action' in data) {
-      return json_({ version: VERSION, ...backupAction_(data, props) });
+      if (['syncInfo', 'syncStart', 'syncPull', 'syncPush', 'syncStop'].includes(data.action)) {
+        return json_(syncAction_(data, props));
+      }
+      return json_(backupAction_(data, props));
     }
     if (![data.notices, data.assets, data.deletedIDs].every(Array.isArray) ||
         !data.deletedIDs.every(id => typeof id === 'string') ||
@@ -119,6 +123,14 @@ function doPost(event) {
 
     // Ứng dụng web không có bảng tính đang mở như khi chạy từ trình đơn.
     const book = SpreadsheetApp.openById(props.getProperty('book'));
+    const { sync } = history_(book, props);
+    if (sync) {
+      if (data.sync?.epoch !== sync.epoch) {
+        return json_({ ok: false, code: 'syncOn', error: 'Hãy kết nối thiết bị này với phiên đồng bộ hiện tại.' });
+      }
+      if (data.sync.cursor !== sync.head) return json_(STALE);
+    } else if ('sync' in data) return json_(WRONG_EPOCH);
+
     const creditSheet = findSheet_(book, props, CREDITS);
     const creditBlank = !creditSheet || !creditSheet.getLastRow();
     if (data.credits && creditSheet && !hasHeader_(creditSheet, CREDIT_HEADER, creditBlank)) {
@@ -162,9 +174,9 @@ function doPost(event) {
       book.deleteSheet(setup);
       props.deleteProperty('sheet:' + SETUP);
     }
-    return json_({ ok: true, version: VERSION, spreadsheetName: book.getName() });
+    return json_({ ok: true, spreadsheetName: book.getName() });
   } catch (error) {
-    if (error === BUSY) return json_(BUSY);
+    if (error === BUSY || error === SYNC_LAYOUT) return json_(error);
     return json_({ ok: false, code: 'write', error: 'Không cập nhật được bảng tính.' });
   } finally {
     if (locked) lock.releaseLock();
@@ -553,9 +565,203 @@ function writeRuns_(changes, write) {
 }
 
 // The app asks for a new copy of this script when it needs a higher version.
-const VERSION = 3;
+const VERSION = 4;
 const BACKUPS = 'Sao lưu';
 const PART_SIZE = 45000;
+
+const SYNC = 'Đồng bộ';
+const PAGE_SIZE = 700000;
+const SYNC_LAYOUT = { ok: false, code: 'syncLayout', error: 'Bố cục trang Đồng bộ đã bị thay đổi.' };
+const STALE = { ok: false, code: 'stale', error: 'Dữ liệu đã thay đổi. Hãy đồng bộ lại.' };
+const WRONG_EPOCH = { ok: false, code: 'epoch', error: 'Phiên đồng bộ đã thay đổi.' };
+
+function hasData_(book, props) {
+  // Chỉ xét các cột dữ liệu, bỏ qua phần tổng hợp vàng ở K–L.
+  return [[LEDGER, LEDGER_HEADER.length], [ASSETS, 4], [CREDITS, CREDIT_HEADER.length],
+    [GOLD, GOLD_HEADER.length]].some(([name, width]) => {
+    const tab = findSheet_(book, props, name);
+    const last = tab ? tab.getLastRow() : 0;
+    return last > 1 && !tab.getRange(2, 1, last - 1, width).isBlank();
+  });
+}
+
+function validEpoch_(value) {
+  return typeof value === 'string' && value.length > 0 && value.length <= PART_SIZE && !/['\r\n]/.test(value);
+}
+
+function validSession_(epoch, salt, check) {
+  return validEpoch_(epoch) && typeof salt === 'string' && /^[A-Za-z0-9+/]{22}==$/.test(salt) &&
+    typeof check === 'string' && check.length <= PART_SIZE && check.length % 4 === 0 &&
+    /^[A-Za-z0-9+/]+={0,2}$/.test(check);
+}
+
+function validRecord_(name, body) {
+  return typeof name === 'string' && /^[\w-]{43}$/.test(name) &&
+    typeof body === 'string' && body.length > 0 && body.length <= PART_SIZE && !body.startsWith("'");
+}
+
+function history_(book, props) {
+  const sheet = findSheet_(book, props, SYNC);
+  if (!sheet) return { sync: null };
+  const last = sheet.getLastRow();
+  if (!last || sheet.getLastColumn() !== 5) throw SYNC_LAYOUT;
+  const range = sheet.getRange(1, 1, last, 5);
+  const rows = range.getValues();
+  if (range.getFormulas().some(line => line.some(Boolean))) throw SYNC_LAYOUT;
+  if (last !== sheet.getLastRow()) throw BUSY;
+  const header = rows.shift();
+  const [label, epoch, salt, check, format] = header.map(cellValue_);
+  if (label !== 'Mã phiên' || format !== 1 || !validSession_(epoch, salt, check)) throw SYNC_LAYOUT;
+
+  const positions = new Map(), sequences = new Set();
+  let head = 0;
+  rows.forEach(([raw, seq, body, d, e], i) => {
+    const name = cellValue_(raw);
+    if (!validRecord_(name, cellValue_(body)) || positions.has(name) || d !== '' || e !== '' ||
+        !Number.isSafeInteger(seq) || seq <= 0 || sequences.has(seq)) throw SYNC_LAYOUT;
+    positions.set(name, i);
+    sequences.add(seq);
+    head = Math.max(head, seq);
+  });
+  return { sheet, header, rows, positions, sync: { epoch, salt, check, format, head, count: rows.length } };
+}
+
+function pull_(rows, after, head) {
+  const page = [];
+  let size = 0;
+  rows.sort((a, b) => a[1] - b[1]);
+  for (const [name, seq, raw] of rows) {
+    if (seq <= after) continue;
+    const body = cellValue_(raw);
+    size += body.length;
+    if (page.length && size > PAGE_SIZE) return { ok: true, head, more: true, rows: page };
+    page.push([cellValue_(name), seq, body]);
+  }
+  return { ok: true, head, more: false, rows: page };
+}
+
+// For scattered edits, bridge gaps between runs with at most one extra page of unchanged bodies per write.
+function batchEdits_(changes, rows) {
+  const runs = [];
+  writeRuns_(changes, (start, values) => runs.push([start, start + values.length]));
+  if (runs.length <= 2) return;
+  let extra = 0;
+  for (let i = 1; i < runs.length; i++) {
+    const start = runs[i - 1][1], end = runs[i][0];
+    for (let j = start; j < end; j++) extra += rows[j][2].length;
+    if (extra > PAGE_SIZE) {
+      extra = 0;
+      continue;
+    }
+    for (let j = start; j < end; j++) {
+      const [name, seq, body] = rows[j];
+      changes[j] = [literal_(cellValue_(name)), seq, literal_(cellValue_(body))];
+    }
+  }
+}
+
+function push_({ sheet, header, rows, positions, sync }, batch) {
+  const invalid = { ok: false, code: 'data' };
+  if (!Array.isArray(batch) || batch.length > 1000 || !Number.isSafeInteger(sync.head + batch.length)) return invalid;
+  const seen = new Set(), changes = new Array(rows.length);
+  let head = sync.head, size = 0;
+  for (const pair of batch) {
+    if (!Array.isArray(pair) || pair.length !== 2) return invalid;
+    const [name, body] = pair;
+    if (!validRecord_(name, body) || seen.has(name)) return invalid;
+    seen.add(name);
+    size += body.length;
+    if (size > PAGE_SIZE) return invalid;
+    // Assign sequences in request order before grouping writes by physical row.
+    changes[positions.get(name) ?? changes.length] = [literal_(name), ++head, literal_(body)];
+  }
+
+  batchEdits_(changes, rows);
+  ensureRows_(sheet, changes.length + 1);
+  function write(start, values) {
+    const row = start + 2, count = values.length;
+    sheet.getRange(row, 1, count, 1).setNumberFormat('@');
+    sheet.getRange(row, 3, count, 1).setNumberFormat('@');
+    const range = sheet.getRange(row, 1, count, 3);
+    const current = range.getValues();
+    if (current.some((line, i) => line.some((cell, j) => cell !== (rows[start + i]?.[j] ?? '')))) throw BUSY;
+    if (sheet.getLastRow() !== rows.length + 1 || sheet.getLastColumn() !== 5) throw BUSY;
+    checkHeader_(sheet, header);
+    range.setValues(values);
+  }
+  try {
+    writeRuns_(changes, write);
+  } finally {
+    // Make even a partial push visible before another caller acquires the lock.
+    SpreadsheetApp.flush();
+  }
+  return { ok: true, head };
+}
+
+// The app asks every minute while it is open. Answer "nothing new" without reading every body.
+function upToDate_(sheet, epoch, after) {
+  const last = sheet ? sheet.getLastRow() : 0;
+  if (!last || !Number.isSafeInteger(after) || after < 0) return false;
+  const [header] = sheet.getRange(1, 1, 1, 5).getValues();
+  if (header[0] !== 'Mã phiên' || cellValue_(header[1]) !== epoch || header[4] !== 1) return false;
+  const seqs = last > 1 ? sheet.getRange(2, 2, last - 1, 1).getValues() : [];
+  return seqs.every(([seq]) => Number.isSafeInteger(seq) && seq > 0 && seq <= after) &&
+    (seqs.some(([seq]) => seq === after) || (!seqs.length && after === 0));
+}
+
+function syncAction_(data, props) {
+  const invalid = { ok: false, code: 'data' };
+  const { action, epoch, salt, check, replacing } = data;
+  const book = SpreadsheetApp.openById(props.getProperty('book'));
+  if (action === 'syncPull' && upToDate_(findSheet_(book, props, SYNC), epoch, data.after)) {
+    return { ok: true, head: data.after, more: false, rows: [], landed: false };
+  }
+  const history = history_(book, props);
+  const { sheet, sync } = history;
+  if (action === 'syncInfo') {
+    const backups = findSheet_(book, props, BACKUPS);
+    return { ok: true, sync, hasData: hasData_(book, props), hasBackups: !!backups && backups.getLastRow() > 1,
+      spreadsheetName: book.getName() };
+  }
+  if (action === 'syncStart') {
+    if (!validSession_(epoch, salt, check) || (replacing !== null && !validEpoch_(replacing))) return invalid;
+    if (replacing !== (sync && sync.epoch)) return STALE;
+    if (epoch === replacing) return invalid;
+    const tab = ownedSheet_(book, props, SYNC);
+    tab.hideSheet();
+    tab.getRange(1, 2, 1, 3).setNumberFormat('@');
+    // Replace the header and erase old records in the same range write.
+    const values = [['Mã phiên', literal_(epoch), literal_(salt), literal_(check), 1]];
+    if (sync) {
+      for (let i = 0; i < sync.count; i++) values.push(['', '', '', '', '']);
+      checkHeader_(tab, history.header);
+    }
+    if (tab.getLastRow() !== (sync ? sync.count + 1 : 0)) throw BUSY;
+    tab.getRange(1, 1, values.length, 5).setValues(values);
+    props.deleteProperty('sync:landed');
+    SpreadsheetApp.flush();
+    return { ok: true };
+  }
+  if (!sync || epoch !== sync.epoch) return WRONG_EPOCH;
+  if (action === 'syncStop') {
+    book.deleteSheet(sheet);
+    props.deleteProperty('sheet:' + SYNC);
+    props.deleteProperty('sync:landed');
+    SpreadsheetApp.flush();
+    return { ok: true };
+  }
+  if (!Number.isSafeInteger(data.after) || data.after < 0) return invalid;
+  // The reply to an accepted upload can get lost. The app then asks whether it landed.
+  const landed = JSON.parse(props.getProperty('sync:landed') || '[]');
+  if (action === 'syncPull') {
+    return { ...pull_(history.rows, data.after, sync.head), landed: landed.includes(data.sent) };
+  }
+  if (typeof data.id !== 'string' || !/^[\w-]{36}$/.test(data.id)) return invalid;
+  if (data.after !== sync.head) return STALE;
+  const reply = push_(history, data.rows);
+  if (reply.ok) props.setProperty('sync:landed', JSON.stringify([data.id, ...landed].slice(0, 50)));
+  return reply;
+}
 
 // A–E are a small index. Column F contains only encrypted base64, one part per row.
 function backupAction_(data, props) {
@@ -581,16 +787,9 @@ function backupAction_(data, props) {
       !validPart(chunk, bytes, index))) return invalid;
 
   const book = SpreadsheetApp.openById(props.getProperty('book'));
-  const list = (copies, hasBackups) => {
-    // Chỉ xét các cột dữ liệu, bỏ qua phần tổng hợp vàng ở K–L.
-    const hasData = [[LEDGER, LEDGER_HEADER.length], [ASSETS, 4], [CREDITS, CREDIT_HEADER.length],
-      [GOLD, GOLD_HEADER.length]].some(([name, width]) => {
-      const tab = findSheet_(book, props, name);
-      const last = tab ? tab.getLastRow() : 0;
-      return last > 1 && !tab.getRange(2, 1, last - 1, width).isBlank();
-    });
-    return { ok: true, spreadsheetName: book.getName(), copies, hasBackups, hasData };
-  };
+  const list = (copies, hasBackups) => ({
+    ok: true, spreadsheetName: book.getName(), copies, hasBackups, hasData: hasData_(book, props)
+  });
   let sheet = findSheet_(book, props, BACKUPS);
   if (!sheet) {
     if (action === 'list') return list([], false);

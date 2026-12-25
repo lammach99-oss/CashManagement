@@ -5,141 +5,10 @@ const vm = require('node:vm');
 const { randomUUID } = require('node:crypto');
 
 const script = fs.readFileSync(__dirname + '/Code.gs', 'utf8');
-const url = 'https://script.google.com/macros/s/demo/exec';
-
-class Sheet {
-  constructor(name, id) {
-    this.name = name;
-    this.id = id;
-    this.rows = [];
-    this.charts = [];
-    this.capacity = 20;
-    this.writes = [];
-    this.formats = [];
-    this.deletions = [];
-  }
-  getSheetId() { return this.id; }
-  getLastRow() { return this.rows.length; }
-  getLastColumn() { return this.rows.reduce((n, row) => Math.max(n, row.length), 0); }
-  getMaxRows() { return this.capacity; }
-  getMaxColumns() { return 26; }
-  insertRowsAfter(after, count) { this.capacity += count; }
-  hideSheet() { this.isHidden = true; }
-  hideColumns(column) { this.hidden = column; }
-  setFrozenRows() {}
-  setColumnWidth() {}
-  clearContents() { this.rows.length = 0; }
-  deleteRow(row) { this.deleteRows(row, 1); }
-  deleteRows(row, count) {
-    this.deletions.push([row, count]);
-    this.rows.splice(row - 1, count);
-    this.capacity -= count;
-  }
-  getCharts() { return this.charts; }
-  insertChart(chart) { this.charts.push(chart); }
-  newChart() {
-    return {
-      setChartType() { return this; }, setPosition() { return this; },
-      setOption() { return this; }, setNumHeaders() { return this; },
-      addRange(range) { this.source = range; return this; }, build() { return this; }
-    };
-  }
-  getRange(row, column, height = 1, width = 1) {
-    assert.ok(height > 0 && row + height - 1 <= this.capacity);
-    const { rows, writes, formats } = this;
-    const values = () => Array.from({ length: height }, (_, i) =>
-      Array.from({ length: width }, (_, j) => rows[row - 1 + i]?.[column - 1 + j] ?? ''));
-    return {
-      isBlank: () => values().every(line => line.every(cell => cell === '')),
-      getValues: values,
-      clearContent() {
-        for (const line of rows.slice(row - 1, row - 1 + height)) {
-          if (line) line.fill('', column - 1, column - 1 + width);
-        }
-        return this;
-      },
-      setValues(values) {
-        writes.push([row, column, height, width]);
-        assert.equal(values.length, height);
-        values.forEach((line, i) => {
-          assert.equal(line.length, width);
-          const target = rows[row - 1 + i] ??= [];
-          line.forEach((value, j) => { target[column - 1 + j] = value; });
-        });
-        return this;
-      },
-      setNumberFormat(format) {
-        for (let i = row - 1; i < row - 1 + height; i++) {
-          const line = formats[i] ??= [];
-          for (let j = column - 1; j < column - 1 + width; j++) line[j] = format;
-        }
-        return this;
-      },
-      setFontWeight() { return this; }
-    };
-  }
-}
+const { createMock, url } = require('./mock');
 
 function setup(now) {
-  let sequence = 0;
-  const sheets = [];
-  const book = {
-    getId: () => 'book', getName: () => 'Sổ của tôi',
-    getSpreadsheetTimeZone: () => 'Asia/Ho_Chi_Minh',
-    getSheets: () => sheets,
-    getSheetByName: name => sheets.find(s => s.name === name),
-    insertSheet(name) {
-      assert.ok(!this.getSheetByName(name));
-      const sheet = new Sheet(name, ++sequence);
-      sheets.push(sheet);
-      return sheet;
-    },
-    deleteSheet(sheet) { sheets.splice(sheets.indexOf(sheet), 1); },
-    setActiveSheet() {}
-  };
-  const properties = new Map();
-  const ui = {
-    ButtonSet: { OK_CANCEL: 1 }, Button: { OK: 1 },
-    prompt: () => ({ getSelectedButton: () => 1, getResponseText: () => url })
-  };
-  let locked = false;
-  const app = {
-    Date: now === undefined ? Date : class extends Date {
-      constructor(...args) { super(...(args.length ? args : [now])); }
-    },
-    SpreadsheetApp: {
-      getUi: () => ui, getActiveSpreadsheet: () => book,
-      openById: id => { assert.equal(id, 'book'); return book; }, flush() {}
-    },
-    PropertiesService: { getScriptProperties: () => ({
-      getProperty: key => properties.get(key) ?? null,
-      setProperty: (key, value) => properties.set(key, String(value)),
-      deleteProperty: key => properties.delete(key)
-    }) },
-    LockService: { getScriptLock: () => ({
-      tryLock() { if (locked) return false; return locked = true; },
-      releaseLock() { assert.ok(locked); locked = false; }
-    }) },
-    Charts: { ChartType: { COLUMN: 'column' } },
-    Utilities: {
-      getUuid: randomUUID,
-      parseDate(date, zone, format) {
-        assert.equal(zone, 'Asia/Ho_Chi_Minh');
-        assert.equal(format, 'yyyy-MM-dd');
-        return new Date(date + 'T00:00:00+07:00');
-      },
-      formatDate(date, zone, format) {
-        if (format === 'yyyy-MM-dd') return new Intl.DateTimeFormat('sv-SE', { timeZone: zone }).format(date);
-        assert.equal(format, 'yyyy-MM');
-        return new Intl.DateTimeFormat('sv-SE', {
-          timeZone: zone, year: 'numeric', month: '2-digit'
-        }).format(date);
-      }
-    },
-    ContentService: { MimeType: { JSON: 'json' }, createTextOutput: text => ({
-      text, setMimeType() { return this; }
-    }) }
-  };
+  const { app, book, sheets, isLocked } = createMock(now);
   vm.runInNewContext(script, app);
   const sheet = book.getSheetByName;
   const code = () => sheet('Kết nối iPhone').rows[1][0];
@@ -148,17 +17,19 @@ function setup(now) {
   function post(changes = {}) {
     const contents = JSON.stringify({ token, notices: [], assets: [], deletedIDs: [], ...changes });
     const result = app.doPost({ postData: { contents } });
-    assert.equal(locked, false);
-    return JSON.parse(result.text);
+    assert.equal(isLocked(), false);
+    const reply = JSON.parse(result.text);
+    assert.equal(reply.version, 4);
+    return reply;
   }
   function sync(changes) {
-    assert.deepEqual(post(changes), { ok: true, version: 3, spreadsheetName: 'Sổ của tôi' });
+    assert.deepEqual(post(changes), { ok: true, version: 4, spreadsheetName: 'Sổ của tôi' });
   }
   return { app, book, sheet, post, sync, code, sheets };
 }
 
 function notice(id, amount = 100, changes = {}) {
-  return { id, amount, bank: 'Techcombank', direction: 'incoming', time: Date.parse('2025-12-31T17:00:00Z'),
+  return { id, amount, bank: 'Ngân hàng Mây', direction: 'incoming', time: Date.parse('2025-12-31T17:00:00Z'),
     memo: 'Tiền nhà', status: 'Đã tính', ...changes };
 }
 
@@ -167,12 +38,12 @@ test('wrong or rotated code changes nothing and successful sync removes only the
   const first = code();
   assert.ok(first.startsWith(url + '#'));
   app.connectPhone();
-  assert.equal(code(), first);
+  assert.ok(code() === first);
   app.rotateCode();
-  assert.notEqual(code(), first);
+  assert.ok(code() !== first);
   for (const token of [null, '', 'wrong', first.split('#')[1]]) {
     const result = post({ token, notices: [notice('x')] });
-    assert.deepEqual(Object.keys(result).sort(), ['code', 'error', 'ok']);
+    assert.deepEqual(Object.keys(result).sort(), ['code', 'error', 'ok', 'version']);
     assert.equal(result.code, 'token');
     assert.equal(result.ok, false);
     assert.equal(sheets.length, 1);
@@ -180,6 +51,12 @@ test('wrong or rotated code changes nothing and successful sync removes only the
   assert.ok(!app.doGet().text.includes(code()));
   sync({ token: code().split('#')[1] });
   assert.equal(sheet('Kết nối iPhone'), undefined);
+  app.connectPhone();
+  const second = code();
+  sync({ token: second.split('#')[1] });
+  app.connectPhone();
+  assert.ok(code() === second);
+  assert.match(sheet('Kết nối iPhone').rows[0][0], /iPhone.*iPad/);
 });
 
 test('an existing ledger with a changed or missing header blocks every write', () => {
@@ -205,7 +82,9 @@ test('failures distinguish busy, token, malformed data and write errors', () => 
   const { app, post, book } = setup();
   const lock = app.LockService.getScriptLock();
   lock.tryLock();
-  assert.equal(JSON.parse(app.doPost({}).text).code, 'busy');
+  const busy = JSON.parse(app.doPost({}).text);
+  assert.equal(busy.code, 'busy');
+  assert.equal(busy.version, 4);
   lock.releaseLock();
   assert.equal(post({ token: 'wrong' }).code, 'token');
   assert.equal(JSON.parse(app.doPost({ postData: { contents: '{' } }).text).code, 'data');
@@ -1171,7 +1050,7 @@ test('read-only connection lists valid copies without touching the workbook', ()
   const { post, sheets } = setup();
   const before = JSON.stringify(sheets);
   assert.deepEqual(post({ action: 'list' }), {
-    ok: true, version: 3, spreadsheetName: 'Sổ của tôi', copies: [], hasBackups: false, hasData: false
+    ok: true, version: 4, spreadsheetName: 'Sổ của tôi', copies: [], hasBackups: false, hasData: false
   });
   assert.equal(JSON.stringify(sheets), before);
   assert.equal(post(part(randomUUID(), 61, 0, 'a'.repeat(82) + '==')).code, 'data');
@@ -1249,4 +1128,335 @@ test('reclaim stale unfinished uploads before a new first part, preserving compl
   };
   assert.ok(post(next).ok);
   assert.deepEqual(tab.rows.slice(1).map(row => row[0]), [complete.id, active.id, next.id]);
+});
+
+test('mock and script run in one global context without Node bindings', () => {
+  const context = vm.createContext({});
+  vm.runInContext(fs.readFileSync(__dirname + '/mock.js', 'utf8'), context);
+  vm.runInContext(script, context);
+  context.connectPhone();
+  const token = context.PropertiesService.getScriptProperties().getProperty('token');
+  const send = request => {
+    const contents = JSON.stringify({ token, ...request });
+    return JSON.parse(context.doPost({ postData: { contents } }).text);
+  };
+  assert.ok(send({ action: 'list' }).ok);
+  assert.ok(send(start).ok);
+  assert.equal(send(push(0, [[rowName(1), '+123']])).head, 1);
+  assert.deepEqual(send(pull()).rows, [[rowName(1), 1, '+123']]);
+});
+
+const epoch = 'first';
+const salt = 'AQIDBAUGBwgJCgsMDQ4PEA==';
+const check = '+123';
+const start = { action: 'syncStart', epoch, salt, check, replacing: null };
+const info = { action: 'syncInfo' };
+const pull = (after = 0) => ({ action: 'syncPull', epoch, after });
+const push = (after, rows, id = randomUUID()) => ({ action: 'syncPush', epoch, after, rows, id });
+const stop = { action: 'syncStop', epoch };
+const rowName = i => String(i).padStart(43, '0');
+
+test('syncInfo is read-only and reports visible data and backups independently of history', () => {
+  const { post, sync, sheets, sheet } = setup();
+  const before = JSON.stringify(sheets);
+  assert.deepEqual(post(info), {
+    version: 4, ok: true, sync: null, hasData: false, hasBackups: false, spreadsheetName: 'Sổ của tôi'
+  });
+  assert.ok(JSON.stringify(sheets) === before);
+  assert.ok(post(part(randomUUID())).ok);
+  assert.equal(post(info).hasBackups, true);
+  assert.equal(post(info).hasData, false);
+  sync({ notices: [notice('one')] });
+  assert.equal(post(info).hasData, true);
+  assert.equal(sheet('Đồng bộ'), undefined);
+});
+
+test('syncStart compares the current epoch, owns a hidden tab by ID and syncStop removes only its history', () => {
+  const { post, book, sheet } = setup();
+  const foreign = book.insertSheet('Đồng bộ');
+  foreign.rows.push(['Giữ lại']);
+  assert.equal(post({ ...start, replacing: 'other' }).code, 'stale');
+  assert.equal(post(info).sync, null);
+  assert.ok(post(start).ok);
+  const tab = sheet('Đồng bộ (app)');
+  assert.ok(tab.isHidden);
+  assert.deepEqual(tab.rows[0], ['Mã phiên', epoch, salt, "'+123", 1]);
+  tab.name = 'Dữ liệu riêng';
+  assert.deepEqual(post(info).sync, { epoch, salt, check, format: 1, head: 0, count: 0 });
+  assert.ok(post(part(randomUUID())).ok);
+  for (const replacing of [null, 'wrong']) {
+    assert.equal(post({ ...start, epoch: 'second', replacing }).code, 'stale');
+  }
+  assert.equal(post(info).sync.epoch, epoch);
+  for (const request of [stop, pull(), push(0, [])]) {
+    assert.equal(post({ ...request, epoch: 'wrong' }).code, 'epoch');
+    assert.equal(post({ ...request, epoch: undefined }).code, 'epoch');
+  }
+  assert.ok(post(stop).ok);
+  assert.equal(post(info).sync, null);
+  for (const request of [stop, pull(), push(0, [])]) assert.equal(post(request).code, 'epoch');
+  assert.deepEqual(foreign.rows, [['Giữ lại']]);
+  assert.equal(post({ action: 'list' }).copies.length, 1);
+});
+
+test('invalid syncStart cannot create or replace history', () => {
+  const { post, sheet } = setup();
+  for (const change of [{ epoch: '' }, { epoch: 1 }, { salt: '' }, { salt: 'invalid' },
+      { check: null }, { check: '' }, { check: '=bad' }, { replacing: undefined }]) {
+    assert.equal(post({ ...start, ...change }).code, 'data');
+    assert.equal(sheet('Đồng bộ'), undefined);
+  }
+  assert.ok(post(start).ok);
+  assert.equal(post({ ...start, replacing: epoch }).code, 'data');
+  assert.equal(post({ ...start, epoch: 'next', replacing: epoch, salt: null }).code, 'data');
+  assert.equal(post(info).sync.epoch, epoch);
+});
+
+test('push replaces in place, keeps text literal and pulls in sequence order after a sort', () => {
+  const { post, sheet } = setup();
+  assert.ok(post(start).ok);
+  const tab = sheet('Đồng bộ');
+  tab.name = 'Lịch sử';
+  const a = rowName(1), b = '-' + 'b'.repeat(42), c = rowName(3), d = rowName(4);
+  assert.deepEqual(post(pull()), { version: 4, ok: true, head: 0, more: false, rows: [], landed: false });
+  assert.deepEqual(post(push(0, [[a, '0001'], [b, '+002'], [c, '1/12']])),
+    { version: 4, ok: true, head: 3 });
+  for (const i of [1, 2, 3]) {
+    assert.equal(tab.formats[i][0], '@');
+    assert.equal(tab.formats[i][2], '@');
+    assert.equal(typeof tab.rows[i][1], 'number');
+  }
+  assert.ok(tab.rows[2][0].startsWith("'-"));
+  assert.ok(tab.rows[2][2].startsWith("'+"));
+  [tab.rows[2], tab.rows[3]] = [tab.rows[3], tab.rows[2]];
+  assert.deepEqual(post(pull(1)).rows, [[b, 2, '+002'], [c, 3, '1/12']]);
+  assert.equal(post(push(3, [[d, '1e10'], [c, '=1+1'], [a, ' @x']])).head, 6);
+  assert.deepEqual(tab.rows.slice(1).map(line => line[1]), [6, 5, 2, 4]);
+  assert.equal(tab.rows[2][2], "'=1+1");
+  assert.equal(tab.rows[1][2], "' @x");
+  tab.rows[3][0] = b;
+  tab.rows[3][2] = '+002';
+  assert.deepEqual(post(pull(2)), { version: 4, ok: true, head: 6, more: false,
+    rows: [[d, 4, '1e10'], [c, 5, '=1+1'], [a, 6, ' @x']], landed: false });
+  assert.deepEqual(post(pull(6)).rows, []);
+  assert.deepEqual(post(info).sync, { epoch, salt, check, format: 1, head: 6, count: 4 });
+  assert.equal(post({ ...start, epoch: 'second', replacing: 'wrong' }).code, 'stale');
+  assert.equal(post(info).sync.count, 4);
+  assert.ok(post({ ...start, epoch: 'second', replacing: epoch }).ok);
+  assert.equal(tab.getLastRow(), 1);
+  assert.equal(post(pull()).code, 'epoch');
+  assert.deepEqual(post(info).sync, { epoch: 'second', salt, check, format: 1, head: 0, count: 0 });
+});
+
+test('push checks the entire batch and current head before writing', () => {
+  const { post, sheet } = setup();
+  assert.ok(post(start).ok);
+  const a = rowName(1), b = rowName(2);
+  assert.ok(post(push(0, [[a, 'one']])).ok);
+  const tab = sheet('Đồng bộ');
+  const before = JSON.stringify(tab);
+  for (const after of [-1, 1.5, '1', null, 2 ** 53]) {
+    assert.equal(post(pull(after)).code, 'data');
+    assert.equal(post(push(after, [[a, 'two']])).code, 'data');
+  }
+  for (const after of [0, 2]) assert.equal(post(push(after, [[b, 'two']])).code, 'stale');
+  for (const row of [[a, 'dup'], null, {}, [], [b], [b, 'x', 'y'], [null, 'x'], ['bad', 'x'],
+      [b + 'x', 'x'], ['=' + b.slice(1), 'x'], [b, 1], [b, ''], [b, 'a'.repeat(45001)]]) {
+    assert.equal(post(push(1, [[a, 'two'], row])).code, 'data');
+  }
+  assert.equal(post(push(1, null)).code, 'data');
+  assert.equal(post(push(1, Array.from({ length: 1001 }, (_, i) => [rowName(i), 'x']))).code, 'data');
+  assert.ok(JSON.stringify(tab) === before);
+});
+
+test('body limits apply per row and to each page, including exactly 700000 characters', () => {
+  const { post } = setup();
+  assert.ok(post(start).ok);
+  const full = Array.from({ length: 15 }, (_, i) => [rowName(i), 'a'.repeat(45000)]);
+  const batch = [...full, [rowName(15), 'b'.repeat(25000)]];
+  assert.equal(post(push(0, [...batch, [rowName(16), 'c']])).code, 'data');
+  assert.equal(post(push(0, batch)).head, 16);
+  assert.equal(post(push(16, [[rowName(16), 'c']])).head, 17);
+  const first = post(pull());
+  assert.equal(first.head, 17);
+  assert.equal(first.more, true);
+  assert.equal(first.rows.length, 16);
+  assert.equal(first.rows.at(-1)[1], 16);
+  assert.deepEqual(post(pull(16)), { version: 4, ok: true, head: 17, more: false, rows: [[rowName(16), 17, 'c']], landed: false });
+});
+
+test('visible writes require the active epoch and exact cursor before creating or changing any tab', () => {
+  const { post, sheet, sync, sheets, app } = setup();
+  const visible = { notices: [notice('new')], credits: [], gold: goldBook(),
+    assets: [{ name: 'Ví', amount: 10, percent: 100, updated: 0 }] };
+  const guard = { epoch, cursor: 1 };
+  const unchanged = (changes, code) => {
+    const before = JSON.stringify(sheets);
+    assert.equal(post({ ...visible, ...changes }).code, code);
+    assert.ok(JSON.stringify(sheets) === before);
+  };
+  unchanged({ sync: guard }, 'epoch');
+  assert.ok(post(start).ok);
+  assert.ok(post(push(0, [[rowName(1), 'one']])).ok);
+  for (let i = 0; i < 2; i++) {
+    unchanged({}, 'syncOn');
+    unchanged({ sync: null }, 'syncOn');
+    unchanged({ sync: { ...guard, epoch: 'other' } }, 'syncOn');
+    for (const cursor of [undefined, 0, 2, '1']) unchanged({ sync: { epoch, cursor } }, 'stale');
+    sync({ ...visible, sync: guard });
+    assert.equal(sheet('Giao dịch').rows[1][0], 'new');
+    app.connectPhone();
+  }
+  assert.ok(post(stop).ok);
+  unchanged({ sync: guard }, 'epoch');
+  sync({ notices: [notice('other')] });
+  assert.equal(sheet('Giao dịch').rows[2][0], 'other');
+});
+
+test('damaged history blocks reads, writes, replacement and stop but leaves backup access intact', () => {
+  const { post, sheet, sheets } = setup();
+  const a = rowName(1), b = rowName(2);
+  assert.ok(post(start).ok);
+  assert.ok(post(push(0, [[a, 'one'], [b, 'two']])).ok);
+  const tab = sheet('Đồng bộ');
+  const original = structuredClone(tab.rows);
+  for (const [r, c, value] of [[0, 0, 'bad'], [0, 1, ''], [0, 2, 123], [0, 3, ''], [0, 4, 2],
+      [1, 0, 'bad'], [1, 0, b], [1, 1, 0], [1, 1, 2], [1, 1, 1.5], [1, 1, '1'],
+      [1, 2, 123], [1, 2, ''], [1, 2, '=A1'], [1, 3, 'extra'], [0, 5, 'extra']]) {
+    tab.rows = structuredClone(original);
+    tab.rows[r][c] = value;
+    const before = JSON.stringify(sheets);
+    for (const request of [info, pull(), push(2, [[a, 'change']]), { ...start, epoch: 'next', replacing: epoch },
+        stop, { sync: { epoch, cursor: 2 } }]) {
+      assert.equal(post(request).code, 'syncLayout');
+    }
+    assert.ok(JSON.stringify(sheets) === before);
+    assert.ok(post({ action: 'list' }).ok);
+  }
+  tab.clearContents();
+  assert.equal(post(info).code, 'syncLayout');
+});
+
+test('a partial push leaves a recoverable head even when physical and sequence order differ', () => {
+  const { app, post, sheet } = setup();
+  const a = rowName(1), b = rowName(2), c = rowName(3);
+  assert.ok(post(start).ok);
+  assert.equal(post(push(0, [[a, 'one'], [b, 'two'], [c, 'three']])).head, 3);
+  const tab = sheet('Đồng bộ');
+  interceptOnce(tab, 'setValues', row => row === 2, () => { throw Error('interrupted'); });
+  let flushed = false;
+  app.SpreadsheetApp.flush = () => { flushed = true; };
+  const batch = [[c, 'new three'], [a, 'new one']];
+  assert.equal(post(push(3, batch)).code, 'write');
+  assert.ok(flushed);
+  assert.equal(post(push(3, batch)).code, 'stale');
+  assert.deepEqual(post(pull(3)), { version: 4, ok: true, head: 5, rows: [[a, 5, 'new one']], more: false, landed: false });
+  assert.equal(post(info).sync.head, 5);
+  assert.equal(post(push(5, [batch[0]])).head, 6);
+  assert.deepEqual(post(pull()).rows, [[b, 2, 'two'], [a, 5, 'new one'], [c, 6, 'new three']]);
+});
+
+test('push stops if a user moves a row while its cells are formatted', () => {
+  const { post, sheet } = setup();
+  assert.ok(post(start).ok);
+  const a = rowName(1), b = rowName(2);
+  assert.equal(post(push(0, [[a, 'one'], [b, 'two']])).head, 2);
+  const tab = sheet('Đồng bộ');
+  interceptOnce(tab, 'setNumberFormat', row => row === 2, () => {
+    [tab.rows[1], tab.rows[2]] = [tab.rows[2], tab.rows[1]];
+  });
+  assert.equal(post(push(2, [[a, 'new']])).code, 'busy');
+  assert.deepEqual(post(pull()).rows, [[a, 1, 'one'], [b, 2, 'two']]);
+});
+
+test('pulling 5000 rows and pushing 1000 use a few ranges each', () => {
+  const { post, sheet } = setup();
+  assert.ok(post(start).ok);
+  const tab = sheet('Đồng bộ');
+  for (let n = 0; n < 5000; n += 1000) {
+    const batch = Array.from({ length: 1000 }, (_, i) => [rowName(n + i), '0001']);
+    tab.rangeCalls = 0;
+    assert.equal(post(push(n, batch)).head, n + 1000);
+    assert.ok(tab.rangeCalls <= 8);
+  }
+  tab.rangeCalls = 0;
+  const page = post(pull());
+  assert.equal(page.rows.length, 5000);
+  assert.equal(page.more, false);
+  assert.ok(tab.rangeCalls <= 3);
+  const changes = Array.from({ length: 1000 }, (_, i) => [rowName(5 * i), '+111']);
+  tab.rangeCalls = 0;
+  assert.equal(post(push(5000, changes)).head, 6000);
+  assert.ok(tab.rangeCalls <= 12, String(tab.rangeCalls));
+  const updated = post(pull());
+  assert.equal(updated.rows.length, 5000);
+  assert.deepEqual(updated.rows[0], [rowName(1), 2, '0001']);
+  assert.deepEqual(updated.rows.at(-1), [rowName(4995), 6000, '+111']);
+});
+
+test('a pull tells whether an upload without a reply landed, also after another device replaced its rows', () => {
+  const { post } = setup();
+  assert.ok(post(start).ok);
+  const id = randomUUID(), refused = randomUUID();
+  assert.ok(post(push(0, [[rowName(1), '0001']], id)).ok);
+  assert.equal(post(push(0, [[rowName(1), '0003']], refused)).code, 'stale');
+  assert.ok(post(push(1, [[rowName(1), '0002']])).ok);
+  const page = post({ ...pull(), sent: id });
+  assert.equal(page.landed, true);
+  assert.deepEqual(page.rows, [[rowName(1), 2, '0002']]);
+  assert.equal(post({ ...pull(), sent: refused }).landed, false);
+  assert.equal(post(pull()).landed, false);
+  assert.equal(post({ ...push(2, []), id: 'x' }).code, 'data');
+  assert.ok(post({ ...start, epoch: 'second', replacing: epoch }).ok);
+  assert.equal(post({ ...pull(), epoch: 'second', sent: id }).landed, false);
+});
+
+test('a pull with nothing new does not read the bodies', () => {
+  const { post, sheet } = setup();
+  assert.ok(post(start).ok);
+  assert.deepEqual(post(pull()), { version: 4, ok: true, head: 0, more: false, rows: [], landed: false });
+  assert.equal(post(push(0, [[rowName(1), '0001'], [rowName(2), '0002']])).head, 2);
+  const tab = sheet('Đồng bộ');
+  const getRange = tab.getRange;
+  tab.getRange = function (row, column, height = 1, width = 1) {
+    assert.ok(row === 1 || column + width - 1 < 3, 'read a body');
+    return getRange.call(this, row, column, height, width);
+  };
+  assert.deepEqual(post(pull(2)), { version: 4, ok: true, head: 2, more: false, rows: [], landed: false });
+  tab.getRange = getRange;
+  assert.equal(post({ ...pull(2), epoch: 'other' }).code, 'epoch');
+  assert.equal(post(pull(1)).rows.length, 1);
+  assert.deepEqual(post(pull(3)).head, 2);
+});
+
+test('a change to the epoch or an intervening cell during a scattered push stops the write', () => {
+  for (const [row, column] of [[0, 1], [2, 2]]) {
+    const { post, sheet } = setup();
+    assert.ok(post(start).ok);
+    const batch = Array.from({ length: 5 }, (_, i) => [rowName(i), 'old']);
+    assert.equal(post(push(0, batch)).head, 5);
+    const tab = sheet('Đồng bộ');
+    const writes = tab.writes.length;
+    interceptOnce(tab, 'setNumberFormat', r => r === 2, () => { tab.rows[row][column] = 'edited'; });
+    assert.equal(post(push(5, [0, 2, 4].map(i => [rowName(i), 'new']))).code, 'busy');
+    assert.equal(tab.writes.length, writes);
+    assert.equal(tab.rows[row][column], 'edited');
+  }
+});
+
+test('sync actions share the token and lock and cannot change the workbook on refusal', () => {
+  const { app, post, sheets } = setup();
+  assert.ok(post(start).ok);
+  const before = JSON.stringify(sheets);
+  for (const request of [info, { ...start, epoch: 'second', replacing: epoch }, pull(), push(0, [[rowName(1), 'one']]), stop]) {
+    assert.equal(post({ ...request, token: 'wrong' }).code, 'token');
+    const lock = app.LockService.getScriptLock();
+    assert.ok(lock.tryLock());
+    try {
+      const result = JSON.parse(app.doPost({ postData: { contents: JSON.stringify(request) } }).text);
+      assert.equal(result.code, 'busy');
+      assert.equal(result.version, 4);
+    } finally { lock.releaseLock(); }
+  }
+  assert.ok(JSON.stringify(sheets) === before);
 });
