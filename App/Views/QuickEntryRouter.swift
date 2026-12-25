@@ -12,6 +12,7 @@ struct QuickEntryTarget: Identifiable {
         #if DEBUG
         case demoNew
         case demoCalc
+        case demoMove
         #endif
     }
 
@@ -225,6 +226,10 @@ final class QuickEntryRouter {
 
     func openDemoCalc() {
         present(QuickEntryTarget(mode: .demoCalc))
+    }
+
+    func openDemoMove() {
+        present(QuickEntryTarget(mode: .demoMove))
     }
 
     func showDemoSavedToast(

@@ -65,9 +65,12 @@ struct RecordOccurrenceSheet: View {
             VStack(spacing: 0) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        OccurrenceAmountHeader(
-                            direction: direction,
-                            expression: expression
+                        ExpressionAmountHeader(
+                            expression: expression,
+                            activeColor: direction == .outgoing ? LedgerColors.moneyOut : .primary,
+                            accessibilityLabel: "Số tiền \(direction == .incoming ? "thu" : "chi")",
+                            masksAmount: LedgerFormat.hidesAmounts && initialAmount != nil
+                                && expression.value == initialAmount && !expression.isCalculation
                         ) {
                             isContentFocused = false
                         }
@@ -438,102 +441,5 @@ struct RecordOccurrenceSheet: View {
         } catch {
             errorMessage = error.localizedDescription
         }
-    }
-}
-
-private struct OccurrenceAmountHeader: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    let direction: Direction
-    let expression: AmountExpression
-    let onTap: () -> Void
-
-    private var problemMessage: String? {
-        guard let problem = expression.problem else { return nil }
-        switch problem {
-        case .divisionByZero: return "Không chia được cho 0"
-        case .negative: return "Kết quả nhỏ hơn 0"
-        case .tooLarge: return "Số quá lớn"
-        }
-    }
-
-    private var displayValue: String {
-        if expression.problem != nil {
-            return "\u{2013}"
-        }
-        if let value = expression.value, value > 0 {
-            return LedgerFormat.unsignedAmount(value)
-        }
-        return LedgerFormat.unsignedAmount(0)
-    }
-
-    private var heroColor: Color {
-        if expression.problem != nil {
-            return LedgerColors.secondaryText
-        }
-        if let value = expression.value, value > 0 {
-            return direction == .outgoing ? LedgerColors.moneyOut : .primary
-        }
-        return LedgerColors.secondaryText.opacity(0.6)
-    }
-
-    private var accessibilityValueText: String {
-        guard expression.isCalculation else {
-            return problemMessage ?? displayValue
-        }
-        let operatorWords: [String: String] = [
-            AmountExpression.Operation.add.symbol: "cộng",
-            AmountExpression.Operation.subtract.symbol: "trừ",
-            AmountExpression.Operation.multiply.symbol: "nhân",
-            AmountExpression.Operation.divide.symbol: "chia"
-        ]
-        let tokens = expression.text(LedgerFormat.plainAmount)
-            .split(separator: " ")
-            .map(String.init)
-        let hasPendingOperation = tokens.last.map { operatorWords[$0] != nil } ?? false
-        let spokenExpression = tokens.map { operatorWords[$0] ?? $0 }.joined(separator: " ")
-
-        var parts = [spokenExpression, problemMessage ?? displayValue]
-        if hasPendingOperation {
-            parts.append("đang chờ số tiếp theo")
-        }
-        return parts.joined(separator: ", ")
-    }
-
-    var body: some View {
-        Button(action: onTap) {
-            VStack(spacing: 4) {
-                if let problemMessage {
-                    Text(verbatim: problemMessage)
-                        .font(AppFont.label)
-                        .foregroundStyle(LedgerColors.moneyOut)
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                        .minimumScaleFactor(0.85)
-                        .multilineTextAlignment(.center)
-                } else if expression.isCalculation {
-                    Text(verbatim: expression.text(LedgerFormat.plainAmount))
-                        .font(AppFont.label)
-                        .monospacedDigit()
-                        .foregroundStyle(LedgerColors.expressionText)
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                        .truncationMode(.head)
-                        .minimumScaleFactor(0.85)
-                        .multilineTextAlignment(.center)
-                }
-
-                AmountText(value: displayValue, smallerCurrency: true)
-                    .font(AppFont.hero)
-                    .foregroundStyle(heroColor)
-                    .contentTransition(reduceMotion ? .identity : .numericText())
-                    .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: displayValue)
-            }
-            .frame(maxWidth: .infinity, alignment: .center)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Số tiền \(direction == .incoming ? "thu" : "chi")")
-        .accessibilityValue(accessibilityValueText)
-        .accessibilityHint("Chạm để hiện bàn phím số")
     }
 }
