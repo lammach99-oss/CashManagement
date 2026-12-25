@@ -55,6 +55,8 @@ public struct Posting<ID: Hashable & Comparable> {
         public var group: String?
         public var countedByUser = false
         public var matchesEntry = false
+        public var isHistoryOnly = false
+        public var isDetachedCardEntry = false
         public var possibleDuplicate = false
         public var categoryID: String?
         public var categoryName: String?
@@ -81,7 +83,8 @@ public struct Posting<ID: Hashable & Comparable> {
         public var reading: BalanceReading? {
             guard notice?.source.profile.feedsAutomatic == true, let balance,
                   !possibleDuplicate || matchesEntry else { return nil }
-            return BalanceReading(account: account, balance: balance, date: date)
+            return BalanceReading(account: account, balance: balance, date: date,
+                                  amount: direction == .incoming ? amount : -amount)
         }
 
         public var item: LedgerItem<ID> {
@@ -91,6 +94,7 @@ public struct Posting<ID: Hashable & Comparable> {
         }
 
         fileprivate func posting(on id: ID) -> (Date, Int64)? {
+            guard !isHistoryOnly else { return nil }
             if id == card, let enteredAt { return (enteredAt, delta) }
             if id == otherCard, let otherEnteredAt, joinID == nil {
                 return (otherEnteredAt, direction == .outgoing ? amount : -amount)
@@ -106,6 +110,14 @@ public struct Posting<ID: Hashable & Comparable> {
             transfer = spending ? nil : move
             categoryID = spending ? link.category?.id : nil
             categoryName = spending ? link.category?.name : nil
+        }
+
+        fileprivate mutating func clearInheritedPosting() {
+            guard notice?.source.profile.carriesBalance == true else { return }
+            card = nil
+            enteredAt = nil
+            coveredAt = nil
+            delta = 0
         }
 
         fileprivate var canMark: Bool {
@@ -189,7 +201,7 @@ public struct Posting<ID: Hashable & Comparable> {
             let old = rows[row.id]
             try prepare(&row, old: old, payment: payment, now: now)
             put(row)
-            proposed = row.id
+            if !row.isHistoryOnly { proposed = row.id }
         case .notice(var row):
             guard let source = row.notice?.source, row.amount > 0 else { throw Failure.unavailable }
             if !source.profile.carriesBalance {
@@ -212,14 +224,21 @@ public struct Posting<ID: Hashable & Comparable> {
                 row.creditID = nil
                 row.creditKind = nil
                 row.transfer = nil
+                row.clearInheritedPosting()
             }
             row.creditAt = nil
             row.isOpening = false
             put(row)
         case .removeCredit(let id):
             for var row in before.rows.values where row.creditID == id {
-                row.creditID = nil
+                if row.item.isRefund, row.categoryID == nil {
+                    let refund = Categories.builtIn.first { $0.id == "hoan-tien" }
+                    row.categoryID = refund?.id
+                    row.categoryName = refund?.name
+                }
+                row.isDetachedCardEntry = !DuplicateRule.canMatch(credit: row.creditKind, transfer: row.transfer)
                 row.creditKind = nil
+                row.creditID = nil
                 row.creditAt = nil
                 put(row)
             }
@@ -231,6 +250,13 @@ public struct Posting<ID: Hashable & Comparable> {
         case .count(let id, let counted):
             guard var row = rows[id], row.notice != nil,
                   (counted ? row.possibleDuplicate : row.countedByUser) else { return }
+            // On undo, reconsider the group's temporary match in arrival order.
+            if !counted, let group = row.group {
+                for var peer in before.rows.values where peer.group == group && peer.matchesEntry {
+                    peer.matchesEntry = false
+                    put(peer)
+                }
+            }
             row.countedByUser = counted
             put(row)
         case .mark(let id, let other):
@@ -265,7 +291,7 @@ public struct Posting<ID: Hashable & Comparable> {
 
         var directions = [Int64: Set<Direction>]()
         for id in affected {
-            for case let row? in [before.rows[id], rows[id]] {
+            for case let row? in [before.rows[id], rows[id]] where !row.isHistoryOnly {
                 directions[row.amount, default: []].insert(row.direction)
                 if row.transfer == .betweenCards { directions[row.amount] = [.outgoing, .incoming] }
             }
@@ -314,11 +340,11 @@ public struct Posting<ID: Hashable & Comparable> {
         guard var row = rows[id], let source = row.notice?.source, let own = card(for: source),
               own.id != other, cards[other]?.selectable == true, own.selectable,
               row.canMark else { throw Failure.invalidMove }
+        row.clearInheritedPosting()
+        guard row.card != other else { throw Failure.invalidMove }
         row.transfer = .betweenCards
         row.otherCard = other
         row.otherEnteredAt = row.date
-        row.categoryID = nil
-        row.categoryName = nil
         return row
     }
 
@@ -327,6 +353,16 @@ public struct Posting<ID: Hashable & Comparable> {
             guard let old, old.card == card, old.amount == row.amount, old.direction == row.direction,
                   old.otherCard == row.otherCard else { throw Failure.unavailable }
         }
+        if old?.isHistoryOnly == true || row.isHistoryOnly {
+            guard row.otherCard == nil, row.transfer == nil, payment == nil, row.creditID == nil else {
+                throw Failure.invalidMove
+            }
+            row.isHistoryOnly = true
+            row.enteredAt = nil
+            row.coveredAt = nil
+            row.delta = 0
+            return
+        }
         let locked = old?.transfer != nil || (old?.creditKind != nil && old?.creditKind != .card)
         if let target = row.otherCard {
             guard old?.creditID == nil else { throw Failure.invalidMove }
@@ -334,8 +370,8 @@ public struct Posting<ID: Hashable & Comparable> {
                   row.direction == .outgoing, row.creditID == nil, payment == nil,
                   !locked || old?.transfer == .betweenCards else { throw Failure.invalidMove }
             row.transfer = .betweenCards
-            row.categoryID = nil
-            row.categoryName = nil
+            row.categoryID = old?.categoryID
+            row.categoryName = old?.categoryName
             row.otherEnteredAt = old?.otherCard == target ? old?.otherEnteredAt ?? now : now
         } else if let old, locked {
             guard old.transfer != .betweenCards, old.direction == row.direction, row.creditID == nil else {
@@ -358,6 +394,7 @@ public struct Posting<ID: Hashable & Comparable> {
             guard row.creditKind == .card, row.card == nil else { throw Failure.invalidMove }
             row.creditAt = old?.creditID == id ? old?.creditAt ?? now : now
         }
+        row.isDetachedCardEntry = old?.isDetachedCardEntry == true && row.card == nil && row.creditID == nil
         row.coveredAt = nil
     }
 
@@ -369,7 +406,8 @@ public struct Posting<ID: Hashable & Comparable> {
     private mutating func match(_ group: [Row], direction: Direction, removing deleted: Row?,
                                 proposed: ID?) {
         let manual = group.filter { row in
-            guard row.notice == nil, DuplicateRule.canMatch(credit: row.creditKind, transfer: row.transfer) else {
+            guard row.notice == nil, !row.isHistoryOnly, !row.isDetachedCardEntry,
+                  DuplicateRule.canMatch(credit: row.creditKind, transfer: row.transfer) else {
                 return false
             }
             return row.transfer == .betweenCards ? role(row, direction) != nil : row.direction == direction
@@ -383,7 +421,7 @@ public struct Posting<ID: Hashable & Comparable> {
                          countedByUser: row.countedByUser,
                          legacyRepeat: row.group == nil && row.possibleDuplicate && !row.matchesEntry,
                          creditID: row.creditID, hasTransfer: row.transfer != nil,
-                         isMove: row.transfer == .betweenCards, key: row.key)
+                         matchesEntry: row.matchesEntry, isMove: row.transfer == .betweenCards, key: row.key)
         }
         func inputs(_ entries: [Row]) -> [DuplicateRule.Manual] {
             entries.map { .init($0.date, creditID: $0.creditID,
@@ -438,14 +476,16 @@ public struct Posting<ID: Hashable & Comparable> {
 
     private func inherit(from old: Row, into row: inout Row, released: Bool) {
         if released && old.transfer == .betweenCards { return }
+        if old.isOpening, old.creditID != nil, row.creditID == old.creditID {
+            row.creditAt = old.creditAt
+            row.isOpening = true
+        }
         if row.creditID == nil, old.creditID != nil || old.transfer != nil {
             row.creditID = old.creditID
             row.creditKind = old.creditKind
             row.creditAt = old.creditAt
             row.isOpening = old.isOpening
             row.transfer = old.transfer
-            row.categoryID = old.categoryID
-            row.categoryName = old.categoryName
             if old.card != nil {
                 row.card = old.card
                 row.enteredAt = old.enteredAt
@@ -455,7 +495,8 @@ public struct Posting<ID: Hashable & Comparable> {
             row.otherCard = old.otherCard
             row.otherEnteredAt = old.otherEnteredAt
             row.joinID = old.joinID
-        } else if released, old.creditID == nil, row.categoryID == nil, row.categoryName == nil {
+        }
+        if row.categoryID == nil, row.categoryName == nil {
             row.categoryID = old.categoryID
             row.categoryName = old.categoryName
         }
@@ -491,6 +532,7 @@ public struct Posting<ID: Hashable & Comparable> {
             return
         }
         let wallet = card.wallet(rows.values.filter { $0.id != row.id }, bank: reading)
+        // A later bank balance remains authoritative, so editing a covered move corrects only the other card.
         let entered = old?.card == id ? old?.enteredAt ?? now : now
         guard let result = wallet.posting(row.amount, row.direction, at: entered,
                                           coveredAt: reading == nil ? nil : row.coveredAt) else {

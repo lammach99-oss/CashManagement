@@ -13,10 +13,22 @@ public struct CategoryRule: Equatable {
         }
     }
 
+    private static let referenceLabels: Set<String> = [
+        "REF", "REFERENCE", "GD", "MA", "SO", "FT", "ID", "TXN", "TRX", "CODE", "NO"
+    ]
+
     private static func tokens(_ memo: String) -> [String] {
-        memo.folding(options: .diacriticInsensitive, locale: Locale(identifier: "vi_VN"))
+        let parts = memo.folding(options: .diacriticInsensitive, locale: Locale(identifier: "vi_VN"))
             .uppercased().replacingOccurrences(of: "Đ", with: "D")
             .split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        var words: [String] = []
+        for part in parts {
+            if part.contains(where: \.isNumber) {
+                while let last = words.last, referenceLabels.contains(last) { words.removeLast() }
+            }
+            words.append(part)
+        }
+        return words
     }
 
     public static func suggest(memo: String, categoryID: String, earlier: [Row]) -> [String]? {

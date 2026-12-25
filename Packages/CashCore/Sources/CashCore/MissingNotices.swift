@@ -1,6 +1,8 @@
 import Foundation
 
 public enum MissingNotices {
+    static let reorderWindow = DuplicateRule.window
+
     public struct Reading {
         let id: String
         let date: Date
@@ -43,26 +45,38 @@ public enum MissingNotices {
             $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date
         }
 
-        func gap(_ a: Reading, _ b: Reading) -> Gap? {
+        let entries = manual.sorted { $0.date < $1.date }
+        func gap(_ a: Reading, _ b: Reading, _ used: inout Set<Int>) -> Gap? {
             guard let previous = a.balance, let next = b.balance else { return nil }
             let difference = Int128(next) - Int128(previous) - Int128(b.amount)
             guard difference != 0 else { return nil }
             let start = min(a.date, b.date), end = max(a.date, b.date)
             var sum: Int128 = 0
-            for entry in manual where start < entry.date && entry.date < end {
-                if Int128(entry.amount) == difference { return nil }
+            var between: [Int] = []
+            for (index, entry) in entries.enumerated() {
+                if entry.date >= end { break }
+                guard start < entry.date, !used.contains(index) else { continue }
+                if Int128(entry.amount) == difference {
+                    used.insert(index)
+                    return nil
+                }
+                between.append(index)
                 sum += Int128(entry.amount)
             }
-            guard sum != difference else { return nil }
+            if sum == difference {
+                used.formUnion(between)
+                return nil
+            }
             let key = [account, a.id, b.id].map { "\($0.utf8.count):\($0)" }.joined()
             return Gap(previousID: a.id, nextID: b.id, difference: Int64(clamping: difference), key: key)
         }
 
-        let chronological = zip(rows, rows.dropFirst()).compactMap { gap($0, $1) }
+        var used = Set<Int>()
+        let chronological = zip(rows, rows.dropFirst()).compactMap { gap($0, $1, &used) }
         // Try continuous chains first. A burst can have many valid links and very few real gaps.
         var limit = 0
         while limit < chronological.count {
-            if let best = bestChain(rows, maxGaps: limit, gap: gap) {
+            if let best = bestChain(rows, maxGaps: limit, fallback: chronological, gap: gap) {
                 return best.filter { !ignored.contains($0.key) }
             }
             if limit == chronological.count - 1 { break }
@@ -74,6 +88,7 @@ public enum MissingNotices {
     private struct Position: Hashable {
         let last: Int
         let pending: [Int]
+        let used: Set<Int>
     }
 
     private struct Chain {
@@ -85,35 +100,40 @@ public enum MissingNotices {
         }
     }
 
-    // Only the last balance and the skipped readings affect the rest of a chain.
+    // Overlapping intervals can use the same manual entry, so its allocation is part of the state.
     // Merge equivalent prefixes, preserving chronological order on ties.
-    private static func bestChain(_ rows: [Reading], maxGaps: Int,
-                                  gap: (Reading, Reading) -> Gap?) -> [Gap]? {
-        var paths = [(Position(last: -1, pending: []), Chain())]
+    private static func bestChain(_ rows: [Reading], maxGaps: Int, fallback: [Gap],
+                                  gap: (Reading, Reading, inout Set<Int>) -> Gap?) -> [Gap]? {
+        var paths = [(Position(last: -1, pending: [], used: []), Chain())]
         for depth in rows.indices {
             var next: [(Position, Chain)] = []
             var slots: [Position: Int] = [:]
+            // Bound each frontier by the state it retains, including long pending lists.
+            var budget = 65_536
             for (position, chain) in paths {
                 var choices = position.pending
                 let cursor = depth + choices.count
                 let earliest = rows[choices.first ?? cursor].date
                 for index in cursor..<rows.count {
-                    if rows[index].date.timeIntervalSince(earliest) > DuplicateRule.window { break }
+                    if rows[index].date.timeIntervalSince(earliest) > reorderWindow { break }
                     choices.append(index)
                 }
                 for (offset, index) in choices.enumerated() {
                     var pending = choices
                     pending.remove(at: offset)
-                    let key = Position(last: index, pending: pending)
+                    var used = position.used
                     var candidate = chain
                     candidate.inversions += offset
-                    if position.last >= 0, let missing = gap(rows[position.last], rows[index]) {
+                    if position.last >= 0, let missing = gap(rows[position.last], rows[index], &used) {
                         guard candidate.gaps.count < maxGaps else { continue }
                         candidate.gaps.append(missing)
                     }
+                    let key = Position(last: index, pending: pending, used: used)
                     if let slot = slots[key] {
                         if candidate.beats(next[slot].1) { next[slot].1 = candidate }
                     } else {
+                        budget -= 1 + pending.count + used.count + candidate.gaps.count
+                        guard budget >= 0 else { return fallback }
                         slots[key] = next.count
                         next.append((key, candidate))
                     }

@@ -152,6 +152,7 @@ struct PostingSession {
             row.processed = true
             row.reviewReason = nil
             row.isManual = value.notice == nil
+            row.isHistoryOnly = value.isHistoryOnly
             row.balance = value.balance
             row.accountLast4 = value.account
             row.arrivedAt = value.arrivedAt
@@ -162,6 +163,7 @@ struct PostingSession {
             row.categoryID = value.categoryID
             row.categoryName = value.categoryName
             if row.credit !== credit { row.credit = credit }
+            row.isDetachedCardEntry = value.isDetachedCardEntry
             row.creditAt = value.creditAt
             row.isCreditOpening = value.isOpening
             row.transferKind = value.transfer?.rawValue

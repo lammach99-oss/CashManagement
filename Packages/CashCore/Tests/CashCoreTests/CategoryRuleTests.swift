@@ -1,4 +1,5 @@
 import CashCore
+import Foundation
 import XCTest
 
 final class CategoryRuleTests: XCTestCase {
@@ -11,6 +12,25 @@ final class CategoryRuleTests: XCTestCase {
         ]
         XCTAssertEqual(CategoryRule.suggest(memo: memo, categoryID: "shop", earlier: rows), ["DO", "PHO"])
         XCTAssertNil(CategoryRule.suggest(memo: "Mây ck 8z Q", categoryID: "shop", earlier: rows))
+    }
+
+    func testReferenceOnlyDebitsCannotShareAFoodRule() {
+        let words = CategoryRule.suggest(memo: "GD REF-8391", categoryID: "food", earlier: [])
+        XCTAssertNil(words)
+        let rules = words.map { [CategoryRule(id: "a", words: $0, source: "cloud",
+                                              direction: .outgoing, categoryID: "food")] } ?? []
+        let next = category("GD REF-7722", rules)
+        let items = [("a", 50, "food" as String?), ("b", 300, next)].map { id, amount, category in
+            LedgerItem(id: id, date: Date(timeIntervalSince1970: 1), direction: .outgoing, amount: Int64(amount),
+                       needsReview: false, possibleDuplicate: false, categoryID: category)
+        }
+        let report = PeriodFigures(items, period: .month, start: Date(timeIntervalSince1970: 0),
+                                   calendar: Calendar(identifier: .gregorian))
+        XCTAssertEqual(report.budget(limit: 100, categoryID: "food")?.spent, 50)
+        for memo in ["Mã GD: 8391", "Số FT-8391", "MA AB8391", "Số 8391", "ID: 8391", "TXN-8391"] {
+            XCTAssertNil(CategoryRule.suggest(memo: memo, categoryID: "food", earlier: []), memo)
+        }
+        XCTAssertEqual(CategoryRule.suggest(memo: "Mây REF-8391", categoryID: "food", earlier: []), ["MAY"])
     }
 
     private let broad = CategoryRule(id: "a", words: ["trà"], source: "cloud", direction: .outgoing, categoryID: "food")

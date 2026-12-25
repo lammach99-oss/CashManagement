@@ -99,7 +99,7 @@ final class PeriodFiguresTests: XCTestCase {
         let comparison = try XCTUnwrap(march.comparison(asOf: date(3, 30)))
         XCTAssertNil(comparison.days)
         XCTAssertEqual(comparison.previousOutgoing, 90)
-        XCTAssertEqual(comparison.outgoing, march.totals.outgoing)
+        XCTAssertEqual(comparison.outgoing, 140)
         XCTAssertEqual(march.totals.outgoing, 340)
         XCTAssertNil(march.comparison(asOf: date(3, 25)))
         let finished = try XCTUnwrap(march.comparison(asOf: date(4)))
@@ -119,6 +119,7 @@ final class PeriodFiguresTests: XCTestCase {
         XCTAssertEqual(comparison.previousStart, date(11))
         XCTAssertEqual(comparison.days, 25)
         XCTAssertEqual(comparison.previousOutgoing, 60)
+        XCTAssertEqual(comparison.outgoing, 40)
     }
 
     func testRunningQuarterAndYearIncludeTheEntireLocalDay() throws {

@@ -91,6 +91,7 @@ enum MissingNoticeStore {
         row.accountLast4 = first.accountLast4
         context.insert(row)
         // History only. No posting or matching against either of the known bank readings.
+        row.isHistoryOnly = true
         row.card = asset
         if gap.date == first.receivedAt || gap.date == last.receivedAt {
             // Identical timestamps have no interior date for CashCore to find.

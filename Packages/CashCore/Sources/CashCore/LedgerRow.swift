@@ -21,8 +21,16 @@ public struct LedgerRow<ID: Hashable>: Identifiable, Hashable {
     public var matchesEntry = false
     public var countedByUser = false
     public var possibleDuplicate = false
-    public var categoryID: String?
-    public var categoryName: String?
+    private var savedCategoryID: String?
+    private var savedCategoryName: String?
+    public var categoryID: String? {
+        get { ledgerItem.categoryID }
+        set { savedCategoryID = newValue }
+    }
+    public var categoryName: String? {
+        get { ledgerItem.categoryName }
+        set { savedCategoryName = newValue }
+    }
     public var isManual = false
     public var cardID: ID?
     public var cardName: String?
@@ -49,7 +57,8 @@ public struct LedgerRow<ID: Hashable>: Identifiable, Hashable {
 
     public var ledgerItem: LedgerItem<ID> {
         LedgerItem(id: id, date: receivedAt, direction: direction, amount: amount, needsReview: needsReview,
-                   possibleDuplicate: possibleDuplicate, categoryID: categoryID, transfer: transfer, creditKind: creditKind)
+                   possibleDuplicate: possibleDuplicate, categoryID: savedCategoryID, transfer: transfer,
+                   creditKind: creditKind, categoryName: savedCategoryName)
     }
 
     public func hidesUnrecognizedNotice(hidingAmounts hidden: Bool) -> Bool {

@@ -35,12 +35,14 @@ final class StoredNotice {
     var joinID: String?
     var cardDelta: Int64 = 0
     var credit: StoredCredit?
+    var isDetachedCardEntry = false
     var creditAt: Date?
     var isCreditOpening = false
     var transferKind: String?
 
     // Hand-completed bank notices retain their original source and raw fields.
     var isManual = false
+    var isHistoryOnly = false
 
     init(manualAt date: Date) {
         syncID = UUID().uuidString
@@ -79,6 +81,7 @@ final class StoredNotice {
         var row = Money.Row(id: persistentModelID, date: receivedAt, amount: amount, direction: direction)
         row.syncID = syncID
         row.notice = raw
+        row.isHistoryOnly = isHistoryOnly
         row.balance = balance
         row.account = accountLast4
         row.arrivedAt = arrivedAt
@@ -90,6 +93,7 @@ final class StoredNotice {
         row.categoryName = categoryName
         row.creditID = credit?.reminderID
         row.creditKind = credit?.kind
+        row.isDetachedCardEntry = isDetachedCardEntry
         row.creditAt = creditAt
         row.isOpening = isCreditOpening
         row.transfer = transferKind.flatMap(Transfer.init(rawValue:))

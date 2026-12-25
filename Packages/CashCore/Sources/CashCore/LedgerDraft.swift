@@ -32,6 +32,18 @@ public struct LedgerDraft<ID: Hashable>: Equatable {
         self.isCreditOpening = isCreditOpening
         self.syncID = syncID
     }
+
+    /// Keep the same tie-breaker when a credit form rebuilds its entry for preview and save.
+    public func creditEntry(direction: Direction, amount: Int64?, card: Card, creditID: String?) -> Self {
+        var entry = self
+        entry.direction = direction
+        entry.amount = amount
+        entry.card = card
+        entry.isCreditOpening = creditID == nil
+        // A new credit cannot own any notice already on file.
+        entry.moveCreditID = creditID ?? syncID
+        return entry
+    }
 }
 
 extension LedgerRow {
