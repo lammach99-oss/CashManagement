@@ -44,6 +44,10 @@ jobs:
     needs: [core-tests, sheet-tests]
     runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [checks, light, variants, ipad]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,11 +58,11 @@ jobs:
           command -v xcodegen >/dev/null || brew install xcodegen
           xcodegen generate
       - name: Capture simulator screenshots
-        run: bash scripts/screenshots.sh
+        run: bash scripts/screenshots.sh ${{ matrix.part }}
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && matrix.part != 'checks'
         with:
-          name: CashManagement-screenshots
+          name: CashManagement-screenshots-${{ matrix.part }}
           path: screenshots/*.png
           if-no-files-found: error
           retention-days: 14
