@@ -288,6 +288,7 @@ struct WalletView: View {
             .padding(.top, 4)
             .padding(.bottom, 24)
         }
+        .readableColumn()
         .clearsBottomBar()
         .refreshable {
             await priceStore.refresh(force: true)
@@ -303,6 +304,7 @@ struct WalletView: View {
         let calendar = LedgerFormat.calendar
         return GeometryReader { viewport in
             // An opened card reaches the edge of the screen, behind the bar.
+            let columnWidth = min(viewport.size.width, ReadableColumn.maxWidth)
             let screenBottom = viewport.frame(in: .global).maxY + viewport.safeAreaInsets.bottom
             let visibleHeight = max(0, screenBottom - contentTop - scrollY)
             let openedCardTopY = openedScrollY + 4
@@ -416,7 +418,8 @@ struct WalletView: View {
                     }
                 }
                 .frame(
-                    minWidth: viewport.size.width,
+                    minWidth: columnWidth,
+                    maxWidth: columnWidth,
                     minHeight: isCardOpen ? (openedScrollY + visibleHeight) : 0,
                     alignment: .topLeading
                 )
@@ -427,6 +430,7 @@ struct WalletView: View {
                     contentTop = newTop
                 }
             }
+            .readableColumn()
             .clearsBottomBar()
             .scrollDisabled(isCardOpen)
             .onScrollGeometryChange(for: CGFloat.self) { geo in
@@ -545,7 +549,7 @@ struct WalletView: View {
                 summary: monthSummary,
                 action: onOpenReport
             )
-            .padding(.top, 4)
+            .padding(.top, hasAnyEntered ? 4 : 18)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

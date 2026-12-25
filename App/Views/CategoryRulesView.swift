@@ -10,13 +10,6 @@ struct CategoryRulesView: View {
     @State private var pendingDeletion: CategoryRule?
     @State private var errorMessage: String?
 
-    private var hasDeletion: Binding<Bool> {
-        Binding(
-            get: { pendingDeletion != nil },
-            set: { if !$0 { pendingDeletion = nil } }
-        )
-    }
-
     private var hasError: Binding<Bool> {
         Binding(
             get: { errorMessage != nil },
@@ -38,19 +31,6 @@ struct CategoryRulesView: View {
         }
         .navigationTitle("Danh mục tự xếp")
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog(
-            "Xóa quy tắc này?",
-            isPresented: hasDeletion,
-            titleVisibility: .visible,
-            presenting: pendingDeletion
-        ) { target in
-            Button("Xóa quy tắc", role: .destructive) {
-                handleDelete(target)
-            }
-            Button("Hủy", role: .cancel) {}
-        } message: { _ in
-            Text("Các giao dịch trước đó vẫn giữ nguyên danh mục đã chọn.")
-        }
         .alert("Lỗi dữ liệu", isPresented: hasError) {
             Button("Đóng", role: .cancel) {}
         } message: {
@@ -78,6 +58,10 @@ struct CategoryRulesView: View {
     private var listView: some View {
         List {
             ForEach(rules, id: \.id) { rule in
+                let isConfirmingDelete = Binding<Bool>(
+                    get: { pendingDeletion?.id == rule.id },
+                    set: { if !$0 && pendingDeletion?.id == rule.id { pendingDeletion = nil } }
+                )
                 CategoryRuleRow(
                     rule: rule,
                     category: categories[rule.categoryID]
@@ -88,6 +72,18 @@ struct CategoryRulesView: View {
                     }
                     .tint(LedgerColors.destructive)
                 }
+                .confirmationDialog(
+                    "Xóa quy tắc này?",
+                    isPresented: isConfirmingDelete,
+                    titleVisibility: .visible
+                ) {
+                    Button("Xóa quy tắc", role: .destructive) {
+                        handleDelete(rule)
+                    }
+                    Button("Hủy", role: .cancel) {}
+                } message: {
+                    Text("Các giao dịch trước đó vẫn giữ nguyên danh mục đã chọn.")
+                }
                 .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
                 .listRowSeparatorTint(LedgerColors.separator)
                 .listRowBackground(LedgerColors.canvas)
@@ -96,6 +92,7 @@ struct CategoryRulesView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
+        .readableColumn()
     }
 
     @MainActor

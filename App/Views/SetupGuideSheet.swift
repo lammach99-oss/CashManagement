@@ -110,6 +110,7 @@ struct SetupGuideSheet: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
+        .readableColumn()
         .navigationTitle("Kết nối ngân hàng")
         .navigationBarTitleDisplayMode(.inline)
     }

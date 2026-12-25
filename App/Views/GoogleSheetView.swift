@@ -18,9 +18,9 @@ struct GoogleSheetView: View {
     private var sheetSync: SheetSync { SheetSync.shared }
 
     private static let steps: [String] = [
-        "Trên máy tính, mở file Google Sheet và dán script theo hướng dẫn trong README.",
+        "Trên máy tính, mở file Google Sheet, chọn Tiện ích mở rộng, Apps Script rồi dán nội dung file Code.gs và triển khai thành ứng dụng web.",
         "Trong file, chọn menu Sổ giao dịch, rồi Kết nối iPhone.",
-        "Mở file trên iPhone, sao chép mã ở trang Kết nối iPhone rồi dán vào đây."
+        "Mở file trên máy này, sao chép mã ở trang Kết nối iPhone rồi dán vào đây."
     ]
 
     private var isConnected: Bool {
@@ -66,22 +66,11 @@ struct GoogleSheetView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
+        .readableColumn()
         .navigationTitle("Google Sheet")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showingRestore) {
             BackupRestoreSheet(isSheetConnected: true)
-        }
-        .confirmationDialog(
-            "Ngắt kết nối Google Sheet?",
-            isPresented: $confirmingDisconnect,
-            titleVisibility: .visible
-        ) {
-            Button("Ngắt kết nối", role: .destructive) {
-                handleDisconnect()
-            }
-            Button("Hủy", role: .cancel) {}
-        } message: {
-            Text("Dữ liệu đã ghi trong Google Sheet vẫn được giữ.")
         }
         .alert("Lỗi dữ liệu", isPresented: hasDisconnectError) {
             Button("Đóng", role: .cancel) {}
@@ -310,6 +299,18 @@ struct GoogleSheetView: View {
                     .contentShape(Rectangle())
             }
             .disabled(sheetSync.status == .syncing)
+            .confirmationDialog(
+                "Ngắt kết nối Google Sheet?",
+                isPresented: $confirmingDisconnect,
+                titleVisibility: .visible
+            ) {
+                Button("Ngắt kết nối", role: .destructive) {
+                    handleDisconnect()
+                }
+                Button("Hủy", role: .cancel) {}
+            } message: {
+                Text("Dữ liệu đã ghi trong Google Sheet vẫn được giữ.")
+            }
             .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
             .listRowSeparatorTint(LedgerColors.separator)
             .listRowBackground(LedgerColors.canvas)
@@ -437,7 +438,7 @@ struct WaitingForRestoreSection: View {
                 }
                 Button("Hủy", role: .cancel) {}
             } message: {
-                Text("Các khoản cho vay, khoản nợ và tài sản trên Google Sheet sẽ bị thay thế bằng dữ liệu trên iPhone này.")
+                Text("Các khoản cho vay, khoản nợ và tài sản trên Google Sheet sẽ bị thay thế bằng dữ liệu trên máy này.")
             }
             .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
             .listRowSeparatorTint(LedgerColors.separator)

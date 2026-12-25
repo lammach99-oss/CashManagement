@@ -108,12 +108,25 @@ struct BudgetFormSheet: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .confirmationDialog(
+                                "Bỏ ngân sách \u{201C}\(target.name)\u{201D}?",
+                                isPresented: $showingRemoveConfirm,
+                                titleVisibility: .visible
+                            ) {
+                                Button("Bỏ ngân sách", role: .destructive) {
+                                    handleRemove()
+                                }
+                                Button("Hủy", role: .cancel) {}
+                            } message: {
+                                Text("Ngân sách hằng tháng cho \(target.name) sẽ bị xóa.")
+                            }
                         }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.horizontal, 20)
                     .padding(.bottom, 12)
                 }
+                .readableColumn()
                 .scrollBounceBehavior(.basedOnSize)
 
                 VStack(spacing: 10) {
@@ -128,6 +141,7 @@ struct BudgetFormSheet: View {
 
                     saveButton
                 }
+                .frame(maxWidth: ReadableColumn.maxWidth)
                 .padding(.horizontal, 20)
                 .padding(.top, 6)
                 .padding(.bottom, 12)
@@ -141,18 +155,6 @@ struct BudgetFormSheet: View {
                         dismiss()
                     }
                 }
-            }
-            .confirmationDialog(
-                "Bỏ ngân sách \u{201C}\(target.name)\u{201D}?",
-                isPresented: $showingRemoveConfirm,
-                titleVisibility: .visible
-            ) {
-                Button("Bỏ ngân sách", role: .destructive) {
-                    handleRemove()
-                }
-                Button("Hủy", role: .cancel) {}
-            } message: {
-                Text("Ngân sách hằng tháng cho \(target.name) sẽ bị xóa.")
             }
             .alert("Lỗi dữ liệu", isPresented: hasError) {
                 Button("Đóng", role: .cancel) {}

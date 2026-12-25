@@ -14,6 +14,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var navigationPath: [SettingsRoute] = Self.initialPath()
     @State private var isUpdatingLock = false
@@ -31,6 +32,14 @@ struct SettingsView: View {
     private var sheetSync: SheetSync { SheetSync.shared }
     private var reminders: Reminders { Reminders.shared }
     private var privacy: Privacy { Privacy.shared }
+    private var appearance: Appearance { Appearance.shared }
+
+    private var appearanceBinding: Binding<AppAppearance> {
+        Binding(
+            get: { appearance.mode },
+            set: { appearance.mode = $0 }
+        )
+    }
 
     private var hasError: Binding<Bool> {
         Binding(
@@ -44,6 +53,29 @@ struct SettingsView: View {
 
         NavigationStack(path: $navigationPath) {
             List {
+                Section {
+                    Menu {
+                        Picker("Chế độ", selection: appearanceBinding) {
+                            ForEach(AppAppearance.allCases) { option in
+                                Text(option.title).tag(option)
+                            }
+                        }
+                    } label: {
+                        appearanceRowLabel
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Chế độ")
+                    .accessibilityValue(appearance.mode.title)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                    .listRowSeparatorTint(LedgerColors.separator)
+                    .listRowBackground(LedgerColors.canvas)
+                } header: {
+                    Text("Giao diện")
+                        .font(AppFont.sectionHeading)
+                        .foregroundStyle(.primary)
+                        .textCase(nil)
+                }
+
                 Section {
                     NavigationLink(value: SettingsRoute.googleSheet) {
                         SettingsRowLabel(
@@ -191,7 +223,7 @@ struct SettingsView: View {
                         } label: {
                             SettingsRowLabel(
                                 title: "Thông báo đang tắt",
-                                state: "Mở Cài đặt trên iPhone",
+                                state: "Mở Cài đặt trên máy",
                                 stateColor: LedgerColors.attention,
                                 symbol: "bell.slash"
                             )
@@ -240,6 +272,7 @@ struct SettingsView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(LedgerColors.canvas)
+            .readableColumn()
             .navigationTitle("Cài đặt")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -275,6 +308,58 @@ struct SettingsView: View {
     }
 
     // MARK: - Row States
+
+    @ViewBuilder
+    private var appearanceRowLabel: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            HStack(alignment: .top, spacing: 12) {
+                IconTile(symbol: "circle.lefthalf.filled", size: 24)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Chế độ")
+                        .font(AppFont.rowTitle)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    HStack(spacing: 4) {
+                        Text(verbatim: appearance.mode.title)
+                            .font(AppFont.label)
+                            .foregroundStyle(LedgerColors.secondaryText)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .symbolVariant(.none)
+                            .font(AppFont.caption)
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        } else {
+            HStack(alignment: .center, spacing: 12) {
+                IconTile(symbol: "circle.lefthalf.filled", size: 24)
+
+                Text("Chế độ")
+                    .font(AppFont.rowTitle)
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                HStack(spacing: 4) {
+                    Text(verbatim: appearance.mode.title)
+                        .font(AppFont.body)
+                        .foregroundStyle(LedgerColors.secondaryText)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .symbolVariant(.none)
+                        .font(AppFont.caption)
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+    }
 
     private var googleSheetStateText: String {
         #if DEBUG

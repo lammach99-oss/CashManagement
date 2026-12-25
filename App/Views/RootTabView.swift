@@ -111,13 +111,16 @@ struct RootTabView: View {
         .environment(\.bottomBarRoom, showsBottomBar ? RootBottomBar.room : 0)
         .overlay(alignment: .bottom) {
             if showsBottomBar {
-                RootBottomBar(
-                    selectedTab: selectedTab,
-                    onSelectTab: handleTabTap,
-                    onAddEntry: {
-                        QuickEntryRouter.shared.openNew()
-                    }
-                )
+                ZStack(alignment: .bottom) {
+                    BottomBarFade()
+                    RootBottomBar(
+                        selectedTab: selectedTab,
+                        onSelectTab: handleTabTap,
+                        onAddEntry: {
+                            QuickEntryRouter.shared.openNew()
+                        }
+                    )
+                }
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -287,10 +290,43 @@ extension EnvironmentValues {
     }
 }
 
+enum ReadableColumn {
+    static let maxWidth: CGFloat = 640
+    static let bottomBarMaxWidth: CGFloat = 460
+    static let toastMaxWidth: CGFloat = 520
+}
+
 extension View {
     /// Lets the last row of a scrolling screen come to rest above the bottom bar.
     func clearsBottomBar() -> some View {
         modifier(BottomBarClearance())
+    }
+
+    /// Centres scrolling content in a readable column on wide screens while keeping margins scrollable.
+    func readableColumn(maxWidth: CGFloat = ReadableColumn.maxWidth) -> some View {
+        modifier(ReadableColumnModifier(maxWidth: maxWidth))
+    }
+}
+
+private struct ReadableColumnModifier: ViewModifier {
+    let maxWidth: CGFloat
+    @State private var width: CGFloat = 0
+
+    private var horizontalMargin: CGFloat? {
+        guard width > maxWidth else { return nil }
+        return floor((width - maxWidth) / 2)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.width
+            } action: { _, newWidth in
+                if width != newWidth {
+                    width = newWidth
+                }
+            }
+            .contentMargins(.horizontal, horizontalMargin, for: .scrollContent)
     }
 }
 
@@ -309,6 +345,26 @@ private struct BottomBarClearance: ViewModifier {
         #else
         cleared
         #endif
+    }
+}
+
+private struct BottomBarFade: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            LinearGradient(
+                colors: [LedgerColors.canvas.opacity(0), LedgerColors.canvas],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 36)
+
+            LedgerColors.canvas
+                .background(LedgerColors.canvas.ignoresSafeArea(edges: .bottom))
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: RootBottomBar.room)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -374,6 +430,7 @@ private struct RootBottomBar: View {
                 .allowsHitTesting(false)
         }
         .shadow(color: capsuleShadow, radius: 12, x: 0, y: 4)
+        .frame(maxWidth: ReadableColumn.bottomBarMaxWidth)
         .padding(.horizontal, 16)
         .padding(.top, Self.topGap)
         .padding(.bottom, Self.bottomGap)
@@ -526,6 +583,7 @@ private struct SavedEntryToastOverlay: ViewModifier {
                             onUndo: { router.undoSavedToast(in: context) },
                             onDismiss: { router.dismissSavedToast() }
                         )
+                        .frame(maxWidth: ReadableColumn.toastMaxWidth)
                         .padding(.horizontal, 16)
                         .padding(.bottom, bottomBarVisible ? (RootBottomBar.height + 18) : 12)
                         .transition(toastTransition)

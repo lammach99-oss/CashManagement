@@ -84,6 +84,7 @@ struct BudgetsView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
+        .readableColumn()
         .clearsBottomBar()
         .navigationTitle("Ngân sách")
         .navigationBarTitleDisplayMode(.inline)

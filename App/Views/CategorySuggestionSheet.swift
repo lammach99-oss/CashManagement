@@ -65,6 +65,7 @@ struct CategorySuggestionSheet: View {
                     .padding(.top, 20)
                     .padding(.bottom, 16)
                 }
+                .readableColumn()
                 .scrollBounceBehavior(.basedOnSize)
 
                 VStack(spacing: 8) {
@@ -93,6 +94,7 @@ struct CategorySuggestionSheet: View {
                     }
                     .buttonStyle(.plain)
                 }
+                .frame(maxWidth: ReadableColumn.maxWidth)
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
                 .padding(.bottom, 16)

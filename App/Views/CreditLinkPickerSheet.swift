@@ -141,6 +141,7 @@ struct CreditLinkPickerSheet: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(LedgerColors.canvas)
+            .readableColumn()
             .navigationTitle("Khoản tín dụng")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

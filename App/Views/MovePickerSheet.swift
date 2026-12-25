@@ -56,6 +56,7 @@ struct MovePickerSheet: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(LedgerColors.canvas)
+            .readableColumn()
             .navigationTitle("Chuyển giữa các thẻ")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

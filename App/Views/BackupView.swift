@@ -121,6 +121,7 @@ struct BackupView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
+        .readableColumn()
         .navigationTitle("Sao lưu")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $passwordSheetMode) { mode in
@@ -137,9 +138,6 @@ struct BackupView: View {
         .sheet(isPresented: $showingGoogleSheet) {
             GoogleSheetView()
         }
-        .sheet(item: $exportedFile) { item in
-            ActivityShareSheet(url: item.url)
-        }
         .fullScreenCover(isPresented: $showingRestorePending) {
             RestorePendingView()
                 .interactiveDismissDisabled(true)
@@ -150,30 +148,6 @@ struct BackupView: View {
         }
         .onChange(of: effectiveRestorePending) { _, _ in
             syncRestorePending()
-        }
-        .confirmationDialog(
-            "Tắt sao lưu?",
-            isPresented: $confirmingTurnOff,
-            titleVisibility: .visible
-        ) {
-            Button("Tắt sao lưu", role: .destructive) {
-                handleTurnOff()
-            }
-            Button("Hủy", role: .cancel) {}
-        } message: {
-            Text("Các bản sao lưu đã có trong Google Sheet vẫn được giữ lại.")
-        }
-        .confirmationDialog(
-            "Quay về dữ liệu trước khi khôi phục?",
-            isPresented: $confirmingPreviousData,
-            titleVisibility: .visible
-        ) {
-            Button("Quay về dữ liệu cũ", role: .destructive) {
-                handleStagePreviousData()
-            }
-            Button("Hủy", role: .cancel) {}
-        } message: {
-            Text("Dữ liệu hiện có trên iPhone sẽ được thay bằng dữ liệu lưu trước lần khôi phục gần nhất. Các giao dịch và lần mua bán vàng mới hơn cũng sẽ bị xóa khỏi Google Sheet. Sau đó bạn cần mở lại ứng dụng để hoàn tất.")
         }
         .onLedgerRefresh {
             referenceNow = Date()
@@ -372,6 +346,7 @@ struct BackupView: View {
             }
             .buttonStyle(.plain)
             .disabled(isBusy)
+            .background(ShareSheetAnchor(item: $exportedFile))
             .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
             .listRowSeparatorTint(LedgerColors.separator)
             .listRowBackground(LedgerColors.canvas)
@@ -454,6 +429,18 @@ struct BackupView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(isBusy)
+                .confirmationDialog(
+                    "Quay về dữ liệu trước khi khôi phục?",
+                    isPresented: $confirmingPreviousData,
+                    titleVisibility: .visible
+                ) {
+                    Button("Quay về dữ liệu cũ", role: .destructive) {
+                        handleStagePreviousData()
+                    }
+                    Button("Hủy", role: .cancel) {}
+                } message: {
+                    Text("Dữ liệu hiện có trên máy này sẽ được thay bằng dữ liệu lưu trước lần khôi phục gần nhất. Các giao dịch và lần mua bán vàng mới hơn cũng sẽ bị xóa khỏi Google Sheet. Sau đó bạn cần mở lại ứng dụng để hoàn tất.")
+                }
                 .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
                 .listRowSeparatorTint(LedgerColors.separator)
                 .listRowBackground(LedgerColors.canvas)
@@ -473,6 +460,18 @@ struct BackupView: View {
                     .contentShape(Rectangle())
             }
             .disabled(isBusy)
+            .confirmationDialog(
+                "Tắt sao lưu?",
+                isPresented: $confirmingTurnOff,
+                titleVisibility: .visible
+            ) {
+                Button("Tắt sao lưu", role: .destructive) {
+                    handleTurnOff()
+                }
+                Button("Hủy", role: .cancel) {}
+            } message: {
+                Text("Các bản sao lưu đã có trong Google Sheet vẫn được giữ lại.")
+            }
             .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
             .listRowSeparatorTint(LedgerColors.separator)
             .listRowBackground(LedgerColors.canvas)
@@ -730,6 +729,7 @@ private struct BackupPasswordSheet: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(LedgerColors.canvas)
+            .readableColumn()
             .navigationTitle(mode.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -968,6 +968,7 @@ struct BackupRestoreSheet: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(LedgerColors.canvas)
+            .readableColumn()
             .navigationTitle("Khôi phục")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1176,6 +1177,18 @@ private struct BackupRestoreConfirmView: View {
             }
             .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
             .disabled(!canContinue)
+            .confirmationDialog(
+                "Khôi phục dữ liệu?",
+                isPresented: $confirmingRestore,
+                titleVisibility: .visible
+            ) {
+                Button("Khôi phục dữ liệu", role: .destructive) {
+                    performRestore()
+                }
+                Button("Hủy", role: .cancel) {}
+            } message: {
+                Text("Toàn bộ dữ liệu trên máy này sẽ bị thay thế. Các giao dịch và lần mua bán vàng mới hơn cũng sẽ bị xóa khỏi Google Sheet. Dữ liệu hiện tại vẫn được giữ lại để bạn quay về nếu cần.")
+            }
             .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 16, trailing: 20))
             .listRowSeparator(.hidden)
             .listRowBackground(LedgerColors.canvas)
@@ -1183,21 +1196,10 @@ private struct BackupRestoreConfirmView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
+        .readableColumn()
         .navigationTitle("Nhập mật khẩu")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(isBusy)
-        .confirmationDialog(
-            "Khôi phục dữ liệu?",
-            isPresented: $confirmingRestore,
-            titleVisibility: .visible
-        ) {
-            Button("Khôi phục dữ liệu", role: .destructive) {
-                performRestore()
-            }
-            Button("Hủy", role: .cancel) {}
-        } message: {
-            Text("Toàn bộ dữ liệu trên iPhone này sẽ bị thay thế. Các giao dịch và lần mua bán vàng mới hơn cũng sẽ bị xóa khỏi Google Sheet. Dữ liệu hiện tại vẫn được giữ lại để bạn quay về nếu cần.")
-        }
     }
 
     @MainActor
@@ -1258,6 +1260,7 @@ struct RestorePendingView: View {
                 .padding(.horizontal, 28)
                 .frame(maxWidth: .infinity, minHeight: proxy.size.height)
             }
+            .readableColumn()
             .scrollBounceBehavior(.basedOnSize)
         }
         .background(LedgerColors.canvas.ignoresSafeArea())
@@ -1272,12 +1275,47 @@ private struct ExportedBackupFile: Identifiable {
     let url: URL
 }
 
-private struct ActivityShareSheet: UIViewControllerRepresentable {
-    let url: URL
+private struct ShareSheetAnchor: UIViewControllerRepresentable {
+    @Binding var item: ExportedBackupFile?
 
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    func makeUIViewController(context: Context) -> Controller {
+        Controller()
     }
 
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        guard let item, controller.viewIfLoaded?.window != nil else { return }
+        guard controller.presentedItemID != item.id, controller.presentedViewController == nil else { return }
+        controller.presentedItemID = item.id
+        let targetID = item.id
+        let itemBinding = $item
+        controller.onDismiss = {
+            if itemBinding.wrappedValue?.id == targetID {
+                itemBinding.wrappedValue = nil
+            }
+        }
+        let activity = UIActivityViewController(activityItems: [item.url], applicationActivities: nil)
+        activity.completionWithItemsHandler = { [weak controller] _, _, _, _ in
+            Task { @MainActor in
+                controller?.presentedItemID = nil
+                controller?.onDismiss?()
+            }
+        }
+        if let popover = activity.popoverPresentationController {
+            popover.sourceView = controller.view
+            popover.sourceRect = controller.view.bounds
+            popover.permittedArrowDirections = [.up, .down]
+        }
+        controller.present(activity, animated: true)
+    }
+
+    final class Controller: UIViewController {
+        var presentedItemID: UUID?
+        var onDismiss: (@MainActor () -> Void)?
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            view.backgroundColor = .clear
+            view.isUserInteractionEnabled = false
+        }
+    }
 }

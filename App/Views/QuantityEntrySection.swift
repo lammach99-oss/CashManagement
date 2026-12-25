@@ -637,6 +637,7 @@ struct CoinPickerSheet: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(LedgerColors.canvas)
+            .readableColumn()
             .overlay {
                 if filteredCoins.isEmpty {
                     ContentUnavailableView.search(text: searchText)

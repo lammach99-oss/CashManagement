@@ -106,6 +106,7 @@ struct RecordOccurrenceSheet: View {
                     .padding(.horizontal, 20)
                     .padding(.bottom, 8)
                 }
+                .readableColumn()
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
 
@@ -123,6 +124,7 @@ struct RecordOccurrenceSheet: View {
 
                     saveButton
                 }
+                .frame(maxWidth: ReadableColumn.maxWidth)
                 .padding(.horizontal, 20)
                 .padding(.top, 6)
                 .padding(.bottom, 12)
@@ -150,20 +152,6 @@ struct RecordOccurrenceSheet: View {
                 ) { pickedID in
                     categoryID = pickedID
                 }
-            }
-            .confirmationDialog(
-                "Xác nhận lưu giao dịch",
-                isPresented: $showingWarningsConfirm,
-                titleVisibility: .visible
-            ) {
-                Button(CreditFormat.warningButton(pendingWarnings)) {
-                    commitSave(accepting: pendingWarnings)
-                }
-                Button("Hủy", role: .cancel) {
-                    pendingWarnings = []
-                }
-            } message: {
-                Text(CreditFormat.warningMessage(pendingWarnings, now: maxDate))
             }
             .alert("Lỗi dữ liệu", isPresented: hasError) {
                 Button("Đóng", role: .cancel) {}
@@ -335,6 +323,20 @@ struct RecordOccurrenceSheet: View {
         }
         .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
         .disabled(!canSave)
+        .confirmationDialog(
+            "Xác nhận lưu giao dịch",
+            isPresented: $showingWarningsConfirm,
+            titleVisibility: .visible
+        ) {
+            Button(CreditFormat.warningButton(pendingWarnings)) {
+                commitSave(accepting: pendingWarnings)
+            }
+            Button("Hủy", role: .cancel) {
+                pendingWarnings = []
+            }
+        } message: {
+            Text(CreditFormat.warningMessage(pendingWarnings, now: maxDate))
+        }
     }
 
     private var entryDraft: EntryDraft? {

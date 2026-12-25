@@ -211,6 +211,7 @@ struct AmountEntrySheet: View {
                     .padding(.top, 12)
                     .padding(.bottom, 16)
                 }
+                .readableColumn()
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
 
@@ -225,6 +226,7 @@ struct AmountEntrySheet: View {
 
                         saveButton(canSave: canSaveNow, quantityState: quantityState)
                     }
+                    .frame(maxWidth: ReadableColumn.maxWidth)
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
                     .padding(.bottom, 16)
@@ -263,6 +265,20 @@ struct AmountEntrySheet: View {
                         Image(systemName: "ellipsis")
                     }
                     .accessibilityLabel("Tùy chọn thẻ")
+                    .confirmationDialog(
+                        "Xóa \u{201C}\(asset.name)\u{201D}?",
+                        isPresented: $showingDeleteConfirm,
+                        titleVisibility: .visible
+                    ) {
+                        Button("Xóa thẻ", role: .destructive) {
+                            handleDelete()
+                        }
+                        Button("Hủy", role: .cancel) {}
+                    } message: {
+                        Text(SheetSync.shared.status != .disconnected
+                             ? "Thẻ này sẽ bị xóa khỏi máy này và cập nhật trong Google Sheet."
+                             : "Số tiền của thẻ này sẽ bị xóa khỏi máy này.")
+                    }
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
@@ -277,20 +293,6 @@ struct AmountEntrySheet: View {
                     handleRename()
                 }
                 Button("Hủy", role: .cancel) {}
-            }
-            .confirmationDialog(
-                "Xóa \u{201C}\(asset.name)\u{201D}?",
-                isPresented: $showingDeleteConfirm,
-                titleVisibility: .visible
-            ) {
-                Button("Xóa thẻ", role: .destructive) {
-                    handleDelete()
-                }
-                Button("Hủy", role: .cancel) {}
-            } message: {
-                Text(SheetSync.shared.status != .disconnected
-                     ? "Thẻ này sẽ bị xóa khỏi iPhone và cập nhật trong Google Sheet."
-                     : "Số tiền của thẻ này sẽ bị xóa khỏi iPhone.")
             }
             .sheet(isPresented: $showingCoinPicker) {
                 CoinPickerSheet(
