@@ -4,7 +4,7 @@ public enum CardHistoryRules {
     public static func includes<ID: Equatable>(card: ID, automatic: Bool, wallet: ID?,
                                                 source: BankSource?, credit: CreditKind?, transfer: Transfer?) -> Bool {
         if wallet == card { return true }
-        guard automatic, source == .techcombank else { return false }
+        guard automatic, source?.profile.feedsAutomatic == true else { return false }
         // A bank payment linked to a credit card is a transfer. A purchase uses credit alone.
         return wallet != nil || credit != .card || transfer != nil
     }

@@ -5,9 +5,11 @@ import SwiftData
 @Model
 final class StoredAsset {
     @Relationship(deleteRule: .nullify, inverse: \StoredNotice.card) var entries: [StoredNotice]?
+    @Relationship(deleteRule: .nullify, inverse: \StoredNotice.otherCard) var otherEntries: [StoredNotice]?
     @Relationship(deleteRule: .nullify, inverse: \EntryPreference.lastCard) var preferences: [EntryPreference]?
     var name: String
     var isAutomatic: Bool
+    var walletRole: String?
     var amount: Int64 = 0
     var updatedAt: Date?
     var holdingsData: Data?
@@ -22,21 +24,23 @@ final class StoredAsset {
 
     var selectableForEntry: Bool { holdingsData == nil && !usesGoldTrades }
 
-    /// `duplicates` holds the matching that saving a prospective entry would produce.
-    func wallet(bank: BankBalance?, excluding row: StoredNotice? = nil,
-                duplicates: [ObjectIdentifier: Bool] = [:]) -> WalletBalance {
-        WalletBalance(typed: amount, updatedAt: updatedAt, bank: isAutomatic ? bank : nil,
-                      entries: (entries ?? []).compactMap { entry in
-            // An inherited wallet posting yields to a later typed match.
-            let hidden = duplicates[ObjectIdentifier(entry)] ?? entry.possibleDuplicate
-            guard entry !== row, !hidden, let date = entry.enteredAt else { return nil }
-            let covered = isAutomatic ? entry.coveredAt : nil
-            return (WalletBalance.postingDate(date, coveredAt: covered), entry.cardDelta)
-        })
+    var role: WalletRole? {
+        isAutomatic ? .automatic : walletRole.flatMap(WalletRole.init(rawValue:))
+    }
+
+    var postingCard: Money.Card {
+        Money.Card(id: persistentModelID, role: role, typed: amount, updatedAt: updatedAt,
+                   selectable: selectableForEntry)
+    }
+
+    func wallet(bank: BankBalance?) -> WalletBalance {
+        let rows = (entries ?? []) + (otherEntries ?? [])
+        return postingCard.wallet(rows.compactMap(\.postingRow), bank: bank)
     }
 
     init(name: String, isAutomatic: Bool = false, colorIndex: Int, sortOrder: Int) {
         self.name = name
+        walletRole = ""
         self.isAutomatic = isAutomatic
         self.colorIndex = colorIndex
         self.sortOrder = sortOrder
@@ -50,6 +54,7 @@ struct AssetSnapshot: Identifiable, Hashable {
     let updatedAt: Date?
     let colorIndex: Int
     let isAutomatic: Bool
+    let role: WalletRole?
     let percent: Int
     let holdings: [Holding]
     let priceDate: Date?

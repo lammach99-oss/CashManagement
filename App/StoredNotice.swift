@@ -12,6 +12,8 @@ final class StoredNotice {
     var receivedAt: Date
     var arrivedAt: Date?
 
+    var templateVersion: Int?
+    var missingTemplate = false
     var processed = false
     var direction: String?
     var amount: Int64?
@@ -28,6 +30,9 @@ final class StoredNotice {
     var enteredAt: Date?
     var coveredAt: Date?
     var card: StoredAsset?
+    var otherCard: StoredAsset?
+    var otherEnteredAt: Date?
+    var joinID: String?
     var cardDelta: Int64 = 0
     var credit: StoredCredit?
     var creditAt: Date?
@@ -63,11 +68,39 @@ final class StoredNotice {
     }
 
     var sourceName: String {
-        switch BankSource(rawValue: source) {
-        case .techcombank: return "Techcombank"
-        case .momo: return "MoMo"
-        case nil: return source == "manual" ? "Nhập tay" : source
-        }
+        BankSource(rawValue: source)?.profile.name ?? (source == "manual" ? "Nhập tay" : source)
+    }
+
+    var postingRow: Money.Row? {
+        guard processed, reviewReason == nil, let amount, let direction = direction.flatMap(Direction.init(rawValue:))
+        else { return nil }
+        let raw = isManual ? nil : input
+        guard isManual || raw != nil else { return nil }
+        var row = Money.Row(id: persistentModelID, date: receivedAt, amount: amount, direction: direction)
+        row.syncID = syncID
+        row.notice = raw
+        row.balance = balance
+        row.account = accountLast4
+        row.arrivedAt = arrivedAt
+        row.group = repeatGroup
+        row.countedByUser = countedByUser
+        row.matchesEntry = matchesEntry
+        row.possibleDuplicate = possibleDuplicate
+        row.categoryID = categoryID
+        row.categoryName = categoryName
+        row.creditID = credit?.reminderID
+        row.creditKind = credit?.kind
+        row.creditAt = creditAt
+        row.isOpening = isCreditOpening
+        row.transfer = transferKind.flatMap(Transfer.init(rawValue:))
+        row.card = card?.persistentModelID
+        row.enteredAt = enteredAt
+        row.coveredAt = coveredAt
+        row.delta = cardDelta
+        row.otherCard = otherCard?.persistentModelID
+        row.otherEnteredAt = otherEnteredAt
+        row.joinID = joinID
+        return row
     }
 }
 

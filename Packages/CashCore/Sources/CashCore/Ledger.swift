@@ -5,6 +5,7 @@ public enum Transfer: String {
     case borrow = "Vay thêm"
     case lend = "Cho vay"
     case collect = "Thu nợ"
+    case betweenCards = "Chuyển giữa các thẻ"
 }
 
 public struct LedgerItem<ID: Hashable> {

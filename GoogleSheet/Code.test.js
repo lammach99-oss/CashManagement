@@ -1014,6 +1014,20 @@ test('refunds offset spending within each local period, keeping purchases by cat
   assert.deepEqual(report.getRange(2, 20, 2, 2).getValues(), [['Ăn uống', 40], ['Chưa phân loại', 10]]);
 });
 
+test('moves between cards use the existing status and category and never change reports', () => {
+  const { sync, sheet } = setup(Date.parse('2026-01-10'));
+  const status = 'Chuyển giữa các thẻ';
+  sync({ notices: [
+    notice('out', 100, { direction: 'outgoing', status, category: status }),
+    notice('in', 200, { direction: 'incoming', status, category: status }),
+    notice('book', 15, { direction: 'outgoing', category: 'Sách' })
+  ] });
+  assert.deepEqual(sheet('Giao dịch').getRange(2, 8, 2, 2).getValues(), [[status, status], [status, status]]);
+  const report = sheet('Báo cáo');
+  for (const column of [2, 7, 12]) assert.deepEqual(report.getRange(2, column, 1, 3).getValues(), [[0, 15, -15]]);
+  for (const column of [20, 24]) assert.deepEqual(report.getRange(2, column, 2, 2).getValues(), [['Sách', 15], ['', '']]);
+});
+
 test('all transfers stay in the ledger and out of every report', () => {
   const { sync, sheet } = setup(Date.parse('2026-01-10'));
   const moves = ['Trả nợ', 'Cho vay', 'Thu nợ', 'Vay thêm'].map((status, i) =>

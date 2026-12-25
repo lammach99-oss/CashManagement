@@ -13,7 +13,7 @@ enum AssetError: LocalizedError {
         case .duplicateName: return "Tên thẻ này đã có. Hãy chọn tên khác."
         case .invalidAmount: return "Số tiền không hợp lệ."
         case .invalidHoldings: return "Số lượng hoặc loại tài sản không hợp lệ."
-        case .automatic: return "Thẻ này nhận số dư từ thông báo Techcombank nên không xóa được."
+        case .automatic: return "Thẻ này nhận số dư từ thông báo \(BankSource.techcombank.profile.name) nên không xóa được."
         case .missing: return "Không tìm thấy thẻ này."
         case .save: return "Không lưu được thay đổi. Hãy thử lại."
         }
@@ -26,11 +26,13 @@ enum AssetStore {
 
     static func initialCards() -> [StoredAsset] {
         let seeds = [
-            ("Techcombank", 6), ("Tiền mặt, MoMo", 3), ("Tiết kiệm", 0),
+            (BankSource.techcombank.profile.walletName, 6), (BankSource.momo.profile.walletName, 3), ("Tiết kiệm", 0),
             ("Chứng khoán", 1), ("Vàng", 2), ("Quỹ mở", 4), ("Crypto", 5)
         ]
         return seeds.enumerated().map { order, seed in
-            StoredAsset(name: seed.0, isAutomatic: order == 0, colorIndex: seed.1, sortOrder: order)
+            let card = StoredAsset(name: seed.0, isAutomatic: order == 0, colorIndex: seed.1, sortOrder: order)
+            if order == 1 { card.walletRole = BankSource.momo.profile.wallet.rawValue }
+            return card
         }
     }
 
@@ -77,7 +79,7 @@ enum AssetStore {
             let asset = row.asset
             return AssetSnapshot(id: asset.persistentModelID, name: asset.name, amount: row.amount,
                                  updatedAt: row.updatedAt, colorIndex: asset.colorIndex,
-                                 isAutomatic: asset.isAutomatic, percent: percent,
+                                 isAutomatic: asset.isAutomatic, role: asset.role, percent: percent,
                                  holdings: row.holdings, priceDate: row.value?.priceDate,
                                  goldKind: row.value?.goldKind, usesGoldTrades: asset.usesGoldTrades,
                                  goldPositions: row.positions)
@@ -93,16 +95,10 @@ enum AssetStore {
     }
 
     static func bankBalance(in context: ModelContext) throws -> BankBalance? {
-        let source = BankSource.techcombank.rawValue
         let descriptor = FetchDescriptor<StoredNotice>(predicate: #Predicate {
-            $0.source == source && $0.processed && $0.reviewReason == nil && $0.balance != nil
+            $0.processed && $0.reviewReason == nil && $0.balance != nil
         })
-        let notices = try context.fetch(descriptor)
-        return Portfolio.bankBalance(notices.compactMap { notice in
-            // A late repeat must not bring back an older balance.
-            guard !notice.possibleDuplicate || notice.matchesEntry, let balance = notice.balance else { return nil }
-            return BalanceReading(account: notice.accountLast4, balance: balance, date: notice.receivedAt)
-        })
+        return Money.bankBalance(try context.fetch(descriptor).compactMap(\.postingRow))
     }
 
     static func monthSummary(now: Date, calendar: Calendar, in context: ModelContext) throws -> PeriodTotals {

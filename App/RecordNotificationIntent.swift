@@ -6,6 +6,7 @@ enum IntentBank: String, AppEnum {
     case techcombank, momo
 
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Nguồn thông báo"
+    // Keep literal names for AppIntents metadata extraction.
     static let caseDisplayRepresentations: [Self: DisplayRepresentation] = [
         .techcombank: "Techcombank", .momo: "MoMo"
     ]

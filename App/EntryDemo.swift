@@ -68,6 +68,30 @@ enum EntryDemo {
         if let backupFixture { try checkBackup(backupFixture, in: context) }
     }
 
+    static func checkCardMoves(in context: ModelContext) throws {
+        guard let source = try EntryStore.cards(in: context).first(where: { $0.role == .cash }) else {
+            fatalError("Missing cash card")
+        }
+        let first = try AssetStore.add(name: "Ví một", in: context)
+        let second = try AssetStore.add(name: "Ví hai", in: context)
+        var draft = EntryDraft(amount: 100, categoryID: "di-lai", card: .asset(source.id), targetCardID: first)
+        let row = try save(draft, in: context)
+        let snapshot = SavedEntrySnapshot(record: row)
+        let history = try CardHistory.load(first, limit: 10, now: Date(), calendar: LedgerFormat.calendar, in: context)
+        guard history.entries.first === row, !history.month.hasCountedItems, row.categoryID == nil,
+              row.transferKind == Transfer.betweenCards.rawValue, row.otherCard?.persistentModelID == first,
+              try balance(source.id, in: context) == source.amount - 100, try balance(first, in: context) == 100
+        else { fatalError("Wrong move or target history") }
+        draft = try EntryStore.draft(for: row.persistentModelID, in: context)
+        draft.targetCardID = second
+        try EntryStore.save(draft, editing: row.persistentModelID, accepting: [], in: context)
+        guard snapshot?.matches(row) == false, try balance(first, in: context) == 0,
+              try balance(second, in: context) == 100 else { fatalError("Stale move undo") }
+        try NoticeStore.delete(row, in: context)
+        guard try balance(source.id, in: context) == source.amount, try balance(second, in: context) == 0
+        else { fatalError("Move undo lost a posting") }
+    }
+
     private static func checkCredits(wallet: PersistentIdentifier, in context: ModelContext) throws {
         try AssetStore.setAmount(10_000, id: wallet, in: context)
         let base = try CreditStore.totals(in: context)
@@ -457,6 +481,9 @@ enum EntryDemo {
 
     private static func checkCompletion(card: AssetSnapshot, in context: ModelContext) throws {
         let momo = try capture(.momo, title: "Thanh toán", in: context)
+        guard momo.missingTemplate, momo.templateVersion == BankSource.momo.profile.templateVersion else {
+            fatalError("Missing template version")
+        }
         var draft = try EntryStore.draft(for: momo.persistentModelID, in: context)
         draft.card = .none
         draft.amount = 123

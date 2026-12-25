@@ -27,7 +27,7 @@ struct CreditDraft {
         guard openingCard != .none else { return nil }
         // A new credit cannot own any of the notices already on file.
         return EntryDraft(direction: kind == .lent ? .outgoing : .incoming, amount: amount,
-                          card: openingCard, moveCreditID: UUID().uuidString)
+                          card: openingCard, moveCreditID: UUID().uuidString, isCreditOpening: true)
     }
 }
 
@@ -220,15 +220,18 @@ enum CreditStore {
         credit.hour = draft.hour
         credit.minute = draft.minute
         if reclassify && credit.kind == .loan {
-            for entry in credit.entries ?? [] where entry.direction == Direction.outgoing.rawValue {
-                classify(entry, as: .payDebt, on: credit, category: category)
+            do {
+                let link = Money.Link(credit.reminderID, kind: credit.kind, spending: spending, category: category)
+                try PostingSession.stage(.reclassify(link), in: context)
+            } catch {
+                context.rollback()
+                throw error
             }
         }
         if var entry = draft.openingEntry {
             entry.amount = amount
             do {
-                let row = try EntryStore.stage(entry, editing: nil, accepting: accepting, move: credit, in: context)
-                row.isCreditOpening = true
+                try EntryStore.stage(entry, editing: nil, accepting: accepting, move: credit, in: context)
             } catch {
                 context.rollback()
                 throw error
@@ -243,19 +246,7 @@ enum CreditStore {
 
     static func delete(id: PersistentIdentifier, in context: ModelContext) throws {
         let credit = try find(id, in: context)
-        let entries = credit.entries ?? []
-        let groups = try Set(entries.compactMap(\.amount)).map { amount in
-            (amount, try EntryStore.peers(amount, in: context))
-        }
-        for entry in entries {
-            entry.credit = nil
-            entry.creditAt = nil
-        }
-        for (amount, rows) in groups {
-            for direction in Set(rows.compactMap(\.direction)) {
-                EntryStore.recount(amount, direction: direction, in: rows)
-            }
-        }
+        try PostingSession.stage(.removeCredit(credit.reminderID), in: context)
         context.delete(credit)
         try EntryStore.commit(in: context)
     }
@@ -319,44 +310,20 @@ enum CreditStore {
 
     static func choices(forNotice id: PersistentIdentifier, in context: ModelContext) throws -> [CreditSnapshot] {
         let row = try EntryStore.record(id, in: context)
-        guard !row.isManual, row.processed, row.reviewReason == nil,
+        guard !row.isManual, row.processed, row.reviewReason == nil, row.transferKind != Transfer.betweenCards.rawValue,
               let direction = row.direction.flatMap(Direction.init(rawValue:)) else { return [] }
         return try load(in: context).filter { Transfer.move(for: $0.kind, direction: direction) != nil }
     }
 
-    static func classify(_ row: StoredNotice, as transfer: Transfer, on credit: StoredCredit,
-                         category: SpendingCategory?) {
-        let spending = transfer.isSpending(for: credit.kind, paymentsAreSpending: credit.paymentsAreSpending)
-        row.transferKind = spending ? nil : transfer.rawValue
-        row.categoryID = spending ? category?.id : nil
-        row.categoryName = spending ? category?.name : nil
-    }
-
     static func link(notice id: PersistentIdentifier, to creditID: PersistentIdentifier?,
                      in context: ModelContext) throws {
-        let row = try EntryStore.record(id, in: context)
-        guard !row.isManual, row.processed, row.reviewReason == nil,
-              let amount = row.amount, let direction = row.direction.flatMap(Direction.init(rawValue:))
-        else { throw CreditError.move }
-        let rows = try EntryStore.peers(amount, in: context)
-        let credit = try creditID.map { try find($0, in: context) }
-        // Choosing the same credit again must keep an inherited payment date.
-        if let credit, row.credit === credit { return }
-        let now = Date()
-        if let credit {
-            guard let transfer = Transfer.move(for: credit.kind, direction: direction) else { throw CreditError.move }
+        let link = try creditID.map { id in
+            let credit = try find(id, in: context)
             let category = try EntryStore.resolveCategory(credit.spendingCategoryID, direction: .outgoing, in: context)
-            classify(row, as: transfer, on: credit, category: category)
-        } else {
-            row.transferKind = nil
+            return Money.Link(credit.reminderID, kind: credit.kind, spending: credit.paymentsAreSpending,
+                              category: category)
         }
-        row.credit?.updatedAt = now
-        row.credit = credit
-        // A directly linked bank payment uses its receipt date, even on a later relink.
-        row.creditAt = nil
-        row.isCreditOpening = false
-        credit?.updatedAt = now
-        EntryStore.recount(amount, direction: direction.rawValue, in: rows)
+        try PostingSession.stage(.link(id, link), in: context)
         try EntryStore.commit(in: context)
     }
 

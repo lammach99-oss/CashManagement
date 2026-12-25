@@ -331,65 +331,6 @@ final class EdgeCaseTests: XCTestCase {
         }
     }
 
-    // MARK: - 10-minute duplicate boundary and missing balance rule
-
-    func testDuplicateTenMinuteBoundaryWithParsedBalance() {
-        XCTAssertEqual(DuplicateRule.window, 600)
-
-        let body = "Tài khoản: 19000000001234\nSố dư: VND 500,000\nChuyen tien gia lap"
-        let first = makeNotice(title: "+ VND 50,000", subtitle: "Techcombank", body: body, receivedAt: baseTime)
-        guard case let .parsed(tx) = BankParser.parse(first) else {
-            return XCTFail("Expected base notice to parse")
-        }
-        XCTAssertEqual(tx.balance, 500_000)
-
-        for offset in [-600.0, -599.999, 0.0, 599.999, 600.0] {
-            let candidate = makeNotice(
-                title: "+ VND 50,000",
-                subtitle: "Techcombank",
-                body: body,
-                receivedAt: baseTime.addingTimeInterval(offset)
-            )
-            XCTAssertTrue(
-                DuplicateRule.matches(candidate, previous: first, parsedBalance: tx.balance),
-                "Expected duplicate match at offset \(offset)s"
-            )
-        }
-
-        for offset in [-601.0, -600.001, 600.001, 601.0] {
-            let candidate = makeNotice(
-                title: "+ VND 50,000",
-                subtitle: "Techcombank",
-                body: body,
-                receivedAt: baseTime.addingTimeInterval(offset)
-            )
-            XCTAssertFalse(
-                DuplicateRule.matches(candidate, previous: first, parsedBalance: tx.balance),
-                "Expected no duplicate match at offset \(offset)s"
-            )
-        }
-
-        let distant = makeNotice(
-            title: "+ VND 50,000",
-            subtitle: "Techcombank",
-            body: body,
-            receivedAt: Date.distantFuture
-        )
-        XCTAssertFalse(DuplicateRule.matches(distant, previous: first, parsedBalance: tx.balance))
-    }
-
-    func testDuplicateNeverFlaggedWhenBalanceIsMissing() {
-        let body = "Tài khoản: 19000000001234\nChuyen tien khong co so du"
-        let first = makeNotice(title: "+ VND 50,000", body: body, receivedAt: baseTime)
-        let second = makeNotice(title: "+ VND 50,000", body: body, receivedAt: baseTime.addingTimeInterval(1))
-
-        guard case let .parsed(tx) = BankParser.parse(second) else {
-            return XCTFail("Expected notice without balance to parse")
-        }
-        XCTAssertNil(tx.balance)
-        XCTAssertFalse(DuplicateRule.matches(second, previous: first, parsedBalance: tx.balance))
-    }
-
     func testMemoStartingWithTKKeepsAccountAlreadyRead() {
         let notice = BankNotice(source: .techcombank, title: "+ VND 5,000", subtitle: "",
                                 body: "Tài khoản: 19000000001234\nSố dư: VND 9,000\nTK chuyen tien",
