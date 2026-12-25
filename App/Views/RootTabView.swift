@@ -2,33 +2,48 @@ import SwiftData
 import SwiftUI
 import UIKit
 
-enum AppTab: Hashable {
-    case wallet
-    case transactions
-    case credits
-    case report
-    case quickEntry
+enum AppTab: Int, Hashable, CaseIterable {
+    case wallet = 0
+    case transactions = 1
+    case credits = 2
+    case report = 3
+
+    var title: String {
+        switch self {
+        case .wallet: return "Tài sản"
+        case .transactions: return "Giao dịch"
+        case .credits: return "Tín dụng"
+        case .report: return "Báo cáo"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .wallet: return "wallet.bifold"
+        case .transactions: return "arrow.up.arrow.down"
+        case .credits: return "creditcard"
+        case .report: return "chart.bar"
+        }
+    }
+
+    var accessibilityPosition: String {
+        "Tab \(rawValue + 1) trên 4"
+    }
 }
 
 struct RootTabView: View {
     @Environment(\.modelContext) private var context
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var selectedTab: AppTab = Self.initialTab()
     @State private var quickEntryRouter = QuickEntryRouter.shared
+    @State private var walletReselectCount = 0
+    @State private var popToRootToken: [AppTab: Int] = [:]
+    @State private var isKeyboardVisible = false
+
     private var creditReminders: CreditReminders { CreditReminders.shared }
 
-    private var tabSelection: Binding<AppTab> {
-        Binding(
-            get: { selectedTab },
-            set: { newValue in
-                if newValue == .quickEntry {
-                    QuickEntryRouter.shared.openNew()
-                } else {
-                    selectedTab = newValue
-                }
-            }
-        )
-    }
+    private var showsBottomBar: Bool { !isKeyboardVisible }
 
     private var hasUndoError: Binding<Bool> {
         Binding(
@@ -38,38 +53,57 @@ struct RootTabView: View {
     }
 
     var body: some View {
-        TabView(selection: tabSelection) {
+        TabView(selection: $selectedTab) {
             Tab(value: AppTab.wallet) {
-                WalletView()
+                WalletView(
+                    reselectToken: walletReselectCount,
+                    onOpenReport: {
+                        selectedTab = .report
+                    }
+                )
+                .toolbar(.hidden, for: .tabBar)
+                .background(tabBridge(for: .wallet))
             } label: {
-                tabLabel("Tài sản", symbol: "wallet.bifold")
+                Text(AppTab.wallet.title)
             }
 
             Tab(value: AppTab.transactions) {
                 TransactionsView()
+                    .toolbar(.hidden, for: .tabBar)
+                    .background(tabBridge(for: .transactions))
             } label: {
-                tabLabel("Giao dịch", symbol: "arrow.up.arrow.down")
+                Text(AppTab.transactions.title)
             }
 
             Tab(value: AppTab.credits) {
                 CreditsView()
+                    .toolbar(.hidden, for: .tabBar)
+                    .background(tabBridge(for: .credits))
             } label: {
-                tabLabel("Tín dụng", symbol: "creditcard")
+                Text(AppTab.credits.title)
             }
 
             Tab(value: AppTab.report) {
                 ReportView()
+                    .toolbar(.hidden, for: .tabBar)
+                    .background(tabBridge(for: .report))
             } label: {
-                tabLabel("Báo cáo", symbol: "chart.bar")
-            }
-
-            Tab(value: AppTab.quickEntry, role: .search) {
-                Color.clear
-            } label: {
-                tabLabel("Nhập giao dịch", symbol: "plus")
+                Text(AppTab.report.title)
             }
         }
-        .savedEntryToast(router: quickEntryRouter)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if showsBottomBar {
+                RootBottomBar(
+                    selectedTab: selectedTab,
+                    onSelectTab: handleTabTap,
+                    onAddEntry: {
+                        QuickEntryRouter.shared.openNew()
+                    }
+                )
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .savedEntryToast(router: quickEntryRouter, bottomBarVisible: showsBottomBar)
         #if DEBUG
         .overlay {
             if DemoScreen.current == .lock {
@@ -99,6 +133,15 @@ struct RootTabView: View {
                 selectedTab = .credits
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            setKeyboardVisible(true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            setKeyboardVisible(false)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+            setKeyboardVisible(false)
+        }
         .onReceive(NotificationCenter.default.publisher(for: NoticeStore.didChange)) { _ in
             quickEntryRouter.reconcileSavedToast(in: context)
         }
@@ -113,12 +156,33 @@ struct RootTabView: View {
         }
     }
 
-    /// The tab bar fills SwiftUI symbols whatever variant is asked for. A UIImage keeps its outline.
-    private func tabLabel(_ title: String, symbol: String) -> some View {
-        Label {
-            Text(title)
-        } icon: {
-            Image(uiImage: UIImage(systemName: symbol) ?? UIImage())
+    private func tabBridge(for tab: AppTab) -> some View {
+        TabHostBridge(popToken: popToRootToken[tab, default: 0], reduceMotion: reduceMotion)
+        .frame(width: 0, height: 0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func handleTabTap(_ tab: AppTab) {
+        if selectedTab == tab {
+            if tab == .wallet {
+                walletReselectCount += 1
+            } else {
+                popToRootToken[tab, default: 0] += 1
+            }
+        } else {
+            selectedTab = tab
+        }
+    }
+
+    private func setKeyboardVisible(_ visible: Bool) {
+        guard isKeyboardVisible != visible else { return }
+        if reduceMotion {
+            isKeyboardVisible = visible
+        } else {
+            withAnimation(.easeOut(duration: 0.2)) {
+                isKeyboardVisible = visible
+            }
         }
     }
 
@@ -127,6 +191,7 @@ struct RootTabView: View {
         guard let screen = DemoScreen.current else { return .wallet }
         switch screen {
         case .wallet, .entry, .walletEmpty, .manyAssets,
+             .cardOpen, .cardOpenGold,
              .goldEntry, .coinEntry, .goldHistory, .goldRing,
              .goldTrades, .goldTradeForm,
              .settings, .backup, .backupRestore, .lock, .walletHidden:
@@ -146,9 +211,197 @@ struct RootTabView: View {
     }
 }
 
+private struct RootBottomBar: View {
+    static let height: CGFloat = 66
+    static let innerPadding: CGFloat = 5
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    let selectedTab: AppTab
+    let onSelectTab: (AppTab) -> Void
+    let onAddEntry: () -> Void
+
+    private var capsuleFill: Color {
+        if colorScheme == .dark {
+            return Color(uiColor: UIColor(red: 0x1C / 255.0, green: 0x1C / 255.0, blue: 0x1E / 255.0, alpha: 1))
+        }
+        return Color.white
+    }
+
+    private var capsuleStroke: Color {
+        colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.06)
+    }
+
+    private var capsuleShadow: Color {
+        colorScheme == .dark ? .clear : Color.black.opacity(0.11)
+    }
+
+    private var selectionFill: Color {
+        if colorScheme == .dark {
+            return Color(uiColor: UIColor(red: 0x2C / 255.0, green: 0x2C / 255.0, blue: 0x2E / 255.0, alpha: 1))
+        }
+        return Color(uiColor: UIColor(red: 0xEF / 255.0, green: 0xEF / 255.0, blue: 0xF1 / 255.0, alpha: 1))
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 2) {
+                tabItem(.wallet)
+                tabItem(.transactions)
+            }
+            .frame(maxWidth: .infinity)
+
+            AddEntryButton(action: onAddEntry)
+                .padding(.horizontal, 4)
+
+            HStack(spacing: 2) {
+                tabItem(.credits)
+                tabItem(.report)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .padding(Self.innerPadding)
+        .frame(height: Self.height)
+        .background(capsuleFill, in: Capsule())
+        .overlay {
+            Capsule()
+                .strokeBorder(capsuleStroke, lineWidth: 0.5)
+                .allowsHitTesting(false)
+        }
+        .shadow(color: capsuleShadow, radius: 12, x: 0, y: 4)
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func tabItem(_ tab: AppTab) -> some View {
+        let isSelected = selectedTab == tab
+        let foreground: Color = isSelected ? .primary : LedgerColors.secondaryText
+
+        return Button {
+            onSelectTab(tab)
+        } label: {
+            VStack(spacing: 2) {
+                Image(systemName: tab.symbol)
+                    .symbolVariant(.none)
+                    .font(.system(size: dynamicTypeSize.isAccessibilitySize ? 22 : 19,
+                                  weight: isSelected ? .medium : .regular))
+
+                if !dynamicTypeSize.isAccessibilitySize {
+                    Text(tab.title)
+                        .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+            }
+            .foregroundStyle(foreground)
+            .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
+            .background {
+                if isSelected {
+                    Capsule()
+                        .fill(selectionFill)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(tab.title)
+        .accessibilityValue(tab.accessibilityPosition)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
+        .accessibilityShowsLargeContentViewer {
+            Label(tab.title, systemImage: tab.symbol)
+        }
+    }
+}
+
+private struct TabHostBridge: UIViewControllerRepresentable {
+    let popToken: Int
+    let reduceMotion: Bool
+
+    func makeUIViewController(context: Context) -> BridgeController {
+        let controller = BridgeController()
+        controller.lastPopToken = popToken
+        controller.reduceMotion = reduceMotion
+        return controller
+    }
+
+    func updateUIViewController(_ controller: BridgeController, context: Context) {
+        controller.reduceMotion = reduceMotion
+        controller.hideSystemTabBar()
+        if popToken != controller.lastPopToken {
+            controller.lastPopToken = popToken
+            controller.popToRoot()
+        }
+    }
+
+    final class BridgeController: UIViewController {
+        var lastPopToken = 0
+        var reduceMotion = false
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            view.isHidden = true
+            view.isUserInteractionEnabled = false
+        }
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            hideSystemTabBar()
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            hideSystemTabBar()
+        }
+
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            hideSystemTabBar()
+        }
+
+        func hideSystemTabBar() {
+            guard let tabBarController else { return }
+            if !tabBarController.isTabBarHidden {
+                tabBarController.setTabBarHidden(true, animated: false)
+            }
+            if !tabBarController.tabBar.isHidden {
+                tabBarController.tabBar.isHidden = true
+            }
+        }
+
+        func popToRoot() {
+            guard let nav = findNavigationController(), nav.viewControllers.count > 1 else { return }
+            nav.popToRootViewController(animated: !reduceMotion)
+        }
+
+        private func findNavigationController() -> UINavigationController? {
+            if let nav = navigationController {
+                return nav
+            }
+            let root = tabBarController?.selectedViewController ?? parent
+            return Self.firstNavigationController(in: root)
+        }
+
+        private static func firstNavigationController(in controller: UIViewController?) -> UINavigationController? {
+            guard let controller else { return nil }
+            if let nav = controller as? UINavigationController {
+                return nav
+            }
+            for child in controller.children {
+                if let found = firstNavigationController(in: child) {
+                    return found
+                }
+            }
+            return nil
+        }
+    }
+}
+
 private extension View {
-    func savedEntryToast(router: QuickEntryRouter) -> some View {
-        modifier(SavedEntryToastOverlay(router: router))
+    func savedEntryToast(router: QuickEntryRouter, bottomBarVisible: Bool) -> some View {
+        modifier(SavedEntryToastOverlay(router: router, bottomBarVisible: bottomBarVisible))
     }
 }
 
@@ -157,19 +410,20 @@ private struct SavedEntryToastOverlay: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let router: QuickEntryRouter
+    let bottomBarVisible: Bool
 
     func body(content: Content) -> some View {
         content
-            .overlay(alignment: .top) {
-                ZStack(alignment: .top) {
+            .overlay(alignment: .bottom) {
+                ZStack(alignment: .bottom) {
                     if let toast = router.savedToast {
                         SavedEntryToastBar(
                             message: toast.displayMessage,
                             onUndo: { router.undoSavedToast(in: context) },
                             onDismiss: { router.dismissSavedToast() }
                         )
-                        .padding(.horizontal, 20)
-                        .padding(.top, 8)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, bottomBarVisible ? (RootBottomBar.height + 18) : 12)
                         .transition(toastTransition)
                         .zIndex(1)
                     }
@@ -182,7 +436,7 @@ private struct SavedEntryToastOverlay: ViewModifier {
         if reduceMotion {
             return .opacity
         }
-        return .move(edge: .top).combined(with: .opacity)
+        return .move(edge: .bottom).combined(with: .opacity)
     }
 
     private var toastAnimation: Animation {

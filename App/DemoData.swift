@@ -6,7 +6,7 @@ import SwiftData
 enum DemoScreen: String {
     case list, detail, review, duplicate, empty, guide
     case quickEntry, quickCalc, quickReview, entrySaved, reportCategory, detailManual
-    case wallet, entry, walletEmpty, manyAssets, migrate
+    case wallet, entry, walletEmpty, manyAssets, migrate, cardOpen, cardOpenGold
     case goldEntry, coinEntry, goldHistory, goldRing
     case goldTrades, goldTradeForm
     case report, reportQuarter, reportYear, sheetOff, sheetOn
@@ -98,7 +98,7 @@ enum DemoScreen: String {
         }
         try add(0, 9, 35, "- VND 350,000", "7,100,000",
                 "Mua rau củ, trái cây, bánh mì và nước uống cho buổi dã ngoại cuối tuần cùng gia đình tại công viên")
-        if [DemoScreen.wallet, .entry, .manyAssets, .goldEntry, .coinEntry, .goldHistory, .goldRing, .quickCalc,
+        if [DemoScreen.wallet, .entry, .manyAssets, .cardOpen, .goldEntry, .coinEntry, .goldHistory, .goldRing, .quickCalc,
             .creditDebts, .creditLent, .creditForm, .creditDetail, .creditPay, .installment, .creditEmpty,
             .settings, .backup, .backupRestore, .lock, .walletHidden, .creditHidden].contains(self) {
             try populateAssets(in: context)
@@ -107,7 +107,7 @@ enum DemoScreen: String {
             .creditHidden].contains(self) {
             try populateCredits(in: context, today: today, calendar: calendar)
         }
-        if self == .goldTrades || self == .goldTradeForm {
+        if self == .goldTrades || self == .goldTradeForm || self == .cardOpenGold {
             try populateAssets(in: context)
             func trade(_ days: Int, _ kind: GoldKind, _ chi: Decimal, _ price: Int64, buy: Bool = true) throws {
                 let date = today.addingTimeInterval(-Double(days) * 86_400)
@@ -152,7 +152,7 @@ enum DemoScreen: String {
             "Tiết kiệm": 150_000_000, "Chứng khoán": 118_500_000, "Vàng": 96_000_000,
             "Tiền mặt, MoMo": 12_000_000, "Quỹ mở": 40_000_000, "Crypto": 20_000_000
         ]
-        let showHoldings = [DemoScreen.wallet, .walletHidden, .goldEntry, .coinEntry, .goldHistory, .goldRing].contains(self)
+        let showHoldings = [DemoScreen.wallet, .walletHidden, .cardOpen, .goldEntry, .coinEntry, .goldHistory, .goldRing].contains(self)
         for asset in try AssetStore.load(in: context) where !asset.isAutomatic {
             guard let amount = amounts[asset.name] else { throw AssetError.missing }
             if showHoldings, asset.name == "Vàng" {

@@ -320,6 +320,59 @@ private struct CalculatorOperationButton: View {
     }
 }
 
+struct SecondaryButtonPair: View {
+    struct Item {
+        let title: String
+        let symbol: String
+        let action: () -> Void
+    }
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    let leading: Item
+    let trailing: Item
+
+    var body: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(spacing: 10) {
+                button(for: leading)
+                button(for: trailing)
+            }
+        } else {
+            HStack(spacing: 10) {
+                button(for: leading)
+                button(for: trailing)
+            }
+        }
+    }
+
+    private func button(for item: Item) -> some View {
+        Button(action: item.action) {
+            HStack(spacing: 7) {
+                Image(systemName: item.symbol)
+                    .symbolVariant(.none)
+                    .font(Font.system(.subheadline, design: .default).weight(.medium))
+                    .accessibilityHidden(true)
+                Text(item.title)
+                    .font(Font.system(.subheadline, design: .default).weight(.semibold))
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                    .minimumScaleFactor(0.85)
+                    .multilineTextAlignment(.center)
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 10 : 0)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(
+                LedgerColors.controlFill,
+                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        }
+        .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.88))
+    }
+}
+
 struct PrivacyEyeButton: View {
     private var privacy: Privacy { Privacy.shared }
 

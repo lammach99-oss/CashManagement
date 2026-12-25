@@ -74,10 +74,10 @@ xcrun simctl ui "$udid" appearance light
 xcrun simctl ui "$udid" content_size large
 launch list 10 || exit 1
 launch migrate 8 || failed=1
-for screen in wallet entry walletEmpty manyAssets goldEntry coinEntry goldHistory goldRing list detail review duplicate empty guide migrate report reportQuarter reportYear sheetOff sheetOn quickEntry quickCalc quickReview entrySaved detailManual reportCategory goldTrades goldTradeForm creditDebts creditLent creditForm creditDetail creditPay installment creditEmpty settings backup backupRestore lock walletHidden transactionsHidden creditHidden; do capture "$screen" light; done
+for screen in wallet entry walletEmpty manyAssets cardOpen cardOpenGold goldEntry coinEntry goldHistory goldRing list detail review duplicate empty guide migrate report reportQuarter reportYear sheetOff sheetOn quickEntry quickCalc quickReview entrySaved detailManual reportCategory goldTrades goldTradeForm creditDebts creditLent creditForm creditDetail creditPay installment creditEmpty settings backup backupRestore lock walletHidden transactionsHidden creditHidden; do capture "$screen" light; done
 xcrun simctl ui "$udid" appearance dark
-for screen in wallet entry walletEmpty goldEntry goldHistory list detail report sheetOn quickEntry quickCalc reportCategory goldTrades creditDebts creditDetail installment settings lock walletHidden; do capture "$screen" dark; done
+for screen in wallet entry walletEmpty cardOpen goldEntry goldHistory list detail report sheetOn quickEntry quickCalc reportCategory goldTrades creditDebts creditDetail installment settings lock walletHidden; do capture "$screen" dark; done
 xcrun simctl ui "$udid" appearance light
 xcrun simctl ui "$udid" content_size accessibility-large
-for screen in wallet entry goldHistory list detail report quickEntry quickCalc goldTradeForm creditDebts creditForm installment settings backup; do capture "$screen" light-accessibility-large; done
+for screen in wallet entry cardOpen goldHistory list detail report quickEntry quickCalc goldTradeForm creditDebts creditForm installment settings backup; do capture "$screen" light-accessibility-large; done
 exit "$failed"
