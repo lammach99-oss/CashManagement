@@ -109,6 +109,7 @@ enum RecurringStore {
         case .none: break
         }
         let row = try key.map { try find($0, in: context) } ?? StoredRecurring()
+        try AfterSave.begin(in: context)
         if row.modelContext == nil { context.insert(row) }
         row.content = entry.content
         row.direction = entry.direction.rawValue
@@ -126,6 +127,7 @@ enum RecurringStore {
     }
 
     static func delete(id: String, in context: ModelContext) throws {
+        try AfterSave.begin(in: context)
         context.delete(try find(id, in: context))
         try AfterSave.commit(in: context)
     }
@@ -171,17 +173,16 @@ enum RecurringStore {
                        in context: ModelContext) throws -> PersistentIdentifier {
         let (row, _) = try open(id, in: context)
         // The handled month and the typed entry share a single save, even from an action.
-        row.handled.append(id.dayKey)
-        do {
+        try AfterSave.begin(in: context)
+        return try AfterSave.attempt(in: context) {
+            row.handled.append(id.dayKey)
             return try EntryStore.save(entry, editing: nil, accepting: accepting, in: context)
-        } catch {
-            context.rollback()
-            throw error
         }
     }
 
     static func skip(_ id: RecurringID, in context: ModelContext) throws {
         let (row, _) = try open(id, in: context)
+        try AfterSave.begin(in: context)
         row.handled.append(id.dayKey)
         try AfterSave.commit(in: context)
     }

@@ -87,6 +87,23 @@ enum FeatureDemo {
               try BudgetStore.load(month: Date(), in: context).isEmpty,
               try EntryStore.record(third, in: context).categoryID == nil
         else { fatalError("Deleted category still in use") }
+
+        // A stale rule fails after posting, but the saved raw notice must still appear.
+        let stale = CategoryRule(id: UUID().uuidString, words: offer.words, source: BankSource.techcombank.rawValue,
+                                 direction: .outgoing, categoryID: target.id)
+        context.insert(StoredCategoryRule(stale))
+        try AfterSave.saveOnly(context)
+        let before = AfterSave.revision
+        do {
+            _ = try cafe(4, in: context)
+            fatalError("Accepted a missing category")
+        } catch NoticeError.resultSave {}
+        let raw = try context.fetch(FetchDescriptor<StoredNotice>(predicate: #Predicate { !$0.processed }))
+        guard !context.hasChanges, AfterSave.revision == before + 1, raw.count == 1, let notice = raw.first,
+              notice.amount == nil else { fatalError("Lost or partially processed the raw notice") }
+        try CategoryRuleStore.delete(id: stale.id, in: context)
+        try NoticeStore.process(notice, in: context)
+        guard notice.processed, notice.amount == 36_000 else { fatalError("Raw notice retry failed") }
     }
 
     private static func cafe(_ hoursAgo: Int, in context: ModelContext) throws -> PersistentIdentifier {
@@ -105,7 +122,30 @@ enum FeatureDemo {
         let now = Date()
         var draft = RecurringDraft(entry: EntryDraft(amount: 753, content: "Vé tháng"),
                                    day: calendar.component(.day, from: now), start: now)
+        let card = try CreditStore.save(CreditDraft(kind: .card, name: "Cloud", amount: 0), editing: nil, in: context)
+        draft.entry.card = .credit(card)
         let key = try RecurringStore.save(draft, editing: nil, in: context)
+        do {
+            try AfterSave.attempt(in: context) { () throws -> Void in
+                try RecurringStore.deletingCard(.credit(card), in: context)
+                throw AssetError.save
+            }
+        } catch AssetError.save {}
+        guard !context.hasChanges else { fatalError("Card removal left pending changes") }
+        let pending = StoredNotice(manualAt: now)
+        context.insert(pending)
+        do {
+            try CreditStore.delete(id: card, in: context)
+            fatalError("Deleted a card with an unrelated insert pending")
+        } catch AssetError.save {}
+        guard context.insertedModelsArray.contains(where: { $0 === pending })
+        else { fatalError("Discarded an unrelated insert") }
+        try AfterSave.saveOnly(context)
+        guard try RecurringStore.load(in: context).first?.draft.entry.card == .credit(card)
+        else { fatalError("Failed deletion detached a recurring card") }
+        try NoticeStore.delete(pending, in: context)
+        try CreditStore.delete(id: card, in: context)
+        draft.entry.card = .none
         guard let due = try RecurringStore.waiting(in: context).first else { fatalError("No due entry") }
         let count = try context.fetchCount(FetchDescriptor<StoredNotice>())
         var duplicate = due.entry

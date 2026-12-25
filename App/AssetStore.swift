@@ -38,6 +38,7 @@ enum AssetStore {
         var assets = try context.fetch(FetchDescriptor<StoredAsset>())
         let bank = try bankBalance(in: context)
         if assets.isEmpty {
+            try AfterSave.begin(in: context)
             assets = initialCards()
             for asset in assets { context.insert(asset) }
             do { try AfterSave.saveOnly(context) }
@@ -121,6 +122,7 @@ enum AssetStore {
         guard (0...Portfolio.maximumAmount).contains(amount) else { throw AssetError.invalidAmount }
         let asset = try find(id, in: context)
         guard !asset.usesGoldTrades else { throw AssetError.linkedGold }
+        try AfterSave.begin(in: context)
         asset.holdingsData = nil
         asset.amount = amount
         asset.updatedAt = Date()
@@ -145,6 +147,7 @@ enum AssetStore {
 
         // Freeze the latest valuation when switching back to manual entry.
         let value = try PriceStore.shared.value(of: holdings.isEmpty ? previous : holdings, in: context)
+        try AfterSave.begin(in: context)
         if holdings.isEmpty {
             asset.holdingsData = nil
             if let amount = value.amount {
@@ -168,6 +171,7 @@ enum AssetStore {
         let color = counts.indices.min { counts[$0] < counts[$1] } ?? 0
         let order = (assets.map(\.sortOrder).max() ?? -1) + 1
         let asset = StoredAsset(name: name, colorIndex: color, sortOrder: order)
+        try AfterSave.begin(in: context)
         context.insert(asset)
         try AfterSave.commit(in: context)
         return asset.persistentModelID
@@ -176,6 +180,7 @@ enum AssetStore {
     static func rename(_ name: String, id: PersistentIdentifier, in context: ModelContext) throws {
         let assets = try context.fetch(FetchDescriptor<StoredAsset>())
         guard let asset = assets.first(where: { $0.persistentModelID == id }) else { throw AssetError.missing }
+        try AfterSave.begin(in: context)
         asset.name = try validated(name, among: assets.filter { $0.persistentModelID != id })
         try AfterSave.commit(in: context)
     }
@@ -185,6 +190,7 @@ enum AssetStore {
         guard !asset.usesGoldTrades else { throw AssetError.linkedGold }
         // Also keeps the store from becoming empty, which load() treats as a first launch.
         guard !asset.isAutomatic else { throw AssetError.automatic }
+        try AfterSave.begin(in: context)
         try RecurringStore.deletingCard(.asset(id), in: context)
         context.delete(asset)
         try AfterSave.commit(in: context)

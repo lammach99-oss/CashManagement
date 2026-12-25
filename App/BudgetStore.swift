@@ -19,7 +19,7 @@ struct BudgetSnapshot: Identifiable {
     let id: PersistentIdentifier
     let category: SpendingCategory?
     let state: BudgetState
-    let month: Date
+    let monthKey: Int
 
     var name: String { category?.name ?? "Tổng chi" }
 }
@@ -65,7 +65,8 @@ enum BudgetStore {
                     if state.level == .near && budget.nearLimits.contains(state.limit) { continue }
                 }
             }
-            result.append(BudgetSnapshot(id: budget.persistentModelID, category: category, state: state, month: start))
+            result.append(BudgetSnapshot(id: budget.persistentModelID, category: category, state: state,
+                                         monthKey: key))
         }
         return result.sorted {
             if ($0.category == nil) != ($1.category == nil) { return $0.category == nil }
@@ -78,7 +79,12 @@ enum BudgetStore {
         let id = warning.id
         let query = FetchDescriptor<StoredBudget>(predicate: #Predicate { $0.persistentModelID == id })
         guard let budget = try context.fetch(query).first else { return }
-        let key = Credit.dayKey(warning.month, calendar: LedgerFormat.calendar)
+        let key = warning.monthKey
+        if key < budget.warnedMonth {
+            let calendar = LedgerFormat.calendar
+            guard key == Credit.dayKey(Ledger.month(of: Date(), calendar: calendar), calendar: calendar) else { return }
+        }
+        try AfterSave.begin(in: context)
         if budget.warnedMonth != key {
             budget.warnedMonth = key
             budget.nearLimits = []
@@ -97,6 +103,7 @@ enum BudgetStore {
         _ = try EntryStore.resolveCategory(categoryID, direction: .outgoing, in: context)
         let budgets = try context.fetch(FetchDescriptor<StoredBudget>())
         let budget = budgets.first { $0.categoryID == categoryID } ?? StoredBudget(categoryID: categoryID)
+        try AfterSave.begin(in: context)
         if budget.modelContext == nil { context.insert(budget) }
         budget.limit = limit
         try AfterSave.commit(in: context)
@@ -104,6 +111,7 @@ enum BudgetStore {
     }
 
     static func remove(categoryID: String?, in context: ModelContext) throws {
+        try AfterSave.begin(in: context)
         for budget in try context.fetch(FetchDescriptor<StoredBudget>()) where budget.categoryID == categoryID {
             context.delete(budget)
         }

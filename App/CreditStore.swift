@@ -183,6 +183,7 @@ enum CreditStore {
         let spending = draft.kind == .loan && draft.paymentsAreSpending
         let category = try EntryStore.resolveCategory(spending ? draft.spendingCategoryID : nil,
                                                       direction: .outgoing, in: context)
+        try AfterSave.begin(in: context)
         let credit: StoredCredit
         if let old {
             credit = old
@@ -218,25 +219,17 @@ enum CreditStore {
         credit.reminderDays = draft.daysBefore.sorted()
         credit.hour = draft.hour
         credit.minute = draft.minute
-        if reclassify && credit.kind == .loan {
-            do {
+        try AfterSave.attempt(in: context) {
+            if reclassify && credit.kind == .loan {
                 let link = Money.Link(credit.reminderID, kind: credit.kind, spending: spending, category: category)
                 try PostingSession.stage(.reclassify(link), in: context)
-            } catch {
-                context.rollback()
-                throw error
             }
-        }
-        if var entry = draft.openingEntry {
-            entry.amount = amount
-            do {
+            if var entry = draft.openingEntry {
+                entry.amount = amount
                 try EntryStore.stage(entry, editing: nil, accepting: accepting, move: credit, in: context)
-            } catch {
-                context.rollback()
-                throw error
             }
+            try AfterSave.commit(in: context)
         }
-        try AfterSave.commit(in: context)
         if draft.remindersOn && draft.schedule != .none {
             Task { await Reminders.shared.requestPermissionIfNeeded() }
         }
@@ -245,16 +238,20 @@ enum CreditStore {
 
     static func delete(id: PersistentIdentifier, in context: ModelContext) throws {
         let credit = try find(id, in: context)
-        try RecurringStore.deletingCard(.credit(id), in: context)
-        try PostingSession.stage(.removeCredit(credit.reminderID), in: context)
-        context.delete(credit)
-        try AfterSave.commit(in: context)
+        try AfterSave.begin(in: context)
+        try AfterSave.attempt(in: context) {
+            try RecurringStore.deletingCard(.credit(id), in: context)
+            try PostingSession.stage(.removeCredit(credit.reminderID), in: context)
+            context.delete(credit)
+            try AfterSave.commit(in: context)
+        }
     }
 
     static func markSettled(id: PersistentIdentifier, in context: ModelContext) throws {
         let credit = try find(id, in: context)
         let now = Date()
         guard case .monthly = credit.schedule, let key = credit.status(now: now).statementKey else { throw CreditError.schedule }
+        try AfterSave.begin(in: context)
         credit.settledStatement = key
         credit.updatedAt = now
         try AfterSave.commit(in: context)
@@ -297,6 +294,7 @@ enum CreditStore {
     static func record(_ move: CreditMoveDraft, accepting: [EntryWarning],
                        in context: ModelContext) throws -> PersistentIdentifier {
         let credit = try find(move.creditID, in: context)
+        try AfterSave.begin(in: context)
         let row = try EntryStore.stage(entry(for: move, on: credit), editing: nil, accepting: accepting,
                                        move: credit, in: context)
         try AfterSave.commit(in: context)
@@ -323,6 +321,7 @@ enum CreditStore {
             return Money.Link(credit.reminderID, kind: credit.kind, spending: credit.paymentsAreSpending,
                               category: category)
         }
+        try AfterSave.begin(in: context)
         try PostingSession.stage(.link(id, link), in: context)
         try AfterSave.commit(in: context)
     }

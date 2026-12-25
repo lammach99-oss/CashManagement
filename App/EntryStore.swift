@@ -282,6 +282,7 @@ enum EntryStore {
     @discardableResult
     static func save(_ draft: EntryDraft, editing id: PersistentIdentifier?, accepting: [EntryWarning],
                      in context: ModelContext) throws -> PersistentIdentifier {
+        try AfterSave.begin(in: context)
         let row = try stage(draft, editing: id, accepting: accepting, move: nil, in: context)
         if context.hasChanges { try AfterSave.commit(in: context) }
         return row.persistentModelID
@@ -305,6 +306,7 @@ enum EntryStore {
     }
 
     static func countDuplicate(id: PersistentIdentifier, counted: Bool = true, in context: ModelContext) throws {
+        try AfterSave.begin(in: context)
         try PostingSession.stage(.count(id, counted), in: context)
         try AfterSave.commit(in: context)
     }
@@ -329,6 +331,7 @@ enum EntryStore {
         guard row.transferKind != Transfer.betweenCards.rawValue else { throw EntryError.category }
         let direction = row.direction.flatMap(Direction.init(rawValue:))
         let value = try resolveCategory(categoryID, direction: direction, in: context)
+        try AfterSave.begin(in: context)
         row.categoryID = value?.id
         row.categoryName = value?.name
         try AfterSave.commit(in: context)
@@ -341,6 +344,7 @@ enum EntryStore {
               !existing.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame })
         else { throw EntryError.categoryName }
         let value = SpendingCategory(id: UUID().uuidString, name: name, direction: direction, symbol: "tag")
+        try AfterSave.begin(in: context)
         context.insert(StoredCategory(value))
         try AfterSave.commit(in: context)
         return value
@@ -349,15 +353,18 @@ enum EntryStore {
     static func deleteCategory(id: String, in context: ModelContext) throws {
         let query = FetchDescriptor<StoredCategory>(predicate: #Predicate { $0.key == id })
         guard let own = try context.fetch(query).first else { throw EntryError.category }
-        for row in try context.fetch(FetchDescriptor<StoredNotice>(predicate: #Predicate { $0.categoryID == id })) {
-            row.categoryID = nil
-            row.categoryName = nil
+        try AfterSave.begin(in: context)
+        try AfterSave.attempt(in: context) {
+            for row in try context.fetch(FetchDescriptor<StoredNotice>(predicate: #Predicate { $0.categoryID == id })) {
+                row.categoryID = nil
+                row.categoryName = nil
+            }
+            for credit in try context.fetch(FetchDescriptor<StoredCredit>()) where credit.spendingCategoryID == id {
+                credit.spendingCategoryID = nil
+            }
+            try CategoryRuleStore.deletingCategory(id, in: context)
+            context.delete(own)
+            try AfterSave.commit(in: context)
         }
-        for credit in try context.fetch(FetchDescriptor<StoredCredit>()) where credit.spendingCategoryID == id {
-            credit.spendingCategoryID = nil
-        }
-        try CategoryRuleStore.deletingCategory(id, in: context)
-        context.delete(own)
-        try AfterSave.commit(in: context)
     }
 }

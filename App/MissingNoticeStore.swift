@@ -70,6 +70,7 @@ enum MissingNoticeStore {
 
     static func ignore(_ gap: MissingNotice, in context: ModelContext) throws {
         guard try gaps(in: context).contains(gap) else { return }
+        try AfterSave.begin(in: context)
         context.insert(StoredIgnoredGap(gap.id))
         try AfterSave.commit(in: context)
     }
@@ -89,6 +90,7 @@ enum MissingNoticeStore {
         row.amount = abs(gap.difference)
         row.memo = "Bổ sung giao dịch thiếu"
         row.accountLast4 = first.accountLast4
+        try AfterSave.begin(in: context)
         context.insert(row)
         // History only. No posting or matching against either of the known bank readings.
         row.card = asset

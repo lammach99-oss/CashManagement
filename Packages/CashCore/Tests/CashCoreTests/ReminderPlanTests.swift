@@ -74,6 +74,16 @@ final class ReminderPlanTests: XCTestCase {
         XCTAssertTrue(plan.add.isEmpty)
     }
 
+    func testImmediateWarningsLeaveSixtyScheduledSubjectsIntact() {
+        let scheduled = (0..<61).map { alert(String($0), subject: String($0), at: Double($0 + 1)) }
+        let pending = scheduled.prefix(60).map { ReminderPlan.Pending(identifier: $0.identifier, alert: $0) }
+        let warning = alert("warning", subject: "budget")
+        let plan = ReminderPlan(wanted: scheduled + [warning, warning], pending: pending, capacity: 64)
+        XCTAssertEqual(plan.keep, Array(scheduled.prefix(60)))
+        XCTAssertEqual(plan.add, [warning])
+        XCTAssertTrue(plan.remove.isEmpty)
+    }
+
     func testAtMostSixtyDistinctAlerts() {
         let wanted = (0..<65).map { alert(String($0), at: Double($0)) }
         let plan = ReminderPlan(wanted: [wanted[0]] + wanted, pending: [], capacity: 64)

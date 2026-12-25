@@ -99,6 +99,7 @@ enum CategoryRuleStore {
         guard let proposal = try proposal(for: suggestion.id, accepting: suggestion, in: context),
               proposal.suggestion.target == suggestion.target
         else { throw EntryError.unavailable }
+        try AfterSave.begin(in: context)
         for old in proposal.replaced { context.delete(old) }
         context.insert(StoredCategoryRule(proposal.rule))
         if fillEarlier {
@@ -113,12 +114,14 @@ enum CategoryRuleStore {
     static func delete(id: String, in context: ModelContext) throws {
         let query = FetchDescriptor<StoredCategoryRule>(predicate: #Predicate { $0.key == id })
         guard let rule = try context.fetch(query).first else { throw EntryError.unavailable }
+        try AfterSave.begin(in: context)
         context.delete(rule)
         try AfterSave.commit(in: context)
     }
 
     static func deletingCategory(_ id: String, in context: ModelContext) throws {
-        do {
+        try AfterSave.begin(in: context)
+        try AfterSave.attempt(in: context) {
             for rule in try context.fetch(FetchDescriptor<StoredCategoryRule>()) where rule.categoryID == id {
                 context.delete(rule)
             }
@@ -128,9 +131,6 @@ enum CategoryRuleStore {
             for template in try context.fetch(FetchDescriptor<StoredRecurring>()) where template.categoryID == id {
                 template.categoryID = nil
             }
-        } catch {
-            context.rollback()
-            throw error
         }
     }
 }

@@ -91,14 +91,16 @@ enum NoticeStore {
         })
         legacy.fetchLimit = 1
         let assets = try context.fetch(FetchDescriptor<StoredAsset>())
-        for card in assets where card.walletRole == nil {
-            card.walletRole = !card.isAutomatic && card.name == BankSource.momo.profile.walletName
-                ? BankSource.momo.profile.wallet.rawValue : ""
+        try AfterSave.attempt(in: context) {
+            for card in assets where card.walletRole == nil {
+                card.walletRole = !card.isAutomatic && card.name == BankSource.momo.profile.walletName
+                    ? BankSource.momo.profile.wallet.rawValue : ""
+            }
+            if try context.fetch(legacy).first != nil {
+                try PostingSession.stage(.rebuild, in: context)
+            }
+            if context.hasChanges { try context.save() }
         }
-        if try context.fetch(legacy).first != nil {
-            try PostingSession.stage(.rebuild, in: context)
-        }
-        if context.hasChanges { try context.save() }
         return container
     }
 
@@ -126,24 +128,34 @@ enum NoticeStore {
         }
         let record = StoredNotice(input)
         record.syncID = id ?? UUID().uuidString
+        // Keep the bank text even if another change is waiting. Nothing here is rolled back.
         context.insert(record)
         do {
             try AfterSave.saveOnly(context)
         } catch {
             throw NoticeError.rawSave
         }
-        try process(record, in: context)
+        do {
+            try process(record, in: context)
+        } catch {
+            AfterSave.rawNoticeSaved()
+            throw error
+        }
     }
 
     private static func retryTemplates(in context: ModelContext) async {
         let query = FetchDescriptor<StoredNotice>(predicate: #Predicate {
-            $0.processed && !$0.isManual && $0.reviewReason != nil
+            !$0.isManual && (!$0.processed || $0.reviewReason != nil)
         })
         guard let rows = try? context.fetch(query) else { return }
         for row in rows {
             await Task.yield()
             guard !row.isDeleted, row.modelContext != nil, !row.isManual,
                   let profile = BankSource(rawValue: row.source)?.profile else { continue }
+            if !row.processed {
+                try? process(row, in: context)
+                continue
+            }
             let missing = row.missingTemplate || (row.templateVersion == nil && row.reviewReason == profile.noTemplateMessage)
             if profile.shouldRetry(version: row.templateVersion, missingTemplate: missing) {
                 try? parse(row, in: context)
@@ -157,7 +169,8 @@ enum NoticeStore {
     }
 
     private static func parse(_ record: StoredNotice, in context: ModelContext) throws {
-        do {
+        try AfterSave.begin(in: context, including: record)
+        try AfterSave.attempt(in: context, failure: NoticeError.resultSave) {
             guard let input = record.input else { throw NoticeError.resultSave }
             let profile = input.source.profile
             switch BankParser.parse(input) {
@@ -184,9 +197,6 @@ enum NoticeStore {
             }
             record.templateVersion = profile.templateVersion
             try AfterSave.commit(in: context)
-        } catch {
-            context.rollback() // Only undoes changes made since the raw save.
-            throw NoticeError.resultSave
         }
     }
 
@@ -197,25 +207,25 @@ enum NoticeStore {
     static func markMove(_ id: PersistentIdentifier, otherCard: PersistentIdentifier?,
                          in context: ModelContext) throws {
         let change = otherCard.map { Money.Change.mark(id, other: $0) } ?? .unmark(id)
+        try AfterSave.begin(in: context)
         try PostingSession.stage(change, in: context)
         try AfterSave.commit(in: context)
     }
 
     static func joinMove(_ id: PersistentIdentifier, with peer: PersistentIdentifier, in context: ModelContext) throws {
+        try AfterSave.begin(in: context)
         try PostingSession.stage(.join(id, peer), in: context)
         try AfterSave.commit(in: context)
     }
 
     static func delete(_ record: StoredNotice, in context: ModelContext) throws {
-        do {
+        try AfterSave.begin(in: context)
+        try AfterSave.attempt(in: context, failure: NoticeError.deletion) {
             try PostingSession.stage(.delete(record.persistentModelID), in: context)
             if let id = record.syncID { context.insert(PendingSheetDeletion(id)) }
             record.credit?.updatedAt = Date()
             context.delete(record)
             try AfterSave.commit(in: context)
-        } catch {
-            context.rollback()
-            throw NoticeError.deletion
         }
     }
 }
