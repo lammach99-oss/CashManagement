@@ -40,17 +40,15 @@ mkdir -p screenshots
 
 launch() {
     local result pid
-    result=$(xcrun simctl launch --terminate-running-process "$udid" "$bundle" \
+    : > "$PWD/app-errors.txt"
+    result=$(xcrun simctl launch --terminate-running-process --stderr="$PWD/app-errors.txt" "$udid" "$bundle" \
         -AppleLanguages "(vi)" -AppleLocale vi_VN -demoScreen "$1")
     pid=${result##* }
     sleep "$2"
     if [[ ! "$pid" =~ ^[0-9]+$ ]] || ! kill -0 "$pid"; then
         echo "::error::App failed to stay running on $1 ($result)" >&2
-        # The failed check names itself in the app's own log.
-        xcrun simctl spawn "$udid" log show --last 2m --style compact \
-            --predicate 'process == "CashManagement" AND messageType == 17' | grep -v CoreData | tail -20 >&2 || true
-        report=$(ls -t "$HOME"/Library/Logs/DiagnosticReports/CashManagement*.ips 2>/dev/null | head -1 || true)
-        [[ -z "$report" ]] || grep -A6 '"asi"' "$report" >&2 || true
+        # A failed check names itself on standard error.
+        tail -20 "$PWD/app-errors.txt" >&2 || true
         return 1
     fi
 }
