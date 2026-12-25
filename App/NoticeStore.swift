@@ -69,7 +69,9 @@ enum NoticeStore {
     static var schema: Schema {
         Schema([StoredNotice.self, StoredAsset.self, PendingSheetDeletion.self,
                 StoredGoldDay.self, StoredCoinPrice.self, StoredGoldTrade.self, PendingGoldDeletion.self,
-                StoredCategory.self, EntryPreference.self, StoredCredit.self, DailyTotal.self])
+                StoredCategory.self, EntryPreference.self, StoredCredit.self, DailyTotal.self,
+                StoredBudget.self, StoredCategoryRule.self, StoredIgnoredGap.self,
+                StoredRecurring.self, StoredSummaryPreference.self])
     }
 
     static func openStore(at url: URL) throws -> ModelContainer {
@@ -151,6 +153,7 @@ enum NoticeStore {
                 record.memo = transaction.description
                 record.processed = true
                 EntryStore.recount(transaction.amount, direction: transaction.direction.rawValue, in: rows + [record])
+                try CategoryRuleStore.apply(to: record, in: context)
             }
             try AfterSave.commit(in: context)
         } catch {

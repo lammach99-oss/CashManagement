@@ -189,6 +189,7 @@ enum AssetStore {
         guard !asset.usesGoldTrades else { throw AssetError.linkedGold }
         // Also keeps the store from becoming empty, which load() treats as a first launch.
         guard !asset.isAutomatic else { throw AssetError.automatic }
+        try RecurringStore.deletingCard(.asset(id), in: context)
         context.delete(asset)
         try AfterSave.commit(in: context)
     }

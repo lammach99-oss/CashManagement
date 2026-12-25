@@ -4,9 +4,36 @@ import Observation
 import SwiftData
 import UserNotifications
 
+private enum RecurringAction {
+    static let category = "CashManagement.recurring"
+    static let record = "CashManagement.recurring.record"
+    static let skip = "CashManagement.recurring.skip"
+
+    static func register() {
+        let save = UNNotificationAction(identifier: record, title: "Ghi", options: [.authenticationRequired, .foreground])
+        let ignore = UNNotificationAction(identifier: skip, title: "Bỏ qua tháng này", options: [.authenticationRequired])
+        let actions = UNNotificationCategory(identifier: category, actions: [save, ignore],
+                                             intentIdentifiers: [], options: [])
+        UNUserNotificationCenter.current().setNotificationCategories([actions])
+    }
+}
+
+// CashCore's only keyed route is .credit. Actual credit keys are UUIDs, so reserve
+// namespaced keys for the extra destinations without changing the planner's wire format.
+private extension ReminderRoute {
+    static func recurring(_ id: RecurringID) -> Self { .credit("recurring.\(id.key).\(id.dayKey)") }
+    static func report(_ month: Int) -> Self { .credit("report.\(month)") }
+    static var budgets: Self { .credit("budgets") }
+}
+
 // UNUserNotificationCenter holds its delegate weakly. Install this before the first scene opens.
 final class ReminderDelegate: NSObject, UNUserNotificationCenterDelegate {
     static let shared = ReminderDelegate()
+
+    private override init() {
+        super.init()
+        RecurringAction.register()
+    }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
@@ -20,7 +47,7 @@ final class ReminderDelegate: NSObject, UNUserNotificationCenterDelegate {
               let route = response.notification.request.reminderRoute else { completionHandler(); return }
         Task { @MainActor in
             defer { completionHandler() }
-            Reminders.shared.handle(route, action: action)
+            await Reminders.shared.handle(route, action: action)
         }
     }
 }
@@ -31,6 +58,9 @@ final class Reminders {
     private(set) var isDenied = false
     private(set) var signatureExpiration: Date?
     var openedCredit: PersistentIdentifier?
+    var openedReportMonth: Date?
+    var openedBudgets = false
+    var openedRecurring: RecurringOccurrence?
 
     @ObservationIgnored private var worker: Task<Void, Never>?
     @ObservationIgnored private var pending = false
@@ -44,8 +74,36 @@ final class Reminders {
         }
     }
 
-    fileprivate func handle(_ route: ReminderRoute, action: String) {
+    fileprivate func handle(_ route: ReminderRoute, action: String) async {
         switch route {
+        case .credit(let key) where key.hasPrefix("recurring."):
+            let parts = key.split(separator: ".")
+            guard parts.count == 3, let day = Int(parts[2]),
+                  let context = try? NoticeStore.container().mainContext else { return }
+            let id = RecurringID(key: String(parts[1]), dayKey: day)
+            guard let due = try? RecurringStore.occurrence(id, in: context) else { return }
+            switch action {
+            case RecurringAction.skip:
+                try? RecurringStore.skip(id, in: context)
+            case RecurringAction.record:
+                // EntryStore rejects unconfirmed warnings before saving anything.
+                guard due.entry.amount != nil,
+                      (try? RecurringStore.record(id, entry: due.entry, in: context)) != nil else {
+                    openedRecurring = due
+                    return
+                }
+            case UNNotificationDefaultActionIdentifier:
+                openedRecurring = due
+                return
+            default: return
+            }
+            await refresh()
+        case .credit(let key) where key.hasPrefix("report."):
+            guard action == UNNotificationDefaultActionIdentifier,
+                  let month = Int(key.dropFirst("report.".count)) else { return }
+            openedReportMonth = Credit.date(forDay: month, calendar: LedgerFormat.calendar)
+        case .credit("budgets"):
+            if action == UNNotificationDefaultActionIdentifier { openedBudgets = true }
         case .credit(let key):
             guard action == UNNotificationDefaultActionIdentifier else { return }
             let query = FetchDescriptor<StoredCredit>(predicate: #Predicate { $0.reminderID == key })
@@ -68,8 +126,12 @@ final class Reminders {
         if onStart { checkedStart = true }
         guard settings.authorizationStatus == .notDetermined else { return }
         if !onStart {
-            guard let credits = try? NoticeStore.container().mainContext.fetch(FetchDescriptor<StoredCredit>()),
-                  credits.contains(where: { $0.remindersOn && $0.schedule != .none }) else { return }
+            guard let context = try? NoticeStore.container().mainContext,
+                  let credits = try? context.fetch(FetchDescriptor<StoredCredit>()),
+                  credits.contains(where: { $0.remindersOn && $0.schedule != .none }) ||
+                  ((try? context.fetchCount(FetchDescriptor<StoredRecurring>())) ?? 0) > 0 ||
+                  ((try? context.fetchCount(FetchDescriptor<StoredBudget>())) ?? 0) > 0 ||
+                  (try? MonthlySummary.isEnabled(in: context)) == true else { return }
         }
         _ = try? await center.requestAuthorization(options: [.alert, .sound])
         await refresh()
@@ -96,13 +158,15 @@ final class Reminders {
         let settings = await center.notificationSettings()
         isDenied = settings.authorizationStatus == .denied
         let requests = await center.pendingNotificationRequests()
-        let existing = requests.map(\.pendingReminder)
-        let capacity = 64 - existing.filter { !$0.owned }.count
+        // An immediate alert may still be in transit when a second refresh starts.
+        let existing = requests.filter { $0.trigger != nil }.map(\.pendingReminder)
+        let capacity = 64 - requests.count + existing.filter(\.owned).count
         let calendar = LedgerFormat.calendar
         var wanted: [ReminderAlert] = []
+        var warnings: [String: BudgetSnapshot] = [:]
         if !isDenied && settings.authorizationStatus != .notDetermined {
             let sources = ReminderSources(now: Date(), calendar: calendar, expiration: signatureExpiration)
-            guard let alerts = try? sources.alerts() else { return }
+            guard let alerts = try? sources.alerts(warnings: &warnings) else { return }
             wanted = alerts
         }
         let plan = ReminderPlan(wanted: wanted, pending: existing, capacity: capacity)
@@ -110,7 +174,12 @@ final class Reminders {
         for alert in plan.add {
             if pending { return }
             if let date = alert.fireDate, date <= Date() { continue }
-            try? await center.add(request(for: alert, calendar: calendar))
+            do {
+                try await center.add(request(for: alert, calendar: calendar))
+                if let warning = warnings[alert.identifier] {
+                    try BudgetStore.markSent(warning, in: NoticeStore.container().mainContext)
+                }
+            } catch { continue }
         }
     }
 
@@ -170,12 +239,53 @@ private struct ReminderSources {
     let calendar: Calendar
     let expiration: Date?
 
-    func alerts() throws -> [ReminderAlert] {
-        let sources = [
-            try credits(),
-            signature()
-        ]
-        return sources.flatMap { $0 }
+    func alerts(warnings: inout [String: BudgetSnapshot]) throws -> [ReminderAlert] {
+        let context = try NoticeStore.container().mainContext
+        var alerts = try credits()
+        alerts += signature()
+        if try MonthlySummary.isEnabled(in: context) { alerts += summaries() }
+        for row in try context.fetch(FetchDescriptor<StoredRecurring>()) {
+            let schedule = row.schedule(now: now, cycles: ReminderPlan.limit, calendar: calendar)
+            alerts += schedule.reminders.prefix(ReminderPlan.limit).map { recurring(row, reminder: $0) }
+        }
+        for warning in try BudgetStore.warnings(now: now, in: context) {
+            let subject = "budget." + (warning.category?.id ?? "total")
+            let name = notificationName(warning.name, fallback: "Danh mục chi")
+            let title = warning.state.level == .over ? "Vượt ngân sách" : "Sắp hết ngân sách"
+            let alert = ReminderAlert(key: subject, subject: subject, fireDate: nil, title: title,
+                                      body: "\(name) đã dùng \(warning.state.percent)% ngân sách.", route: .budgets)
+            warnings[alert.identifier] = warning
+            alerts.append(alert)
+        }
+        return alerts
+    }
+
+    // Free text may contain a typed amount even when the amount field is omitted.
+    private func notificationName(_ text: String, fallback: String) -> String {
+        text.isEmpty || text.contains(where: \.isNumber) ? fallback : text
+    }
+
+    private func summaries() -> [ReminderAlert] {
+        (0...ReminderPlan.limit).compactMap { offset in
+            let first = calendar.monthlyDate(day: 1, in: now, monthOffset: offset)
+            guard let fire = calendar.date(bySettingHour: 8, minute: 0, second: 0, of: first), fire > now
+            else { return nil }
+            let month = Report.shift(first, by: -1, period: .month, calendar: calendar)
+            let key = Credit.dayKey(month, calendar: calendar)
+            return ReminderAlert(key: "summary.\(key)", subject: "summary", fireDate: fire,
+                                 title: "Báo cáo tháng đã sẵn sàng",
+                                 body: "Mở Sổ giao dịch để xem thu chi tháng vừa qua.", route: .report(key))
+        }
+    }
+
+    private func recurring(_ row: StoredRecurring, reminder: CreditReminder) -> ReminderAlert {
+        let subject = "recurring.\(row.key)"
+        let id = RecurringID(key: row.key, dayKey: Credit.dayKey(reminder.due, calendar: calendar))
+        let due = LedgerFormat.dayMonth(reminder.due, calendar: calendar)
+        let title = notificationName(row.content, fallback: "Giao dịch định kỳ")
+        return ReminderAlert(key: "\(subject).\(id.dayKey).\(reminder.daysLeft)", subject: subject,
+                             fireDate: reminder.fireDate, title: title, body: "Kỳ ngày \(due) đang chờ ghi.",
+                             route: .recurring(id), actionSet: RecurringAction.category)
     }
 
     private func signature() -> [ReminderAlert] {
@@ -213,9 +323,10 @@ private struct ReminderSources {
         default: suffix = "\(action) sau \(reminder.daysLeft) ngày"
         }
         let due = LedgerFormat.dayMonth(reminder.due, calendar: calendar)
+        let name = notificationName(credit.name, fallback: "Khoản tín dụng")
         let subject = "credit.\(credit.reminderID)"
         return ReminderAlert(key: "\(subject).\(Int64(reminder.fireDate.timeIntervalSince1970))",
-                             subject: subject, fireDate: reminder.fireDate, title: "\(credit.name) \(suffix)",
+                             subject: subject, fireDate: reminder.fireDate, title: "\(name) \(suffix)",
                              body: "Hạn trả \(due). Mở Sổ giao dịch để xem số cần trả.",
                              route: .credit(credit.reminderID))
     }

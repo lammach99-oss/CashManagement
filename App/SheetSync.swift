@@ -174,7 +174,12 @@ enum SheetSyncError: LocalizedError {
     static func hasLocalData(in context: ModelContext) throws -> Bool {
         if try context.fetchCount(FetchDescriptor<StoredNotice>()) > 0 ||
             context.fetchCount(FetchDescriptor<StoredGoldTrade>()) > 0 ||
-            context.fetchCount(FetchDescriptor<StoredCredit>()) > 0 { return true }
+            context.fetchCount(FetchDescriptor<StoredCredit>()) > 0 ||
+            context.fetchCount(FetchDescriptor<StoredBudget>()) > 0 ||
+            context.fetchCount(FetchDescriptor<StoredCategoryRule>()) > 0 ||
+            context.fetchCount(FetchDescriptor<StoredIgnoredGap>()) > 0 ||
+            context.fetchCount(FetchDescriptor<StoredRecurring>()) > 0 ||
+            context.fetchCount(FetchDescriptor<StoredSummaryPreference>()) > 0 { return true }
         let assets = try context.fetch(FetchDescriptor<StoredAsset>(sortBy: [SortDescriptor(\.sortOrder)]))
         guard !assets.isEmpty else { return false }
         // Wallet loading creates empty cards even on the very first launch.
