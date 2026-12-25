@@ -4,6 +4,7 @@ import UIKit
 
 enum SettingsRoute: Hashable {
     case googleSheet
+    case deviceSync
     case backup
     case recurring
     case categoryRules
@@ -30,6 +31,7 @@ struct SettingsView: View {
     #endif
 
     private var sheetSync: SheetSync { SheetSync.shared }
+    private var deviceSync: DeviceSync { DeviceSync.shared }
     private var reminders: Reminders { Reminders.shared }
     private var privacy: Privacy { Privacy.shared }
     private var appearance: Appearance { Appearance.shared }
@@ -83,6 +85,18 @@ struct SettingsView: View {
                             state: googleSheetStateText,
                             stateColor: googleSheetStateColor,
                             symbol: "tablecells"
+                        )
+                    }
+                    .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                    .listRowSeparatorTint(LedgerColors.separator)
+                    .listRowBackground(LedgerColors.canvas)
+
+                    NavigationLink(value: SettingsRoute.deviceSync) {
+                        SettingsRowLabel(
+                            title: "Đồng bộ thiết bị",
+                            state: deviceSyncStateText(calendar: calendar),
+                            stateColor: deviceSyncStateColor,
+                            symbol: "arrow.triangle.2.circlepath"
                         )
                     }
                     .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
@@ -285,7 +299,30 @@ struct SettingsView: View {
             .navigationDestination(for: SettingsRoute.self) { route in
                 switch route {
                 case .googleSheet:
-                    GoogleSheetView(embedded: true)
+                    GoogleSheetView(
+                        embedded: true,
+                        onOpenDeviceSync: {
+                            if navigationPath.dropLast().last == .deviceSync {
+                                navigationPath.removeLast()
+                            } else {
+                                navigationPath.append(.deviceSync)
+                            }
+                        }
+                    )
+                case .deviceSync:
+                    DeviceSyncView(
+                        embedded: true,
+                        onOpenGoogleSheet: {
+                            if navigationPath.dropLast().last == .googleSheet {
+                                navigationPath.removeLast()
+                            } else {
+                                navigationPath.append(.googleSheet)
+                            }
+                        },
+                        onOpenBackup: {
+                            navigationPath.append(.backup)
+                        }
+                    )
                 case .backup:
                     BackupView()
                 case .recurring:
@@ -390,6 +427,39 @@ struct SettingsView: View {
             return LedgerColors.moneyOut
         }
         return LedgerColors.secondaryText
+    }
+
+    private func deviceSyncStateText(calendar: Calendar) -> String {
+        switch deviceSync.state {
+        case .joining, .uploading:
+            return "Đang đồng bộ"
+        case .on(let lastSuccess):
+            if sheetSync.status == .syncing {
+                return "Đang đồng bộ"
+            }
+            guard let lastSuccess else { return "Đang bật" }
+            if calendar.isDate(lastSuccess, inSameDayAs: referenceNow) {
+                return "Đã đồng bộ \(LedgerFormat.time(lastSuccess, calendar: calendar))"
+            }
+            return "Đã đồng bộ \(LedgerFormat.backupStatusDate(lastSuccess, now: referenceNow, calendar: calendar))"
+        case .joinAgain:
+            return "Cần tham gia lại"
+        case .failed:
+            return "Có lỗi"
+        case .off, .needsUpdate, .notConnected, .available, .join:
+            return "Đang tắt"
+        }
+    }
+
+    private var deviceSyncStateColor: Color {
+        switch deviceSync.state {
+        case .joinAgain:
+            return LedgerColors.attention
+        case .failed:
+            return LedgerColors.moneyOut
+        case .off, .needsUpdate, .notConnected, .available, .join, .joining, .uploading, .on:
+            return LedgerColors.secondaryText
+        }
     }
 
     private func backupStateText(calendar: Calendar) -> String {
@@ -538,6 +608,8 @@ struct SettingsView: View {
             return [.recurring]
         case .categoryRules:
             return [.categoryRules]
+        case .syncOff, .syncOn, .syncJoin, .syncAgain, .syncFailed:
+            return [.deviceSync]
         default:
             return []
         }
