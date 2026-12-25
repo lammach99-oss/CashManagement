@@ -897,7 +897,7 @@ private struct CreditListRow: View {
                                     .font(AppFont.label)
                                     .monospacedDigit()
                                     .foregroundStyle(subtitleColor)
-                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
 

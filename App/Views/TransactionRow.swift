@@ -93,7 +93,7 @@ struct TransactionRow: View {
 
     private var textColumn: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(verbatim: displayTitle)
+            Text(verbatim: LedgerFormat.displayNote(displayTitle))
                 .font(AppFont.rowTitle)
                 .foregroundStyle(.primary)
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
@@ -173,23 +173,23 @@ struct TransactionRow: View {
     private var voiceOverLabel: String {
         var parts: [String] = []
         if snapshot.hidesUnrecognizedNotice {
-            parts.append(snapshot.rowTitle)
+            parts.append(LedgerFormat.displayNote(snapshot.rowTitle))
         } else if let transferCaption {
             parts.append(transferCaption)
             if let amount = snapshot.amount, let direction = snapshot.direction {
                 parts.append(LedgerFormat.spoken(LedgerFormat.signedAmount(amount, direction: direction)))
             }
             if let memo = snapshot.singleLineMemo {
-                parts.append(memo)
+                parts.append(LedgerFormat.displayNote(memo))
             }
         } else if let amount = snapshot.amount, let direction = snapshot.direction {
             parts.append(direction == .incoming ? "Tiền vào" : "Tiền ra")
             parts.append(LedgerFormat.spoken(LedgerFormat.signedAmount(amount, direction: direction)))
             if let memo = snapshot.singleLineMemo {
-                parts.append(memo)
+                parts.append(LedgerFormat.displayNote(memo))
             }
         } else {
-            parts.append(snapshot.rowTitle)
+            parts.append(LedgerFormat.displayNote(snapshot.rowTitle))
         }
         if snapshot.transfer == nil, let categoryName = snapshot.categoryName, !categoryName.isEmpty {
             parts.append(categoryName)

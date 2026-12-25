@@ -33,7 +33,8 @@ struct WalletView: View {
     @State private var scrollMetrics = WalletScrollMetrics(scrollY: 0, visibleHeight: 0)
     @State private var stackOriginY: CGFloat = 0
     @GestureState private var cardDrag = CardDragState()
-    @State private var isDraggingCard = false
+    @State private var lastCardDrag = Date.distantPast
+    @State private var cardTransition: Task<Void, Never>?
     @State private var sheetTarget: AmountSheetTarget?
     @State private var goldHistoryTarget: GoldHistorySheetTarget?
     @State private var showingSettings = false
@@ -82,10 +83,6 @@ struct WalletView: View {
     private var stackTotalHeight: CGFloat {
         guard !assets.isEmpty else { return 0 }
         return CGFloat(assets.count - 1) * stripStep + closedCardHeight
-    }
-
-    private var activeDragOffset: CGFloat {
-        isDraggingCard && cardDrag.isDragging ? cardDrag.offset : 0
     }
 
     private var cardSpring: Animation {
@@ -197,16 +194,6 @@ struct WalletView: View {
         }
         .task {
             await refreshPrices(force: false)
-        }
-        .onChange(of: cardDrag.isDragging) { _, dragging in
-            if !dragging && isDraggingCard {
-                Task { @MainActor in
-                    isDraggingCard = false
-                }
-            }
-        }
-        .onDisappear {
-            isDraggingCard = false
         }
         .onChange(of: reselectToken) { _, _ in
             if !navigationPath.isEmpty {
@@ -349,7 +336,7 @@ struct WalletView: View {
             let openedCardTopY = openedScrollY + 4
             let detailOriginY = openedCardTopY + openedCardHeight + 16
             let detailHeight = max(180, effectiveViewportHeight - (openedCardHeight + 20))
-            let dragOffset = activeDragOffset
+            let dragOffset = isCardOpen ? cardDrag.offset : 0
             let dragDetailFade: Double = isCardOpen ? Double(max(0, 1 - max(0, dragOffset) / 160)) : 1
 
             ScrollView {
@@ -431,7 +418,8 @@ struct WalletView: View {
                             referenceNow: referenceNow,
                             calendar: calendar
                         ) {
-                            guard !isDraggingCard && !cardDrag.isDragging else { return }
+                            // Lifting the finger after a drag must not count as a tap.
+                            guard !cardDrag.isDragging, Date().timeIntervalSince(lastCardDrag) > 0.15 else { return }
                             if isThisOpen {
                                 closeCard()
                             } else {
@@ -525,21 +513,12 @@ struct WalletView: View {
                     state.offset = dy >= 0 ? dy : dy * 0.18
                 }
             }
-            .onChanged { value in
-                if !isDraggingCard {
-                    guard abs(value.translation.height) > abs(value.translation.width) else { return }
-                    isDraggingCard = true
-                }
-            }
             .onEnded { value in
-                let wasDragging = isDraggingCard
-                let dy = value.translation.height
-                let predicted = value.predictedEndTranslation.height
-                if wasDragging && (dy > 88 || predicted > 220) {
+                lastCardDrag = Date()
+                let end = value.translation
+                guard abs(end.height) > abs(end.width) else { return }
+                if end.height > 88 || value.predictedEndTranslation.height > 220 {
                     closeCard()
-                }
-                Task { @MainActor in
-                    isDraggingCard = false
                 }
             }
     }
@@ -651,7 +630,7 @@ struct WalletView: View {
 
     private func openCard(_ asset: AssetSnapshot, animated: Bool = true) {
         openedScrollY = scrollMetrics.scrollY
-        isDraggingCard = false
+        cardTransition?.cancel()
         let targetID = asset.id
         if !animated {
             openedCardID = targetID
@@ -659,13 +638,9 @@ struct WalletView: View {
         } else if reduceMotion {
             detailVisible = false
             openedCardID = targetID
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(16))
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    if openedCardID == targetID {
-                        detailVisible = true
-                    }
-                }
+            cardTransition = Task { @MainActor in
+                do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+                withAnimation(.easeInOut(duration: 0.2)) { detailVisible = true }
             }
         } else {
             detailVisible = false
@@ -688,7 +663,7 @@ struct WalletView: View {
 
     private func closeCard(animated: Bool = true) {
         let previousID = openedCardID
-        isDraggingCard = false
+        cardTransition?.cancel()
         if !animated {
             detailVisible = false
             openedCardID = nil
@@ -696,14 +671,10 @@ struct WalletView: View {
             withAnimation(.easeOut(duration: 0.16)) {
                 detailVisible = false
             }
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(160))
-                if !detailVisible && openedCardID == previousID {
-                    openedCardID = nil
-                    if let previousID {
-                        focusedCardID = previousID
-                    }
-                }
+            cardTransition = Task { @MainActor in
+                do { try await Task.sleep(for: .milliseconds(160)) } catch { return }
+                openedCardID = nil
+                focusedCardID = previousID
             }
             return
         } else {
@@ -771,7 +742,7 @@ struct WalletView: View {
                 if !openStillExists {
                     openedCardID = nil
                     detailVisible = false
-                    isDraggingCard = false
+                    cardTransition?.cancel()
                 }
             }
 

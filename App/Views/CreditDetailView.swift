@@ -339,24 +339,21 @@ struct CreditDetailView: View {
         plan: InstallmentPlan,
         result: InstallmentResult
     ) -> some View {
-        let scheduleTitle = LedgerFormat.hidesAmounts
-            ? "Lịch trả góp (\(LedgerFormat.maskedAmount) kỳ)"
-            : "Lịch trả góp (\(credit.paidPeriods)/\(plan.months) kỳ)"
-
-        return Section {
-            DisclosureGroup(isExpanded: $showSchedule) {
-                ForEach(result.periods, id: \.number) { period in
-                    let isPaid = period.number <= credit.paidPeriods
-                    InstallmentPeriodRow(period: period, isPaid: isPaid)
-                        .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
-                        .listRowSeparatorTint(LedgerColors.separator)
-                        .listRowBackground(LedgerColors.canvas)
+        Section {
+            Group {
+                if LedgerFormat.hidesAmounts {
+                    Text(verbatim: "Lịch trả góp (\(LedgerFormat.maskedAmount) kỳ)")
+                        .accessibilityLabel("Lịch trả góp, số kỳ đã ẩn")
+                } else {
+                    DisclosureGroup("Lịch trả góp (\(credit.paidPeriods)/\(plan.months) kỳ)", isExpanded: $showSchedule) {
+                        ForEach(result.periods, id: \.number) { period in
+                            InstallmentPeriodRow(period: period, isPaid: period.number <= credit.paidPeriods)
+                                .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                                .listRowSeparatorTint(LedgerColors.separator)
+                                .listRowBackground(LedgerColors.canvas)
+                        }
+                    }
                 }
-            } label: {
-                Text(verbatim: scheduleTitle)
-                    .accessibilityLabel(
-                        LedgerFormat.hidesAmounts ? "Lịch trả góp, số kỳ đã ẩn" : scheduleTitle
-                    )
             }
             .font(AppFont.rowTitle)
             .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
