@@ -21,11 +21,12 @@ targets:
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: "NO"
         SWIFT_VERSION: "5.0"
         GENERATE_INFOPLIST_FILE: "YES"
+        # One window: the open-form guard and the bottom bar are shared by the whole app.
+        INFOPLIST_FILE: Config/Info.plist
         INFOPLIST_KEY_NSFaceIDUsageDescription: "Mở khóa sổ giao dịch bằng Face ID."
         INFOPLIST_KEY_CFBundleDisplayName: Sổ giao dịch
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.finance
         INFOPLIST_KEY_UILaunchScreen_Generation: "YES"
-        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: "YES"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
