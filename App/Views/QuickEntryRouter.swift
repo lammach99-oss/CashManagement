@@ -20,58 +20,20 @@ struct QuickEntryTarget: Identifiable {
     var cardID: PersistentIdentifier? = nil
 }
 
-struct SavedEntrySnapshot: Equatable {
-    let amount: Int64
-    let direction: Direction
-    let categoryID: String?
-    let content: String
-    let date: Date
-    let cardID: PersistentIdentifier?
-    let creditID: PersistentIdentifier?
-    let otherCardID: PersistentIdentifier?
-    let transferKind: String?
-
-    init(
-        amount: Int64,
-        direction: Direction,
-        categoryID: String?,
-        content: String,
-        date: Date,
-        cardID: PersistentIdentifier?,
-        creditID: PersistentIdentifier? = nil,
-        otherCardID: PersistentIdentifier? = nil,
-        transferKind: String? = nil
-    ) {
+extension LedgerRow where ID == PersistentIdentifier {
+    // If the post-save fetch failed, the sheet has only the typed fields. Undo still
+    // requires a complete match when the router fetches the saved record again.
+    init(id: PersistentIdentifier, amount: Int64, direction: Direction, categoryID: String?,
+         content: String, date: Date, cardID: PersistentIdentifier?, creditID: PersistentIdentifier?) {
+        self.init(id: id, receivedAt: date, sourceName: "Nhập tay")
+        isManual = true
+        processed = true
         self.amount = amount
         self.direction = direction
         self.categoryID = categoryID
-        self.content = content
-        self.date = date
+        memo = content
         self.cardID = cardID
         self.creditID = creditID
-        self.otherCardID = otherCardID
-        self.transferKind = transferKind
-    }
-
-    init?(record: StoredNotice) {
-        guard let amount = record.amount,
-              let direction = record.direction.flatMap(Direction.init(rawValue:)) else {
-            return nil
-        }
-        self.amount = amount
-        self.direction = direction
-        self.categoryID = record.categoryID
-        self.content = record.memo ?? ""
-        self.date = record.receivedAt
-        self.cardID = record.card?.persistentModelID
-        self.creditID = record.credit?.persistentModelID
-        self.otherCardID = record.otherCard?.persistentModelID
-        self.transferKind = record.transferKind
-    }
-
-    func matches(_ record: StoredNotice) -> Bool {
-        guard let current = SavedEntrySnapshot(record: record) else { return false }
-        return current == self
     }
 }
 
@@ -83,9 +45,16 @@ struct SavedEntryToast: Identifiable, Equatable {
 
     let id: UUID
     let noticeID: PersistentIdentifier
-    let snapshot: SavedEntrySnapshot
+    let snapshot: NoticeSnapshot
     let content: Content
     let autoDismiss: Bool
+
+    @MainActor
+    func unchangedRecord(in context: ModelContext) throws -> StoredNotice? {
+        guard let record = try NoticeSnapshotQueries.fetchRecord(id: noticeID, in: context),
+              snapshot.isSameEntry(as: NoticeSnapshot(record)) else { return nil }
+        return record
+    }
 
     var displayMessage: String {
         switch content {
@@ -145,16 +114,16 @@ final class QuickEntryRouter {
 
     func notifyNewEntrySaved(
         noticeID: PersistentIdentifier,
-        snapshot: SavedEntrySnapshot,
+        snapshot: NoticeSnapshot,
         categoryName: String?
     ) {
         saveFeedbackCount += 1
-        let toast = makeToast(
+        guard let toast = makeToast(
             noticeID: noticeID,
             snapshot: snapshot,
             categoryName: categoryName,
             autoDismiss: true
-        )
+        ) else { return }
         cancelTimers()
         remainingAutoDismiss = nil
 
@@ -174,10 +143,9 @@ final class QuickEntryRouter {
         in context: ModelContext
     ) {
         saveFeedbackCount += 1
-        guard let record = try? NoticeSnapshotQueries.fetchRecord(id: noticeID, in: context),
-              let snapshot = SavedEntrySnapshot(record: record) else {
-            return
-        }
+        guard let record = try? NoticeSnapshotQueries.fetchRecord(id: noticeID, in: context) else { return }
+        let snapshot = NoticeSnapshot(record)
+        guard snapshot.isParsed else { return }
         let toast = SavedEntryToast(
             id: UUID(),
             noticeID: noticeID,
@@ -194,8 +162,7 @@ final class QuickEntryRouter {
     func handleEntrySheetDismissed(in context: ModelContext) {
         if let pending = pendingToast {
             pendingToast = nil
-            if let record = try? NoticeSnapshotQueries.fetchRecord(id: pending.noticeID, in: context),
-               pending.snapshot.matches(record) {
+            if (try? pending.unchangedRecord(in: context)) != nil {
                 activateToast(pending)
             }
             return
@@ -226,27 +193,10 @@ final class QuickEntryRouter {
     }
 
     func reconcileSavedToast(in context: ModelContext) {
-        if let pending = pendingToast {
-            do {
-                if let record = try NoticeSnapshotQueries.fetchRecord(id: pending.noticeID, in: context),
-                   pending.snapshot.matches(record) {
-                    // Pending toast is still valid.
-                } else {
-                    pendingToast = nil
-                }
-            } catch {
-                pendingToast = nil
-            }
+        if let pending = pendingToast, (try? pending.unchangedRecord(in: context)) == nil {
+            pendingToast = nil
         }
-
-        guard let toast = savedToast else { return }
-        do {
-            guard let record = try NoticeSnapshotQueries.fetchRecord(id: toast.noticeID, in: context),
-                  toast.snapshot.matches(record) else {
-                dismissSavedToast()
-                return
-            }
-        } catch {
+        if let toast = savedToast, (try? toast.unchangedRecord(in: context)) == nil {
             dismissSavedToast()
         }
     }
@@ -261,10 +211,7 @@ final class QuickEntryRouter {
         guard let toast = savedToast else { return }
         dismissSavedToast()
         do {
-            guard let record = try NoticeSnapshotQueries.fetchRecord(id: toast.noticeID, in: context),
-                  toast.snapshot.matches(record) else {
-                return
-            }
+            guard let record = try toast.unchangedRecord(in: context) else { return }
             try NoticeStore.delete(record, in: context)
         } catch {
             undoErrorMessage = error.localizedDescription
@@ -282,7 +229,7 @@ final class QuickEntryRouter {
 
     func showDemoSavedToast(
         noticeID: PersistentIdentifier,
-        snapshot: SavedEntrySnapshot,
+        snapshot: NoticeSnapshot,
         categoryName: String?
     ) {
         cancelTimers()
@@ -299,17 +246,18 @@ final class QuickEntryRouter {
 
     private func makeToast(
         noticeID: PersistentIdentifier,
-        snapshot: SavedEntrySnapshot,
+        snapshot: NoticeSnapshot,
         categoryName: String?,
         autoDismiss: Bool
-    ) -> SavedEntryToast {
-        SavedEntryToast(
+    ) -> SavedEntryToast? {
+        guard let amount = snapshot.amount, let direction = snapshot.direction else { return nil }
+        return SavedEntryToast(
             id: UUID(),
             noticeID: noticeID,
             snapshot: snapshot,
             content: .entry(
-                amount: snapshot.amount,
-                direction: snapshot.direction,
+                amount: amount,
+                direction: direction,
                 categoryName: categoryName
             ),
             autoDismiss: autoDismiss

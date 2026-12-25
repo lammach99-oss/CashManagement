@@ -79,21 +79,9 @@ struct TransactionRow: View {
         }
     }
 
-    private var transferCaption: String? {
-        CreditFormat.transferCaption(for: snapshot)
-    }
-
-    private var displayTitle: String {
-        if snapshot.hidesUnrecognizedNotice { return snapshot.rowTitle }
-        if let transferCaption, snapshot.singleLineMemo == nil {
-            return transferCaption
-        }
-        return snapshot.rowTitle
-    }
-
     private var textColumn: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(verbatim: LedgerFormat.displayNote(displayTitle))
+            Text(verbatim: LedgerFormat.displayNote(snapshot.rowTitle))
                 .font(AppFont.rowTitle)
                 .foregroundStyle(.primary)
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
@@ -118,7 +106,7 @@ struct TransactionRow: View {
         let timestamp = showsDate
             ? LedgerFormat.dayMonth(snapshot.receivedAt, calendar: calendar)
             : LedgerFormat.time(snapshot.receivedAt, calendar: calendar)
-        if let transferCaption, snapshot.singleLineMemo != nil {
+        if let transferCaption = snapshot.transferCaption, snapshot.singleLineMemo != nil {
             return "\(snapshot.sourceName), \(transferCaption), \(timestamp)"
         }
         if snapshot.transfer == nil, let categoryName = snapshot.categoryName, !categoryName.isEmpty {
@@ -174,7 +162,7 @@ struct TransactionRow: View {
         var parts: [String] = []
         if snapshot.hidesUnrecognizedNotice {
             parts.append(LedgerFormat.displayNote(snapshot.rowTitle))
-        } else if let transferCaption {
+        } else if let transferCaption = snapshot.transferCaption {
             parts.append(transferCaption)
             if let amount = snapshot.amount, let direction = snapshot.direction {
                 parts.append(LedgerFormat.spoken(LedgerFormat.signedAmount(amount, direction: direction)))

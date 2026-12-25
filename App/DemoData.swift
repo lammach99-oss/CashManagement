@@ -351,6 +351,8 @@ enum DemoScreen: String {
             let id = try EntryStore.save(draft, editing: nil, accepting: warnings, in: context)
             guard notice.matchesEntry, try balance() == 900_000 else { fatalError("Double wallet posting") }
             draft.amount = 50_000
+            guard try EntryStore.preview(draft, editing: id, in: context) == .remaining(outgoing ? 850_000 : 950_000)
+            else { fatalError("Xem trước chưa bỏ đối chiếu số tiền cũ") }
             try EntryStore.save(draft, editing: id, accepting: [], in: context)
             guard !notice.matchesEntry, try balance() == (outgoing ? 850_000 : 950_000)
             else { fatalError("Edit did not release match") }
@@ -412,12 +414,12 @@ enum DemoScreen: String {
         guard copy.credit?.persistentModelID == card, copy.transferKind == Transfer.payDebt.rawValue,
               try CreditStore.draft(for: card, in: context).amount == 0 else { fatalError("Lost promoted repayment") }
         let row = try EntryStore.record(buy, in: context)
-        let undo = SavedEntrySnapshot(record: row)
+        let undo = NoticeSnapshot(row)
         let second = try CreditStore.save(CreditDraft(kind: .card, name: "Thẻ khác", amount: 0), editing: nil, in: context)
         var moved = purchase
         moved.card = .credit(second)
         try EntryStore.save(moved, editing: buy, accepting: [], in: context)
-        guard undo?.matches(row) == false else { fatalError("Undo ignored credit change") }
+        guard !undo.isSameEntry(as: NoticeSnapshot(row)) else { fatalError("Undo ignored credit change") }
         var renamed = try CreditStore.draft(for: card, in: context)
         renamed.name = "Thẻ đã đổi tên"
         try CreditStore.save(renamed, editing: card, in: context)

@@ -2,28 +2,23 @@ import CashCore
 import Foundation
 import SwiftData
 
-struct EntryDraft {
-    var direction: Direction = .outgoing
-    var amount: Int64?
-    var categoryID: String?
-    var content = ""
-    var date = Date()
-    var card: CardChoice = .none
-    var moveCreditID: String?
-    var targetCardID: PersistentIdentifier?
-    var isCreditOpening = false
-    var syncID = UUID().uuidString
-}
-
-enum CardChoice: Hashable {
-    case none
-    case asset(PersistentIdentifier)
-    case credit(PersistentIdentifier)
-}
+typealias EntryDraft = LedgerDraft<PersistentIdentifier>
+typealias CardChoice = EntryDraft.Card
 
 enum EntryWarning: Equatable {
     case possibleDuplicate(NoticeSnapshot)
     case notEnough(card: String, balance: Int64)
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        switch (lhs, rhs) {
+        case let (.possibleDuplicate(a), .possibleDuplicate(b)):
+            return a.possibleDuplicate == b.possibleDuplicate && a.isSameEntry(as: b)
+        case let (.notEnough(card, balance), .notEnough(otherCard, otherBalance)):
+            return card == otherCard && balance == otherBalance
+        default:
+            return false
+        }
+    }
 }
 
 enum EntryError: LocalizedError {
@@ -72,19 +67,46 @@ struct PostingSession {
     private let original: Money
     private(set) var result: Money
 
-    init(in context: ModelContext, including record: StoredNotice? = nil) throws {
-        let notices = try context.fetch(FetchDescriptor<StoredNotice>(predicate: #Predicate {
-            $0.processed && $0.reviewReason == nil
-        }))
+    init(in context: ModelContext, including record: StoredNotice? = nil, previewing draft: EntryDraft? = nil) throws {
         let cards = try context.fetch(FetchDescriptor<StoredAsset>())
         let loans = try context.fetch(FetchDescriptor<StoredCredit>())
-        records = Dictionary(uniqueKeysWithValues: notices.map { ($0.persistentModelID, $0) })
-        if let record { records[record.persistentModelID] = record }
         assets = Dictionary(uniqueKeysWithValues: cards.map { ($0.persistentModelID, $0) })
         credits = Dictionary(uniqueKeysWithValues: loans.map { ($0.reminderID, $0) })
-        original = Money(rows: notices.compactMap(\.postingRow), cards: cards.map(\.postingCard),
+        if let draft, let amount = draft.amount, !context.hasChanges {
+            // Matching can reshuffle both whole amount groups. The sync key also affects their order.
+            let previous = record?.amount ?? amount
+            let key = draft.syncID
+            var notices = try context.fetch(FetchDescriptor<StoredNotice>(predicate: #Predicate {
+                $0.amount == amount || $0.amount == previous || $0.syncID == key
+            }))
+            // Posting reads the old and proposed source wallets (both sides of past moves),
+            // or the proposed credit balance. A move never checks the target's balance.
+            var wallets = [record?.card].compactMap { $0 }
+            switch draft.card {
+            case .asset(let id):
+                if let card = assets[id], card !== record?.card { wallets.append(card) }
+            case .credit(let id):
+                notices += loans.first { $0.persistentModelID == id }?.entries ?? []
+            case .none: break
+            }
+            for wallet in wallets {
+                notices += wallet.entries ?? []
+                notices += wallet.otherEntries ?? []
+            }
+            if wallets.contains(where: { $0.role == .automatic }) {
+                notices += try context.fetch(FetchDescriptor<StoredNotice>(predicate: #Predicate { $0.balance != nil }))
+            }
+            records = Dictionary(notices.map { ($0.persistentModelID, $0) }, uniquingKeysWith: { first, _ in first })
+        } else {
+            let notices = try context.fetch(FetchDescriptor<StoredNotice>(predicate: #Predicate {
+                $0.processed && $0.reviewReason == nil
+            }))
+            records = Dictionary(uniqueKeysWithValues: notices.map { ($0.persistentModelID, $0) })
+        }
+        original = Money(rows: records.values.compactMap(\.postingRow), cards: cards.map(\.postingCard),
                          creditBalances: credits.mapValues { (typed: $0.typed, date: $0.typedAt) })
         result = original
+        if let record { records[record.persistentModelID] = record }
     }
 
     func suggestions(for id: PersistentIdentifier) -> [NoticeSnapshot] {
@@ -187,8 +209,7 @@ enum EntryStore {
     }
 
     static func record(_ id: PersistentIdentifier, in context: ModelContext) throws -> StoredNotice {
-        let query = FetchDescriptor<StoredNotice>(predicate: #Predicate { $0.persistentModelID == id })
-        guard let row = try context.fetch(query).first else { throw EntryError.unavailable }
+        guard let row = try NoticeSnapshotQueries.fetchRecord(id: id, in: context) else { throw EntryError.unavailable }
         return row
     }
 
@@ -199,26 +220,18 @@ enum EntryStore {
     }
 
     static func draft(for id: PersistentIdentifier, in context: ModelContext) throws -> EntryDraft {
-        let row = try editable(id, in: context)
-        let card: CardChoice
-        if let credit = row.credit, credit.kind == .card, row.transferKind == nil {
-            card = .credit(credit.persistentModelID)
-        } else if row.isManual {
-            card = row.card.map { .asset($0.persistentModelID) } ?? .none
-        } else {
-            card = try newDraft(in: context).card
-        }
-        return EntryDraft(direction: row.direction.flatMap(Direction.init(rawValue:)) ?? .outgoing,
-                          amount: row.amount, categoryID: row.categoryID, content: row.memo ?? "",
-                          date: row.receivedAt, card: card, targetCardID: row.otherCard?.persistentModelID)
+        let row = NoticeSnapshot(try editable(id, in: context))
+        let fallback: CardChoice = row.isManual ? .none : try newDraft(in: context).card
+        return row.draft(defaultCard: fallback, syncID: UUID().uuidString)
     }
 
     private static func prepare(_ draft: EntryDraft, editing id: PersistentIdentifier?,
-                                move: StoredCredit? = nil, in context: ModelContext) throws -> (StoredNotice, PostingSession) {
+                                move: StoredCredit? = nil, preview: Bool = false,
+                                in context: ModelContext) throws -> (StoredNotice, PostingSession) {
         guard let amount = draft.amount, (1...Portfolio.maximumAmount).contains(amount) else { throw EntryError.amount }
         guard draft.date <= Date() else { throw EntryError.invalidDate }
         let row = try id.map { try editable($0, in: context) } ?? StoredNotice(manualAt: draft.date)
-        var session = try PostingSession(in: context, including: row)
+        var session = try PostingSession(in: context, including: row, previewing: preview ? draft : nil)
         var value = Money.Row(id: row.persistentModelID, date: draft.date, amount: amount, direction: draft.direction)
         // A draft can be submitted more than once, even after an undo.
         let key = draft.syncID
@@ -258,7 +271,7 @@ enum EntryStore {
 
     static func preview(_ draft: EntryDraft, editing id: PersistentIdentifier?,
                         in context: ModelContext) throws -> WalletPreview? {
-        try prepare(draft, editing: id, in: context).1.result.preview
+        try prepare(draft, editing: id, preview: true, in: context).1.result.preview
     }
 
     static func warnings(for draft: EntryDraft, editing id: PersistentIdentifier?,
@@ -270,7 +283,7 @@ enum EntryStore {
     static func save(_ draft: EntryDraft, editing id: PersistentIdentifier?, accepting: [EntryWarning],
                      in context: ModelContext) throws -> PersistentIdentifier {
         let row = try stage(draft, editing: id, accepting: accepting, move: nil, in: context)
-        try AfterSave.commit(in: context)
+        if context.hasChanges { try AfterSave.commit(in: context) }
         return row.persistentModelID
     }
 
@@ -280,6 +293,7 @@ enum EntryStore {
         guard move != nil || draft.moveCreditID == nil else { throw CreditError.move }
         let (row, session) = try prepare(draft, editing: id, move: move, in: context)
         guard session.warnings.allSatisfy({ accepting.contains($0) }) else { throw EntryError.confirm }
+        if id != nil, NoticeSnapshot(row).isUnchanged(by: draft) { return row }
         let preference = try context.fetch(FetchDescriptor<EntryPreference>()).first ?? EntryPreference()
         session.apply(in: context)
         row.memo = draft.content
