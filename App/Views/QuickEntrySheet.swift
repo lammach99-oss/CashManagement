@@ -9,8 +9,16 @@ struct QuickEntrySheet: View {
 
     let target: QuickEntryTarget
 
+    private enum EntryKind: Hashable {
+        case outgoing, incoming, move
+    }
+
     @State private var draft: EntryDraft? = nil
+    @State private var entryKind: EntryKind = .outgoing
     @State private var expression = AmountExpression()
+    @State private var initialDraft: EntryDraft? = nil
+    @State private var initialEntryKind: EntryKind = .outgoing
+    @State private var initialExpression = AmountExpression()
     @State private var categories: [SpendingCategory] = []
     @State private var cards: [AssetSnapshot] = []
     @State private var creditCards: [CreditSnapshot] = []
@@ -38,7 +46,7 @@ struct QuickEntrySheet: View {
         case .review:
             return "Bổ sung giao dịch"
         #if DEBUG
-        case .demoNew, .demoCalc:
+        case .demoNew, .demoCalc, .demoMove:
             return "Nhập giao dịch"
         #endif
         }
@@ -53,10 +61,14 @@ struct QuickEntrySheet: View {
         case .review(let snapshot):
             return snapshot.id
         #if DEBUG
-        case .demoNew, .demoCalc:
+        case .demoNew, .demoCalc, .demoMove:
             return nil
         #endif
         }
+    }
+
+    private var allowsMove: Bool {
+        editingID == nil
     }
 
     private var reviewSnapshot: NoticeSnapshot? {
@@ -67,8 +79,48 @@ struct QuickEntrySheet: View {
     }
 
     private var canSave: Bool {
-        guard draft != nil, expression.problem == nil, let amount = expression.value else { return false }
-        return amount > 0
+        guard let draft, expression.problem == nil, let amount = expression.value, amount > 0 else {
+            return false
+        }
+        if entryKind == .move {
+            guard cards.count >= 2,
+                  case .asset(let sourceID) = draft.card,
+                  let targetID = draft.targetCardID,
+                  sourceID != targetID,
+                  cards.contains(where: { $0.id == sourceID }),
+                  cards.contains(where: { $0.id == targetID }) else {
+                return false
+            }
+        }
+        return true
+    }
+
+    private var hasUnsavedChanges: Bool {
+        guard didLoad, let draft, let initialDraft else { return false }
+        return expression != initialExpression
+            || entryKind != initialEntryKind
+            || draft.direction != initialDraft.direction
+            || draft.content != initialDraft.content
+            || draft.categoryID != initialDraft.categoryID
+            || draft.card != initialDraft.card
+            || draft.targetCardID != initialDraft.targetCardID
+            || draft.date != initialDraft.date
+    }
+
+    private var amountHeaderColor: Color {
+        switch entryKind {
+        case .outgoing: return LedgerColors.moneyOut
+        case .incoming: return LedgerColors.moneyIn
+        case .move: return .primary
+        }
+    }
+
+    private var amountHeaderAccessibilityLabel: String {
+        switch entryKind {
+        case .outgoing: return "Số tiền chi"
+        case .incoming: return "Số tiền thu"
+        case .move: return "Số tiền chuyển"
+        }
     }
 
     private var hasError: Binding<Bool> {
@@ -89,26 +141,30 @@ struct QuickEntrySheet: View {
         NavigationStack {
             VStack(spacing: 0) {
                 if let currentDraft = draft {
-                    let directionBinding = Binding<Direction>(
-                        get: { currentDraft.direction },
-                        set: { newDirection in
-                            switchDirection(to: newDirection)
+                    let kindBinding = Binding<EntryKind>(
+                        get: { entryKind },
+                        set: { newKind in
+                            switchKind(to: newKind)
                         }
                     )
 
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
-                            Picker("Loại giao dịch", selection: directionBinding) {
-                                Text("Chi").tag(Direction.outgoing)
-                                Text("Thu").tag(Direction.incoming)
+                            Picker("Loại giao dịch", selection: kindBinding) {
+                                Text("Chi").tag(EntryKind.outgoing)
+                                Text("Thu").tag(EntryKind.incoming)
+                                if allowsMove {
+                                    Text("Chuyển").tag(EntryKind.move)
+                                }
                             }
                             .pickerStyle(.segmented)
                             .labelsHidden()
                             .padding(.top, 4)
 
-                            QuickEntryAmountHeader(
-                                direction: currentDraft.direction,
-                                expression: expression
+                            ExpressionAmountHeader(
+                                expression: expression,
+                                activeColor: amountHeaderColor,
+                                accessibilityLabel: amountHeaderAccessibilityLabel
                             ) {
                                 isContentFocused = false
                             }
@@ -131,43 +187,47 @@ struct QuickEntrySheet: View {
                                     .frame(height: 0.5)
                             }
 
-                            QuickEntryCategoryGrid(
-                                categories: categories,
-                                selectedID: currentDraft.categoryID,
-                                builtInIDs: Self.builtInIDs,
-                                onSelect: { categoryID in
-                                    isContentFocused = false
-                                    draft?.categoryID = categoryID
-                                },
-                                onAdd: {
-                                    isContentFocused = false
-                                    newCategoryName = ""
-                                    showingAddCategoryAlert = true
-                                },
-                                onRequestDelete: { category in
-                                    pendingCategoryDeletion = category
-                                }
-                            )
-                            .padding(.vertical, 12)
+                            if entryKind == .move {
+                                moveSection(for: currentDraft)
+                            } else {
+                                QuickEntryCategoryGrid(
+                                    categories: categories,
+                                    selectedID: currentDraft.categoryID,
+                                    builtInIDs: Self.builtInIDs,
+                                    onSelect: { categoryID in
+                                        isContentFocused = false
+                                        draft?.categoryID = categoryID
+                                    },
+                                    onAdd: {
+                                        isContentFocused = false
+                                        newCategoryName = ""
+                                        showingAddCategoryAlert = true
+                                    },
+                                    onRequestDelete: { category in
+                                        pendingCategoryDeletion = category
+                                    }
+                                )
+                                .padding(.vertical, 12)
 
-                            Rectangle()
-                                .fill(LedgerColors.separator)
-                                .frame(height: 0.5)
+                                Rectangle()
+                                    .fill(LedgerColors.separator)
+                                    .frame(height: 0.5)
 
-                            WalletNotesStrip(
-                                title: currentDraft.direction == .outgoing ? "Trả bằng" : "Nhận vào",
-                                cards: cards,
-                                creditCards: creditCards,
-                                selectedCard: currentDraft.card,
-                                unavailableCardName: keptCardName,
-                                preview: cardPreview(currentDraft),
-                                onSelect: { choice in
-                                    isContentFocused = false
-                                    draft?.card = choice
-                                    keptCardName = resolveKeptCardName(for: choice, among: cards)
-                                }
-                            )
-                            .padding(.vertical, 2)
+                                WalletNotesStrip(
+                                    title: currentDraft.direction == .outgoing ? "Trả bằng" : "Nhận vào",
+                                    cards: cards,
+                                    creditCards: creditCards,
+                                    selectedCard: currentDraft.card,
+                                    unavailableCardName: keptCardName,
+                                    preview: cardPreview(currentDraft),
+                                    onSelect: { choice in
+                                        isContentFocused = false
+                                        draft?.card = choice
+                                        keptCardName = resolveKeptCardName(for: choice, among: cards)
+                                    }
+                                )
+                                .padding(.vertical, 2)
+                            }
 
                             Rectangle()
                                 .fill(LedgerColors.separator)
@@ -263,8 +323,87 @@ struct QuickEntrySheet: View {
         .onLedgerRefresh {
             if didLoad { reloadChoices() } else { loadInitialState() }
         }
+        .interactiveDismissDisabled(hasUnsavedChanges)
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
+    }
+
+    @ViewBuilder
+    private func moveSection(for currentDraft: EntryDraft) -> some View {
+        if cards.count < 2 {
+            Text("Cần ít nhất hai thẻ để chuyển tiền giữa các thẻ.")
+                .font(AppFont.label)
+                .foregroundStyle(LedgerColors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 12)
+        } else {
+            let sourceID: PersistentIdentifier? = {
+                if case .asset(let id) = currentDraft.card { return id }
+                return nil
+            }()
+            let sourceCards = cards.filter { $0.id != currentDraft.targetCardID }
+            let targetCards = cards.filter { $0.id != sourceID }
+            let targetChoice: CardChoice = currentDraft.targetCardID.map { .asset($0) } ?? .none
+            let swapAction: (() -> Void)? = (cards.count == 2 && sourceID != nil && currentDraft.targetCardID != nil)
+                ? { swapMoveCards() }
+                : nil
+
+            WalletNotesStrip(
+                title: "Từ thẻ",
+                cards: sourceCards,
+                creditCards: [],
+                selectedCard: currentDraft.card,
+                preview: cardPreview(currentDraft),
+                allowsNone: false,
+                emptySelectionTitle: "Chọn thẻ",
+                onSwap: swapAction,
+                onSelect: { choice in
+                    isContentFocused = false
+                    draft?.card = choice
+                    if case .asset(let id) = choice, draft?.targetCardID == id {
+                        draft?.targetCardID = nil
+                    }
+                }
+            )
+            .padding(.vertical, 2)
+
+            Rectangle()
+                .fill(LedgerColors.separator)
+                .frame(height: 0.5)
+
+            WalletNotesStrip(
+                title: "Đến thẻ",
+                cards: targetCards,
+                creditCards: [],
+                selectedCard: targetChoice,
+                preview: nil,
+                allowsNone: false,
+                emptySelectionTitle: "Chọn thẻ",
+                onSwap: swapAction,
+                onSelect: { choice in
+                    isContentFocused = false
+                    if case .asset(let id) = choice {
+                        draft?.targetCardID = id
+                        if draft?.card == .asset(id) {
+                            draft?.card = .none
+                        }
+                    } else {
+                        draft?.targetCardID = nil
+                    }
+                }
+            )
+            .padding(.vertical, 2)
+
+            Rectangle()
+                .fill(LedgerColors.separator)
+                .frame(height: 0.5)
+
+            Text("Không tính vào thu nhập hay chi tiêu.")
+                .font(AppFont.label)
+                .foregroundStyle(LedgerColors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 10)
+        }
     }
 
     private var contentBinding: Binding<String> {
@@ -397,6 +536,12 @@ struct QuickEntrySheet: View {
         guard expression.problem == nil, let amount = expression.value, amount > 0 else { return nil }
         var current = draft
         current.amount = amount
+        if entryKind == .move {
+            current.direction = .outgoing
+            current.categoryID = nil
+        } else {
+            current.targetCardID = nil
+        }
         return try? EntryStore.preview(current, editing: editingID, in: context)
     }
 
@@ -436,11 +581,15 @@ struct QuickEntrySheet: View {
                 }
             case .credit(let id):
                 keptCardName = nil
-                if !creditCards.contains(where: { $0.id == id }) {
+                if entryKind == .move || !creditCards.contains(where: { $0.id == id }) {
                     self.draft?.card = .none
                 }
             case .none:
                 keptCardName = nil
+            }
+            if let targetID = self.draft?.targetCardID,
+               !cards.contains(where: { $0.id == targetID }) || self.draft?.card == .asset(targetID) {
+                self.draft?.targetCardID = nil
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -455,17 +604,21 @@ struct QuickEntrySheet: View {
         do {
             let availableCards = try EntryStore.cards(in: context)
             var loadedDraft: EntryDraft
-            var initialExpression = AmountExpression()
+            var initialExpr = AmountExpression()
+            var loadedKind: EntryKind = .outgoing
             switch target.mode {
             case .new:
                 loadedDraft = try EntryStore.newDraft(in: context)
                 if let id = target.cardID {
                     loadedDraft.card = availableCards.contains(where: { $0.id == id }) ? .asset(id) : .none
                 }
+                loadedKind = loadedDraft.direction == .incoming ? .incoming : .outgoing
             case .edit(let id):
                 loadedDraft = try EntryStore.draft(for: id, in: context)
+                loadedKind = loadedDraft.direction == .incoming ? .incoming : .outgoing
             case .review(let snapshot):
                 loadedDraft = try EntryStore.draft(for: snapshot.id, in: context)
+                loadedKind = loadedDraft.direction == .incoming ? .incoming : .outgoing
             #if DEBUG
             case .demoNew:
                 loadedDraft = try EntryStore.newDraft(in: context)
@@ -474,21 +627,37 @@ struct QuickEntrySheet: View {
                 loadedDraft.categoryID = "an-uong"
                 loadedDraft.content = "Cơm trưa cùng đồng nghiệp"
                 loadedDraft.date = maxDate
+                loadedKind = .outgoing
             case .demoCalc:
                 loadedDraft = try EntryStore.newDraft(in: context)
                 loadedDraft.direction = .outgoing
                 loadedDraft.categoryID = "an-uong"
                 loadedDraft.content = "Bữa trưa cùng đồng nghiệp"
                 loadedDraft.date = maxDate
-                initialExpression.append("8")
-                initialExpression.append("5")
-                initialExpression.append("000")
-                initialExpression.append(.multiply)
-                initialExpression.append("2")
-                initialExpression.append(.add)
-                initialExpression.append("1")
-                initialExpression.append("0")
-                initialExpression.append("000")
+                initialExpr.append("8")
+                initialExpr.append("5")
+                initialExpr.append("000")
+                initialExpr.append(.multiply)
+                initialExpr.append("2")
+                initialExpr.append(.add)
+                initialExpr.append("1")
+                initialExpr.append("0")
+                initialExpr.append("000")
+                loadedKind = .outgoing
+            case .demoMove:
+                loadedDraft = try EntryStore.newDraft(in: context)
+                loadedDraft.direction = .outgoing
+                loadedDraft.amount = 1_500_000
+                loadedDraft.content = "Chuyển sang ví chi tiêu"
+                loadedDraft.date = maxDate
+                let source = availableCards.first(where: { $0.role == .automatic }) ?? availableCards.first
+                let destination = availableCards.first(where: { $0.role == .cash && $0.id != source?.id })
+                    ?? availableCards.first(where: { $0.id != source?.id })
+                if let source, let destination {
+                    loadedDraft.card = .asset(source.id)
+                    loadedDraft.targetCardID = destination.id
+                }
+                loadedKind = .move
             #endif
             }
 
@@ -496,13 +665,17 @@ struct QuickEntrySheet: View {
                 loadedDraft.date = maxDate
             }
 
-            if !initialExpression.isCalculation, let existingAmount = loadedDraft.amount, existingAmount > 0 {
+            if !initialExpr.isCalculation, let existingAmount = loadedDraft.amount, existingAmount > 0 {
                 guard existingAmount <= Portfolio.maximumAmount else { throw EntryError.amount }
-                initialExpression = AmountExpression(existingAmount)
+                initialExpr = AmountExpression(existingAmount)
             }
 
-            expression = initialExpression
+            expression = initialExpr
+            initialExpression = initialExpr
+            entryKind = loadedKind
+            initialEntryKind = loadedKind
             draft = loadedDraft
+            initialDraft = loadedDraft
             cards = availableCards
             creditCards = try EntryStore.creditCards(in: context)
             categories = try EntryStore.categories(loadedDraft.direction, in: context)
@@ -513,21 +686,55 @@ struct QuickEntrySheet: View {
     }
 
     @MainActor
-    private func switchDirection(to newDirection: Direction) {
-        guard var current = draft, current.direction != newDirection else { return }
+    private func switchKind(to newKind: EntryKind) {
+        guard var current = draft, entryKind != newKind else { return }
         isContentFocused = false
-        current.direction = newDirection
-        do {
-            let loadedCategories = try EntryStore.categories(newDirection, in: context)
-            categories = loadedCategories
-            if let existing = current.categoryID,
-               !loadedCategories.contains(where: { $0.id == existing }) {
-                current.categoryID = nil
+        switch newKind {
+        case .outgoing, .incoming:
+            let newDirection: Direction = newKind == .incoming ? .incoming : .outgoing
+            current.direction = newDirection
+            current.targetCardID = nil
+            do {
+                let loadedCategories = try EntryStore.categories(newDirection, in: context)
+                categories = loadedCategories
+                if let existing = current.categoryID,
+                   !loadedCategories.contains(where: { $0.id == existing }) {
+                    current.categoryID = nil
+                }
+                draft = current
+                entryKind = newKind
+            } catch {
+                errorMessage = error.localizedDescription
             }
+        case .move:
+            current.direction = .outgoing
+            if case .asset(let id) = current.card, cards.contains(where: { $0.id == id }) {
+                // Keep valid source asset card.
+            } else {
+                current.card = cards.first.map { .asset($0.id) } ?? .none
+            }
+            if let targetID = current.targetCardID,
+               cards.contains(where: { $0.id == targetID }),
+               CardChoice.asset(targetID) != current.card {
+                // Keep valid destination card.
+            } else {
+                current.targetCardID = nil
+            }
+            keptCardName = nil
             draft = current
-        } catch {
-            errorMessage = error.localizedDescription
+            entryKind = .move
         }
+    }
+
+    @MainActor
+    private func swapMoveCards() {
+        guard var current = draft,
+              case .asset(let sourceID) = current.card,
+              let targetID = current.targetCardID else { return }
+        isContentFocused = false
+        current.card = .asset(targetID)
+        current.targetCardID = sourceID
+        draft = current
     }
 
     @MainActor
@@ -559,12 +766,19 @@ struct QuickEntrySheet: View {
 
     @MainActor
     private func handleSaveTapped() {
-        guard var finalDraft = draft,
+        guard canSave,
+              var finalDraft = draft,
               expression.problem == nil,
               let amount = expression.value,
               amount > 0 else { return }
         isContentFocused = false
         finalDraft.amount = amount
+        if entryKind == .move {
+            finalDraft.direction = .outgoing
+            finalDraft.categoryID = nil
+        } else {
+            finalDraft.targetCardID = nil
+        }
         let now = Date()
         maxDate = now
         if finalDraft.date > now {
@@ -581,7 +795,9 @@ struct QuickEntrySheet: View {
         do {
             let savedID = try EntryStore.save(draft, editing: editingID, accepting: accepting, in: context)
             if editingID == nil, let amount = draft.amount {
-                let categoryName = categories.first(where: { $0.id == draft.categoryID })?.name
+                let categoryName: String? = entryKind == .move
+                    ? Transfer.betweenCards.rawValue
+                    : categories.first(where: { $0.id == draft.categoryID })?.name
                 let cardID: PersistentIdentifier?
                 let creditID: PersistentIdentifier?
                 switch draft.card {
@@ -621,16 +837,18 @@ struct QuickEntrySheet: View {
     }
 }
 
-private struct QuickEntryAmountHeader: View {
+struct ExpressionAmountHeader: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    let direction: Direction
     let expression: AmountExpression
-    let onTap: () -> Void
+    let activeColor: Color
+    let accessibilityLabel: String
+    var masksAmount: Bool = false
+    var onTap: (() -> Void)? = nil
 
     private var problemMessage: String? {
-        guard let problem = expression.problem else { return nil }
+        guard !masksAmount, let problem = expression.problem else { return nil }
         switch problem {
         case .divisionByZero: return "Không chia được cho 0"
         case .negative: return "Kết quả nhỏ hơn 0"
@@ -639,6 +857,9 @@ private struct QuickEntryAmountHeader: View {
     }
 
     private var displayValue: String {
+        if masksAmount {
+            return LedgerFormat.maskedAmount
+        }
         if expression.problem != nil {
             return "\u{2013}"
         }
@@ -649,16 +870,22 @@ private struct QuickEntryAmountHeader: View {
     }
 
     private var heroColor: Color {
+        if masksAmount {
+            return activeColor
+        }
         if expression.problem != nil {
             return LedgerColors.secondaryText
         }
         if let value = expression.value, value > 0 {
-            return direction == .incoming ? LedgerColors.moneyIn : LedgerColors.moneyOut
+            return activeColor
         }
         return LedgerColors.secondaryText.opacity(0.6)
     }
 
     private var accessibilityValueText: String {
+        if masksAmount {
+            return LedgerFormat.maskedAmountSpoken
+        }
         guard expression.isCalculation else {
             return problemMessage ?? displayValue
         }
@@ -682,39 +909,50 @@ private struct QuickEntryAmountHeader: View {
     }
 
     var body: some View {
-        Button(action: onTap) {
-            VStack(spacing: 4) {
-                if let problemMessage {
-                    Text(verbatim: problemMessage)
-                        .font(AppFont.label)
-                        .foregroundStyle(LedgerColors.moneyOut)
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                        .minimumScaleFactor(0.85)
-                        .multilineTextAlignment(.center)
-                } else if expression.isCalculation {
-                    Text(verbatim: expression.text(LedgerFormat.plainAmount))
-                        .font(AppFont.label)
-                        .monospacedDigit()
-                        .foregroundStyle(LedgerColors.expressionText)
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                        .truncationMode(.head)
-                        .minimumScaleFactor(0.85)
-                        .multilineTextAlignment(.center)
-                }
-
-                AmountText(value: displayValue, smallerCurrency: true)
-                    .font(AppFont.hero)
-                    .foregroundStyle(heroColor)
-                    .contentTransition(reduceMotion ? .identity : .numericText())
-                    .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: displayValue)
+        if let onTap {
+            Button(action: onTap) {
+                amountStack
             }
-            .frame(maxWidth: .infinity, alignment: .center)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityLabel(accessibilityLabel)
+            .accessibilityValue(accessibilityValueText)
+            .accessibilityHint("Chạm để hiện bàn phím số")
+        } else {
+            amountStack
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(accessibilityLabel)
+                .accessibilityValue(accessibilityValueText)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Số tiền \(direction == .incoming ? "thu" : "chi")")
-        .accessibilityValue(accessibilityValueText)
-        .accessibilityHint("Chạm để hiện bàn phím số")
+    }
+
+    private var amountStack: some View {
+        VStack(spacing: 4) {
+            if let problemMessage {
+                Text(verbatim: problemMessage)
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.moneyOut)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                    .minimumScaleFactor(0.85)
+                    .multilineTextAlignment(.center)
+            } else if !masksAmount && expression.isCalculation {
+                Text(verbatim: expression.text(LedgerFormat.plainAmount))
+                    .font(AppFont.label)
+                    .monospacedDigit()
+                    .foregroundStyle(LedgerColors.expressionText)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                    .truncationMode(.head)
+                    .minimumScaleFactor(0.85)
+                    .multilineTextAlignment(.center)
+            }
+
+            AmountText(value: displayValue, smallerCurrency: true)
+                .font(AppFont.hero)
+                .foregroundStyle(heroColor)
+                .contentTransition(reduceMotion ? .identity : .numericText())
+                .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: displayValue)
+        }
+        .frame(maxWidth: .infinity, alignment: .center)
+        .contentShape(Rectangle())
     }
 }
 

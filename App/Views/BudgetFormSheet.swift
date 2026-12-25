@@ -32,7 +32,6 @@ struct BudgetFormSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let target: BudgetFormTarget
 
@@ -89,11 +88,11 @@ struct BudgetFormSheet: View {
                         }
                         .padding(.top, 12)
 
-                        BudgetAmountDisplay(
-                            name: target.name,
+                        ExpressionAmountHeader(
                             expression: expression,
-                            masksUnchangedAmount: target.existingLimit != nil && !hasUnsavedChanges && LedgerFormat.hidesAmounts,
-                            reduceMotion: reduceMotion
+                            activeColor: .primary,
+                            accessibilityLabel: "Mức ngân sách \(target.name)",
+                            masksAmount: target.existingLimit != nil && !hasUnsavedChanges && LedgerFormat.hidesAmounts
                         )
                         .padding(.vertical, 8)
 
@@ -204,107 +203,5 @@ struct BudgetFormSheet: View {
         } catch {
             errorMessage = error.localizedDescription
         }
-    }
-}
-
-private struct BudgetAmountDisplay: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    let name: String
-    let expression: AmountExpression
-    let masksUnchangedAmount: Bool
-    let reduceMotion: Bool
-
-    private var problemMessage: String? {
-        guard let problem = expression.problem else { return nil }
-        switch problem {
-        case .divisionByZero: return "Không chia được cho 0"
-        case .negative: return "Kết quả nhỏ hơn 0"
-        case .tooLarge: return "Số quá lớn"
-        }
-    }
-
-    private var displayValue: String {
-        if masksUnchangedAmount {
-            return LedgerFormat.maskedAmount
-        }
-        if expression.problem != nil {
-            return "\u{2013}"
-        }
-        if let value = expression.value, value > 0 {
-            return LedgerFormat.unsignedAmount(value)
-        }
-        return LedgerFormat.unsignedAmount(0)
-    }
-
-    private var heroColor: Color {
-        if masksUnchangedAmount {
-            return .primary
-        }
-        if expression.problem != nil {
-            return LedgerColors.secondaryText
-        }
-        if let value = expression.value, value > 0 {
-            return .primary
-        }
-        return LedgerColors.secondaryText.opacity(0.6)
-    }
-
-    private var accessibilityValueText: String {
-        if masksUnchangedAmount {
-            return LedgerFormat.maskedAmountSpoken
-        }
-        guard expression.isCalculation else {
-            return problemMessage ?? displayValue
-        }
-        let operatorWords: [String: String] = [
-            AmountExpression.Operation.add.symbol: "cộng",
-            AmountExpression.Operation.subtract.symbol: "trừ",
-            AmountExpression.Operation.multiply.symbol: "nhân",
-            AmountExpression.Operation.divide.symbol: "chia"
-        ]
-        let tokens = expression.text(LedgerFormat.plainAmount)
-            .split(separator: " ")
-            .map(String.init)
-        let hasPendingOperation = tokens.last.map { operatorWords[$0] != nil } ?? false
-        let spokenExpression = tokens.map { operatorWords[$0] ?? $0 }.joined(separator: " ")
-
-        var parts = [spokenExpression, problemMessage ?? displayValue]
-        if hasPendingOperation {
-            parts.append("đang chờ số tiếp theo")
-        }
-        return parts.joined(separator: ", ")
-    }
-
-    var body: some View {
-        VStack(spacing: 4) {
-            if let problemMessage {
-                Text(verbatim: problemMessage)
-                    .font(AppFont.label)
-                    .foregroundStyle(LedgerColors.moneyOut)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                    .minimumScaleFactor(0.85)
-                    .multilineTextAlignment(.center)
-            } else if expression.isCalculation {
-                Text(verbatim: expression.text(LedgerFormat.plainAmount))
-                    .font(AppFont.label)
-                    .monospacedDigit()
-                    .foregroundStyle(LedgerColors.expressionText)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                    .truncationMode(.head)
-                    .minimumScaleFactor(0.85)
-                    .multilineTextAlignment(.center)
-            }
-
-            AmountText(value: displayValue, smallerCurrency: true)
-                .font(AppFont.hero)
-                .foregroundStyle(heroColor)
-                .contentTransition(reduceMotion ? .identity : .numericText())
-                .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: displayValue)
-        }
-        .frame(maxWidth: .infinity, alignment: .center)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Mức ngân sách \(name)")
-        .accessibilityValue(accessibilityValueText)
     }
 }

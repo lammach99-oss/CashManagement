@@ -14,6 +14,9 @@ struct WalletNotesStrip: View {
     let selectedCard: CardChoice
     let unavailableCardName: String?
     let preview: WalletPreview?
+    let allowsNone: Bool
+    let emptySelectionTitle: String
+    let onSwap: (() -> Void)?
     let onSelect: (CardChoice) -> Void
 
     init(
@@ -23,6 +26,9 @@ struct WalletNotesStrip: View {
         selectedCard: CardChoice,
         unavailableCardName: String? = nil,
         preview: WalletPreview?,
+        allowsNone: Bool = true,
+        emptySelectionTitle: String = "Chỉ ghi lại",
+        onSwap: (() -> Void)? = nil,
         onSelect: @escaping (CardChoice) -> Void
     ) {
         self.title = title
@@ -31,6 +37,9 @@ struct WalletNotesStrip: View {
         self.selectedCard = selectedCard
         self.unavailableCardName = unavailableCardName
         self.preview = preview
+        self.allowsNone = allowsNone
+        self.emptySelectionTitle = emptySelectionTitle
+        self.onSwap = onSwap
         self.onSelect = onSelect
     }
 
@@ -77,7 +86,7 @@ struct WalletNotesStrip: View {
             return "\(credit.name), nợ \(LedgerFormat.displayPlainAmount(owed))"
 
         case .none:
-            return "Chỉ ghi lại"
+            return emptySelectionTitle
         }
     }
 
@@ -144,14 +153,26 @@ struct WalletNotesStrip: View {
                     }
                 }
 
-                Section {
-                    Button {
-                        onSelect(.none)
-                    } label: {
-                        Text("Chỉ ghi lại")
-                        Text("Ví giữ nguyên")
-                        if selectedCard == .none {
-                            Image(systemName: "checkmark")
+                if let onSwap {
+                    Section {
+                        Button {
+                            onSwap()
+                        } label: {
+                            Label("Đổi chiều", systemImage: "arrow.up.arrow.down")
+                        }
+                    }
+                }
+
+                if allowsNone {
+                    Section {
+                        Button {
+                            onSelect(.none)
+                        } label: {
+                            Text("Chỉ ghi lại")
+                            Text("Ví giữ nguyên")
+                            if selectedCard == .none {
+                                Image(systemName: "checkmark")
+                            }
                         }
                     }
                 }

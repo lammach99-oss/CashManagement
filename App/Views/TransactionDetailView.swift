@@ -17,6 +17,7 @@ struct TransactionDetailView: View {
     @State private var pendingCategorySuggestion: CategorySuggestion?
     @State private var activeCategorySuggestion: CategorySuggestion?
     @State private var showingCreditLinkPicker = false
+    @State private var showingMovePicker = false
     @State private var quickEntryTarget: QuickEntryTarget?
     @State private var confirmingDelete = false
     @State private var actionError: String?
@@ -72,6 +73,9 @@ struct TransactionDetailView: View {
                 },
                 onPickCreditLink: {
                     showingCreditLinkPicker = true
+                },
+                onPickMove: {
+                    showingMovePicker = true
                 }
             )
 
@@ -133,6 +137,12 @@ struct TransactionDetailView: View {
                 noticeID: displaySnapshot.id,
                 selectedCreditID: displaySnapshot.creditID,
                 onSelect: handleLinkCredit
+            )
+        }
+        .sheet(isPresented: $showingMovePicker) {
+            MovePickerSheet(
+                noticeID: displaySnapshot.id,
+                calendar: calendar
             )
         }
         .onLedgerRefresh { refreshLocalSnapshot() }
@@ -408,9 +418,26 @@ private struct DetailInfoSection: View {
     let calendar: Calendar
     let onPickCategory: () -> Void
     let onPickCreditLink: () -> Void
+    let onPickMove: () -> Void
 
     private var canLinkBankNotice: Bool {
         !snapshot.isManual && snapshot.isParsed && !snapshot.needsReview
+    }
+
+    private var canManageMove: Bool {
+        canLinkBankNotice
+            && snapshot.creditID == nil
+            && (!snapshot.possibleDuplicate || snapshot.transfer == .betweenCards)
+            && (snapshot.transfer == nil || snapshot.transfer == .betweenCards)
+    }
+
+    private var moveRowValue: String {
+        guard snapshot.transfer == .betweenCards else { return "Không" }
+        if snapshot.joined { return "Đã ghép" }
+        if let otherCardName = snapshot.otherCardName, !otherCardName.isEmpty {
+            return otherCardName
+        }
+        return Transfer.betweenCards.rawValue
     }
 
     var body: some View {
@@ -451,7 +478,7 @@ private struct DetailInfoSection: View {
                 .listRowBackground(LedgerColors.canvas)
             }
 
-            if canLinkBankNotice {
+            if canLinkBankNotice && snapshot.transfer != .betweenCards {
                 let linkedText = CreditFormat.transferCaption(for: snapshot)
                     ?? snapshot.creditName
                     ?? "Không"
@@ -481,17 +508,56 @@ private struct DetailInfoSection: View {
                 .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
                 .listRowSeparatorTint(LedgerColors.separator)
                 .listRowBackground(LedgerColors.canvas)
-            } else if let transferCaption = CreditFormat.transferCaption(for: snapshot) {
+            } else if snapshot.transfer != .betweenCards,
+                      let transferCaption = CreditFormat.transferCaption(for: snapshot) {
                 infoRow(label: "Khoản tín dụng", value: transferCaption)
             } else if let creditName = snapshot.creditName, !creditName.isEmpty {
                 infoRow(label: "Thẻ tín dụng", value: creditName)
+            }
+
+            if canManageMove {
+                let isMove = snapshot.transfer == .betweenCards
+                Button(action: onPickMove) {
+                    LabeledContent {
+                        HStack(spacing: 6) {
+                            Text(verbatim: moveRowValue)
+                                .font(AppFont.body)
+                                .foregroundStyle(isMove ? .primary : LedgerColors.secondaryText)
+                                .valueAlignment()
+                            Image(systemName: "chevron.right")
+                                .symbolVariant(.none)
+                                .font(AppFont.caption)
+                                .foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
+                        }
+                    } label: {
+                        Text("Chuyển giữa các thẻ")
+                            .font(AppFont.body)
+                            .foregroundStyle(LedgerColors.secondaryText)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Chuyển giữa các thẻ: \(moveRowValue)")
+                .accessibilityHint("Chạm để đánh dấu hoặc bỏ đánh dấu chuyển giữa các thẻ")
+                .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
             }
 
             if !snapshot.sourceName.isEmpty {
                 infoRow(label: snapshot.isManual ? "Nguồn" : "Ngân hàng", value: snapshot.sourceName)
             }
 
-            if let cardName = snapshot.cardName, !cardName.isEmpty {
+            if snapshot.isManual && snapshot.transfer == .betweenCards {
+                if let cardName = snapshot.cardName, !cardName.isEmpty {
+                    infoRow(label: "Từ thẻ", value: cardName)
+                }
+                if let otherCardName = snapshot.otherCardName, !otherCardName.isEmpty {
+                    infoRow(label: "Đến thẻ", value: otherCardName)
+                }
+            } else if let cardName = snapshot.cardName, !cardName.isEmpty {
                 infoRow(label: "Thẻ ví", value: cardName)
             }
 

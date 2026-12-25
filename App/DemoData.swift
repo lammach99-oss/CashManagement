@@ -6,7 +6,7 @@ import SwiftData
 enum DemoScreen: String {
     case list, detail, review, duplicate, empty, guide
     case budgets, budgetForm, categoryRule, categoryRules, missingNotice, recurring, recurringForm, waiting, netWorth
-    case quickEntry, quickCalc, quickReview, entrySaved, reportCategory, detailManual
+    case quickEntry, quickCalc, quickReview, entrySaved, reportCategory, detailManual, move, categoryFilter
     case wallet, entry, walletEmpty, manyAssets, migrate, cardOpen, cardOpenGold
     case goldEntry, coinEntry, goldHistory, goldRing
     case goldTrades, goldTradeForm
@@ -107,9 +107,25 @@ enum DemoScreen: String {
         if [DemoScreen.quickEntry, .quickCalc, .quickReview, .entrySaved, .detailManual, .reportCategory].contains(self) {
             try EntryDemo.populate(self, in: context)
         }
+        if self == .categoryFilter {
+            let now = Date()
+            let monthStart = Ledger.month(of: now, calendar: calendar)
+            let samples: [(TimeInterval, String, Int64, String)] = [
+                (600, "an-uong", 85_000, "Cơm trưa"),
+                (3_600, "an-uong", 45_000, "Cà phê sáng"),
+                (7_200, "an-uong", 320_000, "Đi chợ"),
+                (5_400, "di-lai", 120_000, "Đổ xăng")
+            ]
+            for (ago, categoryID, amount, memo) in samples {
+                let date = max(monthStart, now.addingTimeInterval(-ago))
+                let draft = EntryDraft(direction: .outgoing, amount: amount, categoryID: categoryID,
+                                       content: memo, date: date)
+                try EntryStore.save(draft, editing: nil, accepting: [], in: context)
+            }
+        }
         try add(0, 9, 35, "- VND 350,000", "7,100,000",
                 "Mua rau củ, trái cây, bánh mì và nước uống cho buổi dã ngoại cuối tuần cùng gia đình tại công viên")
-        if [DemoScreen.wallet, .entry, .manyAssets, .cardOpen, .goldEntry, .coinEntry, .goldHistory, .goldRing, .quickCalc,
+        if [DemoScreen.wallet, .entry, .manyAssets, .cardOpen, .goldEntry, .coinEntry, .goldHistory, .goldRing, .quickCalc, .move,
             .creditDebts, .creditLent, .creditForm, .creditDetail, .creditPay, .installment, .creditEmpty,
             .settings, .backup, .backupRestore, .lock, .walletHidden, .creditHidden].contains(self) {
             try populateAssets(in: context)

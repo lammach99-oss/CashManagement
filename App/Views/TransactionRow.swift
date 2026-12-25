@@ -102,10 +102,28 @@ struct TransactionRow: View {
         }
     }
 
+    private var moveRouteText: String? {
+        guard snapshot.transfer == .betweenCards,
+              let other = snapshot.otherCardName, !other.isEmpty else { return nil }
+        let own: String?
+        if let cardName = snapshot.cardName, !cardName.isEmpty {
+            own = cardName
+        } else if !snapshot.isManual, !snapshot.sourceName.isEmpty {
+            own = snapshot.sourceName
+        } else {
+            own = nil
+        }
+        guard let own else { return nil }
+        return snapshot.direction == .incoming ? "\(other) đến \(own)" : "\(own) đến \(other)"
+    }
+
     private var subtitleText: String {
         let timestamp = showsDate
             ? LedgerFormat.dayMonth(snapshot.receivedAt, calendar: calendar)
             : LedgerFormat.time(snapshot.receivedAt, calendar: calendar)
+        if let moveRouteText {
+            return "\(moveRouteText), \(timestamp)"
+        }
         if let transferCaption = snapshot.transferCaption, snapshot.singleLineMemo != nil {
             return "\(snapshot.sourceName), \(transferCaption), \(timestamp)"
         }
@@ -182,10 +200,11 @@ struct TransactionRow: View {
         if snapshot.transfer == nil, let categoryName = snapshot.categoryName, !categoryName.isEmpty {
             parts.append(categoryName)
         }
+        let origin = moveRouteText ?? snapshot.sourceName
         if showsDate {
-            parts.append("\(snapshot.sourceName), \(LedgerFormat.shortDate(snapshot.receivedAt, calendar: calendar))")
+            parts.append("\(origin), \(LedgerFormat.shortDate(snapshot.receivedAt, calendar: calendar))")
         } else {
-            parts.append("\(snapshot.sourceName) lúc \(LedgerFormat.time(snapshot.receivedAt, calendar: calendar))")
+            parts.append("\(origin) lúc \(LedgerFormat.time(snapshot.receivedAt, calendar: calendar))")
         }
         if snapshot.needsReview {
             parts.append("cần xem lại")
