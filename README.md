@@ -19,7 +19,17 @@ Trên thẻ **Vàng** hoặc **Crypto**, chọn **Số lượng** để nhập s
 
 ## Báo cáo và Google Sheet
 
-Mở **Báo cáo** để xem tiền vào, tiền ra và chênh lệch theo tháng, quý hoặc năm. Giao dịch **Cần xem lại** và **Có thể trùng** không tính vào tổng.
+Mở **Báo cáo** để xem tiền vào, tiền ra và chênh lệch theo tháng, quý hoặc năm. Giao dịch **Cần xem lại**, **Có thể trùng** và **Chuyển giữa các thẻ** không tính vào tổng. Tiền hoàn (danh mục **Hoàn tiền**, hoặc tiền vào chưa phân loại trên thẻ tín dụng) trừ vào chi tiêu thay vì tính là thu nhập. Kỳ đang chạy được so với cùng số ngày của kỳ trước.
+
+- **Ngân sách** đặt mức chi hằng tháng cho tổng chi hoặc từng danh mục. Ứng dụng nhắc một lần khi đạt 80% và một lần khi vượt.
+- **Biến động** ngay dưới tổng tài sản mở biểu đồ tài sản cộng tiền cho vay, trừ khoản nợ. Ứng dụng ghi một mốc mỗi ngày có mở hoặc có giao dịch.
+
+## Tự động
+
+- **Khoản lặp lại** (trong **Cài đặt**) nhắc lúc 8 giờ sáng ngày đến hạn và ngày hôm sau. Khoản đến hạn nằm ở **Chờ ghi** cho đến khi bạn chọn **Ghi** hoặc **Bỏ qua tháng này**. Ứng dụng không tự ghi.
+- **Danh mục tự xếp**: khi bạn chọn danh mục cho một thông báo ngân hàng, ứng dụng hỏi có tự xếp các giao dịch giống vậy về sau hay không.
+- **Có thể thiếu giao dịch**: khi số dư giữa hai thông báo Techcombank không khớp, ứng dụng báo phần lệch. **Ghi nhận** chỉ thêm vào lịch sử, không đổi số dư.
+- **Lời nhắc**: hạn trả nợ, chữ ký ứng dụng sắp hết hạn và tổng kết lúc 8 giờ sáng ngày 1. Lời nhắc không ghi số tiền.
 
 1. Trên máy tính, tạo một bảng tính Google riêng tư. Chọn **Tiện ích mở rộng → Apps Script**, thay nội dung tệp bằng toàn bộ [Code.gs](GoogleSheet/Code.gs), lưu rồi tải lại bảng tính.
 2. Trong Apps Script, chọn **Triển khai → Tùy chọn triển khai mới → Chọn loại → Ứng dụng web**. Chọn **Thực thi với tư cách: Tôi** và **Người có quyền truy cập: Bất kỳ ai**. Bấm **Triển khai**, chọn tài khoản, xem và chấp thuận màn hình cấp quyền. Sao chép URL ứng dụng web kết thúc bằng `/exec`. Tài khoản Google công ty có thể cấm **Bất kỳ ai**.
