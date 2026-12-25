@@ -827,7 +827,7 @@ struct CreditFormSheet: View {
             }
             try CreditStore.save(draft, editing: editingID, accepting: accepting, in: context)
             if draft.remindersOn {
-                Task { await CreditReminders.shared.requestPermissionIfNeeded() }
+                Task { await Reminders.shared.requestPermissionIfNeeded() }
             }
             onSaved()
             dismiss()

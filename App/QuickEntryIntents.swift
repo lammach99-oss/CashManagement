@@ -197,7 +197,7 @@ struct RecordQuickEntryIntent: AppIntent {
         } else {
             summary = "Ví giữ nguyên"
         }
-        await CreditReminders.shared.refresh()
+        await Reminders.shared.refresh()
         await SheetSync.shared.syncAfterCapture()
         guard AppLock.shared.maySpeakAmounts else { return .result(dialog: "Đã ghi giao dịch.") }
         return .result(dialog: "Đã ghi \(verb) \(money). \(summary).")

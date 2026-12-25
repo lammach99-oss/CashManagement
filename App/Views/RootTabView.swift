@@ -42,7 +42,7 @@ struct RootTabView: View {
     @State private var popToRootToken: [AppTab: Int] = [:]
     @State private var isKeyboardVisible = false
 
-    private var creditReminders: CreditReminders { CreditReminders.shared }
+    private var reminders: Reminders { Reminders.shared }
 
     private var showsBottomBar: Bool { !isKeyboardVisible }
 
@@ -130,11 +130,11 @@ struct RootTabView: View {
             DemoScreen.reportReady()
             #endif
             quickEntryRouter.markViewReady()
-            if creditReminders.openedCredit != nil {
+            if reminders.openedCredit != nil {
                 selectedTab = .credits
             }
         }
-        .onChange(of: creditReminders.openedCredit) { _, opened in
+        .onChange(of: reminders.openedCredit) { _, opened in
             if opened != nil {
                 selectedTab = .credits
             }

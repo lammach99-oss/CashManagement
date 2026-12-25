@@ -236,7 +236,7 @@ enum CreditStore {
         }
         try EntryStore.commit(in: context)
         if draft.remindersOn && draft.schedule != .none {
-            Task { await CreditReminders.shared.requestPermissionIfNeeded() }
+            Task { await Reminders.shared.requestPermissionIfNeeded() }
         }
         return credit.persistentModelID
     }
@@ -381,7 +381,7 @@ enum CreditStore {
         NotificationCenter.default.post(name: source, object: nil)
         NotificationCenter.default.post(name: didChange, object: nil)
         if source == NoticeStore.didChange {
-            Task { await CreditReminders.shared.refresh() }
+            Task { await Reminders.shared.refresh() }
         }
     }
 }

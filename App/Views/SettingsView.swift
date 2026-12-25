@@ -10,6 +10,7 @@ enum SettingsRoute: Hashable {
 
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
 
     @State private var navigationPath: [SettingsRoute] = Self.initialPath()
     @State private var isUpdatingLock = false
@@ -21,6 +22,7 @@ struct SettingsView: View {
     #endif
 
     private var sheetSync: SheetSync { SheetSync.shared }
+    private var reminders: Reminders { Reminders.shared }
     private var privacy: Privacy { Privacy.shared }
 
     var body: some View {
@@ -106,6 +108,48 @@ struct SettingsView: View {
                         .font(AppFont.sectionHeading)
                         .foregroundStyle(.primary)
                         .textCase(nil)
+                }
+
+                if reminders.signatureExpiration != nil || reminders.isDenied {
+                    Section {
+                        if let expiration = reminders.signatureExpiration {
+                            SettingsRowLabel(
+                                title: "Chữ ký ứng dụng",
+                                state: Reminders.signatureState(expiration, calendar: calendar),
+                                stateColor: expiration.timeIntervalSince(referenceNow) <= 86_400
+                                    ? LedgerColors.attention : LedgerColors.secondaryText,
+                                symbol: "signature"
+                            )
+                            .accessibilityElement(children: .combine)
+                            .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                            .listRowSeparatorTint(LedgerColors.separator)
+                            .listRowBackground(LedgerColors.canvas)
+                        }
+
+                        if reminders.isDenied {
+                            Button {
+                                if let url = URL(string: UIApplication.openSettingsURLString) {
+                                    openURL(url)
+                                }
+                            } label: {
+                                SettingsRowLabel(
+                                    title: "Thông báo đang tắt",
+                                    state: "Mở Cài đặt trên iPhone",
+                                    stateColor: LedgerColors.attention,
+                                    symbol: "bell.slash"
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                            .listRowSeparatorTint(LedgerColors.separator)
+                            .listRowBackground(LedgerColors.canvas)
+                        }
+                    } header: {
+                        Text("Lời nhắc")
+                            .font(AppFont.sectionHeading)
+                            .foregroundStyle(.primary)
+                            .textCase(nil)
+                    }
                 }
 
                 Section {

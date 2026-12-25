@@ -216,15 +216,6 @@ public enum Credit {
 
     private static func cycle(_ schedule: CreditSchedule, today: Date, offset: Int,
                               calendar: Calendar) -> (start: Date?, due: Date?) {
-        // Anchor to the first of each month so February cannot shift later due dates.
-        func day(_ number: Int, in date: Date, monthOffset: Int = 0) -> Date {
-            let first = Ledger.month(of: date, calendar: calendar)
-            let month = calendar.date(byAdding: .month, value: monthOffset, to: first) ?? first
-            let last = calendar.range(of: .day, in: .month, for: month)?.count ?? 31
-            let index = min(max(number, 1), min(31, last)) - 1
-            return calendar.startOfDay(for: calendar.date(byAdding: .day, value: index, to: month) ?? month)
-        }
-
         switch schedule {
         case .none:
             return (nil, nil)
@@ -232,16 +223,16 @@ public enum Credit {
             return (nil, offset == 0 ? calendar.startOfDay(for: date) : nil)
         case .monthly(let dueDay, let statementDay):
             if let statementDay {
-                let closed = day(statementDay, in: today) < today
-                let close = day(statementDay, in: today, monthOffset: closed ? offset : offset - 1)
-                let candidate = day(dueDay, in: close)
-                let due = candidate > close ? candidate : day(dueDay, in: close, monthOffset: 1)
+                let closed = calendar.monthlyDate(day: statementDay, in: today) < today
+                let close = calendar.monthlyDate(day: statementDay, in: today, monthOffset: closed ? offset : offset - 1)
+                let candidate = calendar.monthlyDate(day: dueDay, in: close)
+                let due = candidate > close ? candidate : calendar.monthlyDate(day: dueDay, in: close, monthOffset: 1)
                 return (calendar.dateInterval(of: .day, for: close)?.end, due)
             }
             // Use the latest due date whose 20-day window has opened.
             let horizon = calendar.date(byAdding: .day, value: 20, to: today) ?? today
-            let opened = day(dueDay, in: horizon) <= horizon
-            let due = day(dueDay, in: horizon, monthOffset: opened ? offset : offset - 1)
+            let opened = calendar.monthlyDate(day: dueDay, in: horizon) <= horizon
+            let due = calendar.monthlyDate(day: dueDay, in: horizon, monthOffset: opened ? offset : offset - 1)
             let start = calendar.date(byAdding: .day, value: -20, to: due) ?? today
             return (calendar.startOfDay(for: start), due)
         }

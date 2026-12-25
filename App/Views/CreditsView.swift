@@ -67,7 +67,7 @@ struct CreditsView: View {
     @State private var didApplyDemoScreen = false
     #endif
 
-    private var reminders: CreditReminders { CreditReminders.shared }
+    private var reminders: Reminders { Reminders.shared }
     private var privacy: Privacy { Privacy.shared }
 
     private var segmentItems: [CreditSnapshot] {

@@ -7,7 +7,7 @@ import UserNotifications
 @main
 struct CashManagementApp: App {
     init() {
-        UNUserNotificationCenter.current().delegate = CreditNotificationDelegate.shared
+        UNUserNotificationCenter.current().delegate = ReminderDelegate.shared
         AppFont.applyNavigationTitle()
     }
 
@@ -43,10 +43,15 @@ private struct StoreRoot: View {
                 RootTabView()
                     .modelContainer(container)
                     .disabled(BackupStore.shared.restoreState.blocksWrites)
+                    .task(id: lock.mayAnnounce) {
+                        if lock.mayAnnounce {
+                            await Reminders.shared.requestPermissionIfNeeded(onStart: true)
+                        }
+                    }
                     .task(id: scenePhase) {
                         if scenePhase == .active {
                             DailyTotal.record(in: container.mainContext)
-                            await CreditReminders.shared.refresh()
+                            await Reminders.shared.refresh()
                             await PriceStore.shared.refresh(force: false)
                         }
                     }

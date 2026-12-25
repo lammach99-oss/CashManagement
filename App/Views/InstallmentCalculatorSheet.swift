@@ -1321,7 +1321,7 @@ private struct InstallmentSaveSheet: View {
         do {
             try CreditStore.save(draft, editing: editingID, in: context)
             if draft.remindersOn {
-                Task { await CreditReminders.shared.requestPermissionIfNeeded() }
+                Task { await Reminders.shared.requestPermissionIfNeeded() }
             }
             onSaved()
             dismiss()
