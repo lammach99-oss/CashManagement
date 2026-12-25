@@ -15,7 +15,7 @@ Trên thẻ **Vàng** hoặc **Crypto**, chọn **Số lượng** để nhập s
 
 Ứng dụng cập nhật khi trở lại màn hình nếu lần tải thành công gần nhất đã quá 10 phút. Bạn cũng có thể tự làm mới. Khi mất mạng, ứng dụng giữ giá cũ và ngày báo giá. Tổng trên mỗi thẻ được làm tròn xuống đến đồng. **Giá chỉ để tham khảo**, giá giao dịch thực tế có thể khác.
 
-Ứng dụng chỉ gửi mã loại vàng và mã coin cho nguồn giá. Số lượng, số tiền và mã định danh cá nhân không được gửi cho các nguồn này. Nếu bật Google Sheet, thẻ nhập theo số lượng cũng chỉ đồng bộ như các tài sản khác, không gửi danh sách coin hoặc số lượng.
+Ứng dụng chỉ gửi mã loại vàng và mã coin cho nguồn giá. Số lượng, số tiền và mã định danh cá nhân không được gửi cho các nguồn này. Nếu bật Google Sheet, ứng dụng gửi sổ mua bán vàng nhưng không gửi danh sách coin và số lượng coin.
 
 ## Báo cáo và Google Sheet
 
@@ -32,13 +32,19 @@ Mỗi lần đồng bộ, iPhone gửi lại toàn bộ giao dịch với mã ng
 
 Ứng dụng gửi tên, số tiền, tỷ lệ và lúc cập nhật của từng tài sản đã có số tiền, kể cả số dư Techcombank đang hiện trong ứng dụng. Khi ví hoàn toàn trống, trang **Tài sản** giữ dữ liệu của lần cập nhật trước.
 
+Ứng dụng cũng ghi trang **Vàng** (từng lần mua bán, giá vốn, lãi lỗ) và trang **Tín dụng** (tên khoản, số tiền còn lại, hạn mức, hạn trả).
+
+## Sao lưu và khôi phục
+
+Vào **Tài sản → Cài đặt → Sao lưu** để đặt mật khẩu. Bản sao lưu được mã hóa trên iPhone trước khi lưu vào một trang ẩn trong Google Sheet hoặc xuất ra file. Quên mật khẩu thì không mở lại được. Khi nối một Google Sheet đã có dữ liệu, ứng dụng hỏi bạn muốn khôi phục hay bắt đầu mới trước khi ghi bất cứ thứ gì lên đó.
+
 iPhone lưu và gửi lại mã các giao dịch đã xóa mỗi lần đồng bộ, kể cả khi chuyển sang bảng tính khác. Sau khi cài lại ứng dụng, bạn cần kết nối lại. Các dòng cũ vẫn còn trên bảng tính và không được tải về máy.
 
 ## Tạo IPA, chụp màn hình và cài trên Windows
 
 1. Trong kho GitHub, mở **Actions → Cash Management → Run workflow**. Chọn nhánh và chọn `target` rồi chạy. Mặc định `both` tạo cả IPA và ảnh chụp màn hình. Chọn `screenshots` để chỉ chụp ảnh hoặc `ipa` để chỉ tạo IPA. Mỗi lần push hoặc mở pull request chỉ chạy kiểm thử CashCore và Google Sheet trên Linux.
-2. Sau khi cả hai bộ kiểm thử đều đạt, các job đã chọn chạy trên macOS với Xcode 27.2. Tải kết quả trong mục **Artifacts** của lần chạy (lưu 14 ngày).
-   - **CashManagement-screenshots** gồm 35 ảnh PNG tiếng Việt với dữ liệu giả trên trình mô phỏng iPhone, ở chế độ sáng, tối và cỡ chữ lớn trợ năng. Nếu job bị lỗi, bạn vẫn có thể tải những ảnh đã chụp được.
+2. Sau khi cả hai bộ kiểm thử đều đạt, các job đã chọn chạy trên macOS với Xcode 27.2. Nếu GitHub hết máy loại này, chọn `runner` là `macos-26` để dùng Xcode 26.6. Tải kết quả trong mục **Artifacts** của lần chạy (lưu 14 ngày).
+   - **CashManagement-screenshots** gồm các ảnh PNG tiếng Việt với dữ liệu giả trên trình mô phỏng iPhone, ở chế độ sáng, tối và cỡ chữ lớn trợ năng. Nếu job bị lỗi, bạn vẫn có thể tải những ảnh đã chụp được.
    - **CashManagement-unsigned** chứa bản Release chưa ký. Giải nén ZIP để lấy `CashManagement-unsigned.ipa`.
 3. Kết nối iPhone với Windows, tin cậy máy tính, rồi mở Sideloadly. Chọn iPhone, kéo IPA vào, nhập Apple ID của bạn và chọn **Start**. IPA cần được ký trước khi chạy.
 4. Nếu iOS yêu cầu, tin cậy hồ sơ nhà phát triển trong **Cài đặt → Cài đặt chung → VPN & Quản lý thiết bị** và bật **Chế độ nhà phát triển**. Mở **Sổ giao dịch** một lần.
