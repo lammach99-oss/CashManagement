@@ -3,6 +3,7 @@ import UIKit
 
 struct GoogleSheetView: View {
     var embedded: Bool = false
+    var onOpenDeviceSync: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -11,11 +12,13 @@ struct GoogleSheetView: View {
     @State private var isConnecting = false
     @State private var connectError: String?
     @State private var showingRestore = false
+    @State private var showingDeviceSync = false
     @State private var confirmingDisconnect = false
     @State private var disconnectError: String?
     @State private var referenceNow = Date()
 
     private var sheetSync: SheetSync { SheetSync.shared }
+    private var deviceSync: DeviceSync { DeviceSync.shared }
 
     private static let steps: [String] = [
         "Trên máy tính, mở file Google Sheet, chọn Tiện ích mở rộng, Apps Script rồi dán nội dung file Code.gs và triển khai thành ứng dụng web.",
@@ -38,6 +41,30 @@ struct GoogleSheetView: View {
         )
     }
 
+    private var syncBlocksWriting: Bool {
+        deviceSync.historyFound && !deviceSync.isOn
+    }
+
+    private var syncNeedsRejoin: Bool {
+        deviceSync.isOn && deviceSync.state == .joinAgain
+    }
+
+    private var syncNoticeMessage: String? {
+        if syncBlocksWriting {
+            if case .failed(let message) = sheetSync.status {
+                return message
+            }
+            return SheetSyncError.syncOn.localizedDescription
+        }
+        if syncNeedsRejoin {
+            if case .failed(let message) = sheetSync.status {
+                return message
+            }
+            return SheetSyncError.epoch.localizedDescription
+        }
+        return nil
+    }
+
     var body: some View {
         if embedded {
             sheetListContent
@@ -50,6 +77,14 @@ struct GoogleSheetView: View {
                                 dismiss()
                             }
                         }
+                    }
+                    .navigationDestination(isPresented: $showingDeviceSync) {
+                        DeviceSyncView(
+                            embedded: true,
+                            onOpenGoogleSheet: {
+                                showingDeviceSync = false
+                            }
+                        )
                     }
             }
         }
@@ -250,15 +285,58 @@ struct GoogleSheetView: View {
             .listRowBackground(LedgerColors.canvas)
 
             if !sheetSync.waitingForRestore {
-                statusRow
+                if let syncNoticeMessage {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "exclamationmark.circle")
+                            .symbolVariant(.none)
+                            .foregroundStyle(syncNeedsRejoin ? LedgerColors.attention : LedgerColors.moneyOut)
+                            .accessibilityHidden(true)
+                        Text(verbatim: syncNoticeMessage)
+                            .font(AppFont.body)
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.vertical, 2)
+                    .accessibilityElement(children: .combine)
                     .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
                     .listRowSeparatorTint(LedgerColors.separator)
                     .listRowBackground(LedgerColors.canvas)
+                } else {
+                    statusRow
+                        .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                        .listRowSeparatorTint(LedgerColors.separator)
+                        .listRowBackground(LedgerColors.canvas)
+                }
             }
         }
 
         if sheetSync.waitingForRestore {
             WaitingForRestoreSection { showingRestore = true }
+        } else if syncNoticeMessage != nil {
+            Section {
+                Button {
+                    openDeviceSync()
+                } label: {
+                    HStack(spacing: 12) {
+                        IconTile(symbol: "arrow.triangle.2.circlepath", size: 24)
+                        Text("Mở Đồng bộ thiết bị")
+                            .font(AppFont.rowTitle)
+                            .foregroundStyle(.primary)
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right")
+                            .symbolVariant(.none)
+                            .font(AppFont.caption)
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
+            }
         } else {
             Section {
                 Button {
@@ -309,7 +387,9 @@ struct GoogleSheetView: View {
                 }
                 Button("Hủy", role: .cancel) {}
             } message: {
-                Text("Dữ liệu đã ghi trong Google Sheet vẫn được giữ.")
+                Text(deviceSync.isOn
+                     ? "Đồng bộ thiết bị trên máy này cũng sẽ tắt. Dữ liệu đã ghi trong Google Sheet vẫn được giữ."
+                     : "Dữ liệu đã ghi trong Google Sheet vẫn được giữ.")
             }
             .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
             .listRowSeparatorTint(LedgerColors.separator)
@@ -375,9 +455,27 @@ struct GoogleSheetView: View {
                 connectionCode = ""
                 connectError = nil
                 referenceNow = Date()
+                if deviceSync.historyFound && !deviceSync.isOn {
+                    openDeviceSync()
+                }
             } catch {
-                connectError = error.localizedDescription
+                if deviceSync.historyFound && !deviceSync.isOn && sheetSync.status != .disconnected {
+                    connectionCode = ""
+                    connectError = nil
+                    referenceNow = Date()
+                    openDeviceSync()
+                } else {
+                    connectError = error.localizedDescription
+                }
             }
+        }
+    }
+
+    private func openDeviceSync() {
+        if let onOpenDeviceSync {
+            onOpenDeviceSync()
+        } else {
+            showingDeviceSync = true
         }
     }
 

@@ -73,6 +73,15 @@ struct BackupView: View {
         return sheetSync.status != .disconnected
     }
 
+    private var isDeviceSyncOn: Bool {
+        #if DEBUG
+        if DemoScreen.current == .backup || DemoScreen.current == .backupRestore {
+            return false
+        }
+        #endif
+        return DeviceSync.shared.isOn
+    }
+
     private var isBusy: Bool {
         if isLocalBusy { return true }
         #if DEBUG
@@ -378,20 +387,23 @@ struct BackupView: View {
     }
 
     private func restoreSection(calendar: Calendar) -> some View {
-        Section {
+        let syncBlocksRestore = isDeviceSyncOn
+        let restoreDisabled = isBusy || syncBlocksRestore
+
+        return Section {
             Button {
-                guard !isBusy else { return }
+                guard !restoreDisabled else { return }
                 showingRestoreSheet = true
             } label: {
                 HStack(spacing: 12) {
                     IconTile(
                         symbol: "arrow.counterclockwise",
                         size: 24,
-                        tint: isBusy ? LedgerColors.secondaryText : .primary
+                        tint: restoreDisabled ? LedgerColors.secondaryText : .primary
                     )
                     Text("Khôi phục")
                         .font(AppFont.rowTitle)
-                        .foregroundStyle(isBusy ? LedgerColors.secondaryText : .primary)
+                        .foregroundStyle(restoreDisabled ? LedgerColors.secondaryText : .primary)
                     Spacer(minLength: 8)
                     Image(systemName: "chevron.right")
                         .symbolVariant(.none)
@@ -403,20 +415,20 @@ struct BackupView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(isBusy)
+            .disabled(restoreDisabled)
             .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
             .listRowSeparatorTint(LedgerColors.separator)
             .listRowBackground(LedgerColors.canvas)
 
             if let previousDate = effectivePreviousDataDate {
                 Button {
-                    guard !isBusy, !isDemo else { return }
+                    guard !restoreDisabled, !isDemo else { return }
                     confirmingPreviousData = true
                 } label: {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Quay về dữ liệu trước khi khôi phục")
                             .font(AppFont.rowTitle)
-                            .foregroundStyle(isBusy ? LedgerColors.secondaryText : .primary)
+                            .foregroundStyle(restoreDisabled ? LedgerColors.secondaryText : .primary)
                             .fixedSize(horizontal: false, vertical: true)
                         Text(verbatim: "Đã lưu \(LedgerFormat.backupStatusDate(previousDate, now: referenceNow, calendar: calendar))")
                             .font(AppFont.label)
@@ -428,7 +440,7 @@ struct BackupView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(isBusy)
+                .disabled(restoreDisabled)
                 .confirmationDialog(
                     "Quay về dữ liệu trước khi khôi phục?",
                     isPresented: $confirmingPreviousData,
@@ -444,6 +456,16 @@ struct BackupView: View {
                 .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
                 .listRowSeparatorTint(LedgerColors.separator)
                 .listRowBackground(LedgerColors.canvas)
+            }
+
+            if syncBlocksRestore {
+                Text("Hãy tắt Đồng bộ thiết bị trên máy này trước khi khôi phục dữ liệu.")
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 10, trailing: 20))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(LedgerColors.canvas)
             }
         }
     }
@@ -527,7 +549,7 @@ struct BackupView: View {
 
     @MainActor
     private func handleStagePreviousData() {
-        guard !isBusy, !isDemo else { return }
+        guard !isBusy, !isDeviceSyncOn, !isDemo else { return }
         do {
             try BackupStore.shared.stagePreviousData()
             localError = nil
