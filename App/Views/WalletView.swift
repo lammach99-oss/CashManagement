@@ -30,7 +30,9 @@ struct WalletView: View {
     @State private var openedCardID: PersistentIdentifier?
     @State private var detailVisible = false
     @State private var openedScrollY: CGFloat = 0
-    @State private var scrollMetrics = WalletScrollMetrics(scrollY: 0, visibleHeight: 0)
+    @State private var scrollY: CGFloat = 0
+    @State private var contentTop: CGFloat = 0
+    @Environment(\.bottomBarRoom) private var bottomBarRoom
     @State private var stackOriginY: CGFloat = 0
     @GestureState private var cardDrag = CardDragState()
     @State private var lastCardDrag = Date.distantPast
@@ -317,6 +319,7 @@ struct WalletView: View {
             .padding(.top, 4)
             .padding(.bottom, 24)
         }
+        .clearsBottomBar()
         .refreshable {
             await refreshPrices(force: true)
         }
@@ -330,12 +333,12 @@ struct WalletView: View {
     private var standardWalletScroll: some View {
         let calendar = LedgerFormat.calendar
         return GeometryReader { viewport in
-            let effectiveViewportHeight = scrollMetrics.visibleHeight > 0
-                ? scrollMetrics.visibleHeight
-                : viewport.size.height
+            // An opened card reaches the edge of the screen, behind the bar.
+            let screenBottom = viewport.frame(in: .global).maxY + viewport.safeAreaInsets.bottom
+            let visibleHeight = max(0, screenBottom - contentTop - scrollY)
             let openedCardTopY = openedScrollY + 4
             let detailOriginY = openedCardTopY + openedCardHeight + 16
-            let detailHeight = max(180, effectiveViewportHeight - (openedCardHeight + 20))
+            let detailHeight = max(180, visibleHeight - (openedCardHeight + 20))
             let dragOffset = isCardOpen ? cardDrag.offset : 0
             let dragDetailFade: Double = isCardOpen ? Double(max(0, 1 - max(0, dragOffset) / 160)) : 1
 
@@ -379,6 +382,7 @@ struct WalletView: View {
                             asset: opened,
                             referenceNow: referenceNow,
                             embedsScrollView: true,
+                            bottomRoom: bottomBarRoom + viewport.safeAreaInsets.bottom,
                             canLinkFirstGoldTrade: opened.id == firstGoldLinkCardID,
                             onEditAmount: {
                                 sheetTarget = AmountSheetTarget(asset: opened)
@@ -406,7 +410,7 @@ struct WalletView: View {
                             index: index,
                             isThisOpen: isThisOpen,
                             openedCardTopY: openedCardTopY,
-                            viewportHeight: effectiveViewportHeight
+                            viewportHeight: visibleHeight
                         )
                         let settleOffset: CGFloat = (hasSettled || reduceMotion || isCardOpen) ? 0 : 8
 
@@ -444,19 +448,22 @@ struct WalletView: View {
                 }
                 .frame(
                     minWidth: viewport.size.width,
-                    minHeight: isCardOpen ? (openedScrollY + effectiveViewportHeight) : effectiveViewportHeight,
+                    minHeight: isCardOpen ? (openedScrollY + visibleHeight) : 0,
                     alignment: .topLeading
                 )
                 .coordinateSpace(name: "walletScroll")
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.frame(in: .global).minY
+                } action: { _, newTop in
+                    contentTop = newTop
+                }
             }
+            .clearsBottomBar()
             .scrollDisabled(isCardOpen)
-            .onScrollGeometryChange(for: WalletScrollMetrics.self) { geo in
-                WalletScrollMetrics(
-                    scrollY: max(0, geo.contentOffset.y + geo.contentInsets.top),
-                    visibleHeight: max(0, geo.containerSize.height - geo.contentInsets.top - geo.contentInsets.bottom)
-                )
-            } action: { _, newMetrics in
-                scrollMetrics = newMetrics
+            .onScrollGeometryChange(for: CGFloat.self) { geo in
+                max(0, geo.contentOffset.y + geo.contentInsets.top)
+            } action: { _, newY in
+                scrollY = newY
             }
             .refreshable {
                 guard !isCardOpen else { return }
@@ -629,7 +636,7 @@ struct WalletView: View {
     }
 
     private func openCard(_ asset: AssetSnapshot, animated: Bool = true) {
-        openedScrollY = scrollMetrics.scrollY
+        openedScrollY = scrollY
         cardTransition?.cancel()
         let targetID = asset.id
         if !animated {
@@ -891,11 +898,6 @@ struct WalletView: View {
 private struct CardDragState: Equatable {
     var isDragging = false
     var offset: CGFloat = 0
-}
-
-private struct WalletScrollMetrics: Equatable {
-    var scrollY: CGFloat
-    var visibleHeight: CGFloat
 }
 
 private enum AssetRenameLookupError: LocalizedError {

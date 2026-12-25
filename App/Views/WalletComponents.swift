@@ -340,3 +340,18 @@ struct SecondaryButtonPair: View {
         }
     }
 }
+
+extension View {
+    /// Right aligned beside its label, left aligned once large text puts it underneath.
+    func valueAlignment() -> some View {
+        modifier(ValueAlignment())
+    }
+}
+
+private struct ValueAlignment: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    func body(content: Content) -> some View {
+        content.multilineTextAlignment(dynamicTypeSize.isAccessibilitySize ? .leading : .trailing)
+    }
+}

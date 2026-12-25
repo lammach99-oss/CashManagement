@@ -199,6 +199,7 @@ struct ReportView: View {
                     .padding(.top, 8)
                     .padding(.bottom, 28)
                 }
+                .clearsBottomBar()
                 .onAppear {
                     applyOpenCurrentMonthIfNeeded()
                     reload()

@@ -33,6 +33,12 @@ enum LedgerColors {
         dark: rgb(0x54, 0x54, 0x58)
     )
 
+    /// A switch keeps its white knob, so it cannot turn white in dark mode.
+    static let switchOn = adaptive(
+        light: rgb(0x14, 0x14, 0x14),
+        dark: rgb(0x5B, 0x76, 0x81)
+    )
+
     static let onNote = Color.white
     static let noteShadow = Color.black.opacity(0.20)
     static let destructive = Color("MoneyOut")

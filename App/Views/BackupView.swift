@@ -287,6 +287,7 @@ struct BackupView: View {
                         .font(AppFont.rowTitle)
                         .foregroundStyle(.primary)
                 }
+                .tint(LedgerColors.switchOn)
                 .frame(minHeight: 44)
                 .disabled(isBusy)
                 .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))

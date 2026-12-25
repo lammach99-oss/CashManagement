@@ -93,7 +93,8 @@ struct RootTabView: View {
                 Text(AppTab.report.title)
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .environment(\.bottomBarRoom, showsBottomBar ? RootBottomBar.room : 0)
+        .overlay(alignment: .bottom) {
             if showsBottomBar {
                 RootBottomBar(
                     selectedTab: selectedTab,
@@ -125,6 +126,9 @@ struct RootTabView: View {
         }
         .sensoryFeedback(.success, trigger: quickEntryRouter.saveFeedbackCount)
         .onAppear {
+            #if DEBUG
+            DemoScreen.reportReady()
+            #endif
             quickEntryRouter.markViewReady()
             if creditReminders.openedCredit != nil {
                 selectedTab = .credits
@@ -213,9 +217,49 @@ struct RootTabView: View {
     }
 }
 
+private struct BottomBarRoomKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    /// Height the bar covers. An inset on the tabs does not reach the lists inside them.
+    var bottomBarRoom: CGFloat {
+        get { self[BottomBarRoomKey.self] }
+        set { self[BottomBarRoomKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// Lets the last row of a scrolling screen come to rest above the bottom bar.
+    func clearsBottomBar() -> some View {
+        modifier(BottomBarClearance())
+    }
+}
+
+private struct BottomBarClearance: ViewModifier {
+    @Environment(\.bottomBarRoom) private var room
+
+    func body(content: Content) -> some View {
+        let cleared = content.safeAreaInset(edge: .bottom, spacing: 0) {
+            Color.clear
+                .frame(height: room)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        #if DEBUG
+        cleared.defaultScrollAnchor(DemoScreen.showsEnd ? .bottom : nil)
+        #else
+        cleared
+        #endif
+    }
+}
+
 private struct RootBottomBar: View {
     static let height: CGFloat = 66
     static let innerPadding: CGFloat = 5
+    static let topGap: CGFloat = 6
+    static let bottomGap: CGFloat = 4
+    static let room = topGap + height + bottomGap
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -273,8 +317,8 @@ private struct RootBottomBar: View {
         }
         .shadow(color: capsuleShadow, radius: 12, x: 0, y: 4)
         .padding(.horizontal, 16)
-        .padding(.top, 6)
-        .padding(.bottom, 4)
+        .padding(.top, Self.topGap)
+        .padding(.bottom, Self.bottomGap)
         .accessibilityElement(children: .contain)
     }
 

@@ -166,6 +166,7 @@ struct GoldTradesView: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 48)
         }
+        .clearsBottomBar()
         .background(LedgerColors.canvas.ignoresSafeArea())
     }
 
@@ -239,6 +240,7 @@ struct GoldTradesView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
+        .clearsBottomBar()
         .refreshable {
             await priceStore.refresh(force: true)
             reload()

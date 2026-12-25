@@ -239,6 +239,7 @@ struct AmountEntrySheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: GoldTradesRoute.self) { route in
                 GoldTradesView(autoOpenNewForm: route.autoOpenForm)
+                    .environment(\.bottomBarRoom, 0)
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

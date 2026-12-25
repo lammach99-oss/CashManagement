@@ -42,9 +42,20 @@ launch() {
     local result pid
     : > "$PWD/app-errors.txt"
     result=$(xcrun simctl launch --terminate-running-process --stderr="$PWD/app-errors.txt" "$udid" "$bundle" \
-        -AppleLanguages "(vi)" -AppleLocale vi_VN -demoScreen "$1")
+        -AppleLanguages "(vi)" -AppleLocale vi_VN -demoScreen "$1" ${2:+"$2"})
     pid=${result##* }
-    sleep "$2"
+    # Slow machines need longer to start; a picture taken too early is blank.
+    local waited=0
+    until grep -q demo-ready "$PWD/app-errors.txt"; do
+        if (( waited >= 60 )) || { (( waited > 5 )) && ! kill -0 "$pid" 2>/dev/null; }; then
+            echo "::error::$1 never became ready ($result)" >&2
+            tail -20 "$PWD/app-errors.txt" >&2 || true
+            return 1
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+    sleep 4
     if [[ ! "$pid" =~ ^[0-9]+$ ]] || ! kill -0 "$pid"; then
         echo "::error::App failed to stay running on $1 ($result)" >&2
         # A failed check names itself on standard error.
@@ -56,23 +67,32 @@ launch() {
 number=0
 failed=0
 capture() {
-    local screen=$1 appearance=$2 file
+    local screen=$1 appearance=$2 end=${3:-} file
     number=$((number + 1))
-    printf -v file 'screenshots/%02d-%s-%s.png' "$number" "$screen" "$appearance"
+    printf -v file 'screenshots/%02d-%s-%s.png' "$number" "$screen${end:+End}" "$appearance"
     echo "Capturing $file"
     # Keep going, so one run shows every broken screen.
-    if ! launch "$screen" 6; then
+    if ! launch "$screen" "$end"; then
         failed=1
         return 0
     fi
     xcrun simctl io "$udid" screenshot "$file"
+    if (( $(stat -f %z "$file") < 95000 )); then
+        sleep 5
+        xcrun simctl io "$udid" screenshot "$file"
+        if (( $(stat -f %z "$file") < 95000 )); then
+            echo "::error::$screen stayed blank" >&2
+            failed=1
+        fi
+    fi
 }
 
 xcrun simctl ui "$udid" appearance light
 xcrun simctl ui "$udid" content_size large
-launch list 10 || exit 1
-launch migrate 8 || failed=1
+launch list || exit 1
+launch migrate || failed=1
 for screen in wallet entry walletEmpty manyAssets cardOpen cardOpenGold goldEntry coinEntry goldHistory goldRing list detail review duplicate empty guide migrate report reportQuarter reportYear sheetOff sheetOn quickEntry quickCalc quickReview entrySaved detailManual reportCategory goldTrades goldTradeForm creditDebts creditLent creditForm creditDetail creditPay installment creditEmpty settings backup backupRestore lock walletHidden transactionsHidden creditHidden; do capture "$screen" light; done
+for screen in walletEmpty manyAssets list detail report goldTrades creditDetail; do capture "$screen" light -demoEnd; done
 xcrun simctl ui "$udid" appearance dark
 for screen in wallet entry walletEmpty cardOpen goldEntry goldHistory list detail report sheetOn quickEntry quickCalc reportCategory goldTrades creditDebts creditDetail installment settings lock walletHidden; do capture "$screen" dark; done
 xcrun simctl ui "$udid" appearance light

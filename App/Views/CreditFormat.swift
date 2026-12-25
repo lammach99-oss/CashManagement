@@ -502,6 +502,7 @@ struct CreditRemindersCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .tint(LedgerColors.switchOn)
             .disabled(isScheduleNone)
 
             if remindersOn && !isScheduleNone {

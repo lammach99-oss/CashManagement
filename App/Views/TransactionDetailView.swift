@@ -100,6 +100,7 @@ struct TransactionDetailView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
+        .clearsBottomBar()
         .navigationTitle("Chi tiết")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -558,7 +559,7 @@ private struct DetailInfoSection: View {
                 .font(AppFont.body)
                 .monospacedDigit()
                 .foregroundStyle(.primary)
-                .multilineTextAlignment(.trailing)
+                .valueAlignment()
         } label: {
             Text(verbatim: label)
                 .font(AppFont.body)

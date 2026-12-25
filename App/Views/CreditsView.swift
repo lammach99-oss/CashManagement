@@ -188,6 +188,7 @@ struct CreditsView: View {
                 .padding(.top, 4)
                 .padding(.bottom, 28)
             }
+            .clearsBottomBar()
             .background(LedgerColors.canvas.ignoresSafeArea())
             .navigationTitle("Tín dụng")
             .navigationBarTitleDisplayMode(.large)

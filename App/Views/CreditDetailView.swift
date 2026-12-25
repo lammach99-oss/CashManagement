@@ -161,6 +161,7 @@ struct CreditDetailView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
+        .clearsBottomBar()
     }
 
     private func dueAndActionsSection(for credit: CreditSnapshot, calendar: Calendar) -> some View {
@@ -212,6 +213,7 @@ struct CreditDetailView: View {
             .listRowBackground(LedgerColors.canvas)
 
             actionButtonsRow(for: credit)
+                .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
                 .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 12, trailing: 20))
                 .listRowSeparatorTint(LedgerColors.separator)
                 .listRowBackground(LedgerColors.canvas)
@@ -436,7 +438,7 @@ struct CreditDetailView: View {
                 .font(AppFont.body)
                 .monospacedDigit()
                 .foregroundStyle(.primary)
-                .multilineTextAlignment(.trailing)
+                .valueAlignment()
         } label: {
             Text(verbatim: label)
                 .font(AppFont.body)

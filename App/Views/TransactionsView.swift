@@ -423,6 +423,7 @@ struct TransactionsView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
+        .clearsBottomBar()
         .overlay {
             if isSearching && groupedDays.isEmpty {
                 ContentUnavailableView.search(text: searchText)

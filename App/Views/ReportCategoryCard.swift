@@ -225,6 +225,7 @@ struct CategoryTransactionsView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
+        .clearsBottomBar()
         .navigationTitle(drilldown.name)
         .navigationBarTitleDisplayMode(.inline)
     }

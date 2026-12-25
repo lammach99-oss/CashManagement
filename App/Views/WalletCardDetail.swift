@@ -10,6 +10,7 @@ struct WalletCardDetail: View {
     let asset: AssetSnapshot
     let referenceNow: Date
     let embedsScrollView: Bool
+    var bottomRoom: CGFloat = 0
     var canLinkFirstGoldTrade: Bool = false
     let onEditAmount: () -> Void
     let onRefreshPrices: () async -> Void
@@ -198,7 +199,7 @@ struct WalletCardDetail: View {
                     .padding(.top, 28)
             }
         }
-        .padding(.bottom, 24)
+        .padding(.bottom, 24 + bottomRoom)
     }
 
     private var hasMonthActivity: Bool {

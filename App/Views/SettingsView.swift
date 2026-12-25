@@ -69,6 +69,7 @@ struct SettingsView: View {
                                 symbol: "faceid"
                             )
                         }
+                        .tint(LedgerColors.switchOn)
                         .disabled(isUpdatingLock)
 
                         if let lockError {
@@ -96,6 +97,7 @@ struct SettingsView: View {
                             symbol: "eye.slash"
                         )
                     }
+                    .tint(LedgerColors.switchOn)
                     .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
                     .listRowSeparatorTint(LedgerColors.separator)
                     .listRowBackground(LedgerColors.canvas)

@@ -29,6 +29,15 @@ enum DemoScreen: String {
         return DemoScreen(rawValue: arguments[index + 1])
     }
 
+    /// Pictures of the last rows, to see that nothing stays under the bottom bar.
+    static let showsEnd = ProcessInfo.processInfo.arguments.contains("-demoEnd")
+
+    /// Tells the picture script that the data is loaded, its checks passed and the tabs are up.
+    static func reportReady() {
+        guard current != nil else { return }
+        FileHandle.standardError.write(Data("demo-ready\n".utf8))
+    }
+
     @MainActor
     func makeContainer() throws -> ModelContainer {
         let schema = NoticeStore.schema
