@@ -32,8 +32,8 @@ public struct RecurringRule {
         // By month, so moving the due day does not reopen a month that was already handled.
         let done = Set(handled.map { Ledger.month(of: $0, calendar: calendar) })
         var remaining = cycles
-        var candidate = dueDay(in: first, offset: 0, calendar: calendar)
-        while let due = candidate, due <= last {
+        var due = calendar.monthlyDate(day: day, in: first)
+        while due <= last {
             if due >= first && !done.contains(Ledger.month(of: due, calendar: calendar)) {
                 if due <= today {
                     result.open.append(due)
@@ -50,16 +50,10 @@ public struct RecurringRule {
                 }
                 if result.nextDue != nil && remaining <= 0 { break }
             }
-            guard let next = dueDay(in: due, offset: everyMonths, calendar: calendar), next > due else { break }
-            candidate = next
+            let next = calendar.monthlyDate(day: day, in: due, monthOffset: everyMonths)
+            guard next > due else { break }
+            due = next
         }
         return result
-    }
-
-    func dueDay(in date: Date, offset: Int, calendar: Calendar) -> Date? {
-        let first = Ledger.month(of: date, calendar: calendar)
-        guard let month = calendar.date(byAdding: .month, value: offset, to: first),
-              let count = calendar.range(of: .day, in: .month, for: month)?.count else { return nil }
-        return calendar.date(byAdding: .day, value: min(max(day, 1), count) - 1, to: month)
     }
 }

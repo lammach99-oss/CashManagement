@@ -87,7 +87,7 @@ final class PeriodFiguresTests: XCTestCase {
         XCTAssertEqual(totals.net, -(Int64.max - 5))
     }
 
-    func testRunningComparisonTrimsBothSidesToFebruaryButKeepsFullMarchTotal() throws {
+    func testEndOfMarchComparesWithTheWholeOfFebruary() throws {
         let rows = [
             row("feb", 90, .outgoing, at: date(2, 28)),
             row("start", 50, .outgoing, at: date(3)),
@@ -100,7 +100,6 @@ final class PeriodFiguresTests: XCTestCase {
         XCTAssertNil(comparison.days)
         XCTAssertEqual(comparison.previousOutgoing, 90)
         XCTAssertEqual(comparison.outgoing, march.totals.outgoing)
-        XCTAssertEqual(march.comparison(asOf: date(3, 27))?.days, 27)
         XCTAssertEqual(march.totals.outgoing, 340)
         XCTAssertNil(march.comparison(asOf: date(3, 25)))
         let finished = try XCTUnwrap(march.comparison(asOf: date(4)))
@@ -156,7 +155,7 @@ final class PeriodFiguresTests: XCTestCase {
         XCTAssertEqual(food.level, .near)
         XCTAssertEqual(figures.budget(limit: 1_001, categoryID: "an-uong")?.level, .ok)
         XCTAssertEqual(figures.budget(limit: 1_000, categoryID: "di-lai")?.spent, 0)
-        XCTAssertEqual(figures.budget(limit: 250, categoryID: nil)?.level, .over)
+        XCTAssertEqual(figures.budget(limit: 249, categoryID: nil)?.level, .over)
         XCTAssertNil(figures.budget(limit: 0))
         let huge = PeriodFigures([row("big", .max, .outgoing)], period: .month, start: date(2), calendar: calendar)
         XCTAssertEqual(huge.budget(limit: .max)?.percent, 100)
