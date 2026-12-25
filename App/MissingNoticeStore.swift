@@ -154,6 +154,7 @@ enum MissingNoticeStore {
         let query = FetchDescriptor<StoredAsset>(predicate: #Predicate { $0.persistentModelID == id })
         guard let asset = try context.fetch(query).first else { throw AssetError.missing }
         let row = StoredNotice(manualAt: gap.date)
+        row.syncID = try EntryStore.availableID(EntryStore.stableID("gap\n" + gap.id), in: context)
         row.direction = (gap.difference < 0 ? Direction.outgoing : .incoming).rawValue
         row.amount = abs(gap.difference)
         row.memo = "Bổ sung giao dịch thiếu"

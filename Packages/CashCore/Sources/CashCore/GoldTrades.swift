@@ -92,7 +92,8 @@ public enum GoldTrades {
         let ordered = trades.sorted { a, b in
             if !calendar.isDate(a.date, inSameDayAs: b.date) { return a.date < b.date }
             if a.isBuy != b.isBuy { return a.isBuy }
-            return a.order < b.order
+            if a.order != b.order { return a.order < b.order }
+            return a.id < b.id
         }
         var balances = [GoldKind: Balance]()
         var profit = Decimal.zero

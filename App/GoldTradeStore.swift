@@ -116,8 +116,13 @@ enum GoldTradeStore {
     static func linkCard(in context: ModelContext) throws {
         let stored = try context.fetch(FetchDescriptor<StoredAsset>(sortBy: [SortDescriptor(\.sortOrder)]))
         let assets = stored.isEmpty ? AssetStore.initialCards() : stored
+        let book = assets.first { $0.syncKey == "gold-book" }
+        if let book, !book.isAutomatic, book.amount == 0, try book.holdings().coinIDs.isEmpty {
+            book.usesGoldTrades = true
+            return
+        }
         var candidate: StoredAsset?
-        for asset in assets where !asset.isAutomatic {
+        for asset in assets where !asset.isAutomatic && asset !== book {
             let holdings = try asset.holdings()
             guard holdings.coinIDs.isEmpty else { continue }
             if !holdings.isEmpty {
@@ -131,7 +136,7 @@ enum GoldTradeStore {
             for asset in assets { context.insert(asset) }
         }
         let card: StoredAsset
-        if let existing = assets.first(where: { $0.syncKey == "gold-book" }) ?? candidate {
+        if let existing = candidate {
             card = existing
         } else {
             var name = "Vàng"
@@ -141,7 +146,7 @@ enum GoldTradeStore {
                 index += 1
             }
             card = StoredAsset(name: name, colorIndex: 2, sortOrder: (assets.last?.sortOrder ?? 0) + 1)
-            card.syncKey = "gold-book"
+            if book == nil { card.syncKey = "gold-book" }
             context.insert(card)
         }
         card.usesGoldTrades = true

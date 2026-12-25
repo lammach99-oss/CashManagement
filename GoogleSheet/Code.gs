@@ -622,6 +622,11 @@ function sheetNumber_(value) {
 }
 
 function journal_(book, props) {
+  const raw = props.getProperty(EPOCH_KEY);
+  // Earlier deployments stored only the epoch.
+  let mark;
+  try { mark = JSON.parse(raw); } catch (_) {}
+  if (!mark?.epoch) mark = { epoch: raw };
   const sheet = findSheet_(book, props, SYNC);
   if (sheet && sheet.getMaxColumns() >= 7) {
     const range = sheet.getRange(1, 1, 1, 7);
@@ -630,10 +635,13 @@ function journal_(book, props) {
     if (label === 'Mã phiên' && sheetNumber_(format) === 1 && validSession_(epoch, salt, check) &&
         first >= 2 && head >= 0 && head <= MAX_HEAD && first + head - 1 <= sheet.getMaxRows() &&
         !range.getFormulas()[0].some(Boolean)) {
+      if (mark.epoch === epoch && (head < mark.head || (mark.first !== undefined && first !== mark.first))) {
+        return { sheet, first, sync: { epoch, damaged: true } };
+      }
       return { sheet, first, sync: { epoch, salt, check, format: 1, head } };
     }
   }
-  const epoch = props.getProperty(EPOCH_KEY);
+  const { epoch } = mark;
   return { sheet, first: 2, sync: epoch ? { epoch, damaged: true } : null };
 }
 
@@ -727,13 +735,17 @@ function appendJournal_(book, props, journal, data) {
   SpreadsheetApp.flush();
   const { salt, check } = start || sync;
   const header = ['Mã phiên', literal_(epoch), literal_(salt), literal_(check), 1, first, head];
+  const watermark = JSON.stringify({ epoch, first, head });
   try {
     sheet.getRange(1, 1, 1, 7).setValues([header]);
     SpreadsheetApp.flush();
-    if (start) props.setProperty(EPOCH_KEY, epoch);
+    props.setProperty(EPOCH_KEY, watermark);
   } catch (error) {
     // A service can fail after applying the commit. Only the header can tell us which epoch won.
-    if (start && journal_(book, props).sync?.epoch === epoch) props.setProperty(EPOCH_KEY, epoch);
+    const saved = journal_(book, props);
+    if (saved.sync?.epoch === epoch && saved.first === first && saved.sync.head === head) {
+      props.setProperty(EPOCH_KEY, watermark);
+    }
     throw error;
   }
   if (start) {

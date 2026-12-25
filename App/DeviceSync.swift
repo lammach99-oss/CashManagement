@@ -83,7 +83,7 @@ final class DeviceSync {
     private(set) var state: State = .off
     private(set) var isOn = false
     private(set) var historyFound = false
-    private(set) var goldMessage: String?
+    private(set) var message: String?
     private(set) var lastSuccess: Date?
     var hasLocalData: Bool {
         _ = AfterSave.revision
@@ -134,20 +134,20 @@ final class DeviceSync {
     func syncNow() async throws { try await sheet.perform(.sync) }
     func leave() throws { try sheet.leaveSync() }
 
-    func dismissGoldMessage() {
-        goldMessage = nil
+    func dismissMessage() {
+        message = nil
         guard let context = try? sheet.store(), let stored = try? StoredSyncState.read(in: context) else { return }
-        try? save(context) { stored.goldMessage = nil }
+        try? save(context) { stored.message = nil }
     }
 
     private func display(_ stored: StoredSyncState?) {
         isOn = stored?.epoch != nil || stored?.starting != nil
         historyFound = stored?.history == true
         lastSuccess = stored?.lastSuccess
-        goldMessage = stored?.goldMessage
+        message = stored?.message
         if sheet.status == .disconnected { state = .notConnected }
         else if stored?.again == true { state = .joinAgain }
-        else if isOn && (stored?.version ?? 4) < 4 { state = .needsUpdate }
+        else if (isOn || historyFound) && (stored?.version ?? 4) < 4 { state = .needsUpdate }
         else if let failure = stored?.failure { state = .failed(failure) }
         else if stored?.starting != nil { state = .failed(SheetSyncError.interrupted.localizedDescription) }
         else if isOn { state = .on(lastSuccess: lastSuccess) }
@@ -230,13 +230,14 @@ final class DeviceSync {
         stored.epoch = epoch
         stored.starting = nil
         stored.cursor = 0
-        stored.uploadID = nil
+        stored.uploadIDs = []
+        stored.visiblePending = false
         stored.startID = nil
         stored.again = false
         stored.version = 4
         stored.history = true
         stored.lastSuccess = nil
-        stored.goldMessage = nil
+        stored.message = nil
         stored.failure = nil
     }
 
@@ -252,7 +253,7 @@ final class DeviceSync {
         guard try replace || !SheetSync.hasLocalData(in: context) else { throw SheetSyncError.confirmation }
         guard !context.hasChanges else { throw SheetSyncError.unsaved }
         state = .joining(done: 0, total: head)
-        let page = try await pull(cipher, after: 0, ownID: nil, total: head, send: send)
+        let page = try await pull(cipher, after: 0, total: head, send: send)
         let current = try await send(SyncRequest(action: "syncInfo")).sync
         guard current?.epoch == info.epoch else { throw SheetSyncError.epoch }
         guard current?.damaged != true, page.cursor >= head, let latest = current?.head, latest >= page.cursor else {
@@ -275,7 +276,8 @@ final class DeviceSync {
         }
         display(stored)
         AfterSave.merged(in: context)
-        try keys.save(cipher)
+        // The new key is already durable. Only pruning the old key is best effort.
+        try? keys.save(cipher)
     }
 
     private struct Page {
@@ -284,7 +286,7 @@ final class DeviceSync {
         let changes: [SyncChange]
     }
 
-    private func pull(_ cipher: SyncCipher, after: Int, ownID: String?, total: Int? = nil,
+    private func pull(_ cipher: SyncCipher, after: Int, ownIDs: Set<String> = [], total: Int? = nil,
                       send: SheetSync.Transport) async throws -> Page {
         var pull = SyncPull(after: after)
         var own = [SyncChange](), remote = [SyncChange]()
@@ -296,9 +298,9 @@ final class DeviceSync {
             try pull.accept(head: head, more: more, sequences: rows.map(\.sequence))
             for row in rows {
                 let change: SyncChange
-                do { change = try cipher.open(sequence: row.sequence, body: row.body) }
+                do { change = try cipher.open(uploadID: row.uploadID, sequence: row.sequence, body: row.body) }
                 catch { throw SheetSyncError.syncLayout }
-                if row.uploadID == ownID {
+                if ownIDs.contains(row.uploadID) {
                     guard remote.isEmpty else { throw SyncError.invalidPage }
                     own.append(change)
                 } else { remote.append(change) }
@@ -351,33 +353,40 @@ final class DeviceSync {
             if page.cursor != stored.cursor {
                 try replaceBase(plan.base, in: context)
                 stored.cursor = page.cursor
+                stored.uploadIDs = []
+                stored.visiblePending = true
             }
-            if stored.uploadID != nil { stored.uploadID = nil }
             return outgoing
         }
         if changed { AfterSave.merged(in: context) }
         return upload
     }
 
+    #if DEBUG
+    func checkMerge(_ remote: [SyncChange], state: StoredSyncState, in context: ModelContext) throws -> [SyncChange] {
+        try merge(Page(cursor: remote.count, own: [], changes: remote), stored: state, in: context)
+    }
+    #endif
+
     private func upload(_ changes: [SyncChange], start: StartHistory?, cipher: SyncCipher,
                         stored: StoredSyncState, context: ModelContext, send: SheetSync.Transport) async throws {
         guard start != nil || !changes.isEmpty else { return }
         let after = start == nil ? stored.cursor : 0
         guard after >= 0, after <= 100_000 - changes.count else { throw SheetSyncError.syncFull }
+        let id = UUID().uuidString
         var bodies = [String]()
         var batches = try SyncUpload.batches(changes) { change in
-            let body = try cipher.seal(change, sequence: after + bodies.count + 1)
+            let body = try cipher.seal(change, uploadID: id, sequence: after + bodies.count + 1)
             bodies.append(body)
             return body.utf8.count
         }
         if batches.isEmpty { batches.append([]) }
-        let id = UUID().uuidString
         try save(context) {
             if stored.modelContext == nil { context.insert(stored) }
             if let start {
                 stored.starting = start.epoch
                 stored.startID = id
-            } else { stored.uploadID = id }
+            } else { stored.uploadIDs.append(id) }
         }
         var offset = 0
         for batch in batches {
@@ -404,7 +413,8 @@ final class DeviceSync {
                     } else if let row = existing[change.key] { context.delete(row) }
                 }
             }
-            stored.uploadID = nil
+            stored.uploadIDs = []
+            stored.visiblePending = true
             stored.cursor = after + changes.count
         }
         display(stored)
@@ -446,7 +456,8 @@ final class DeviceSync {
                 guard let own = stored.startID else { throw SyncError.invalidRecord }
                 try replaceBase([], in: context)
                 reset(stored, epoch: epoch)
-                stored.uploadID = own
+                stored.uploadIDs = [own]
+                stored.visiblePending = true
             } else {
                 stored.starting = nil
                 stored.startID = nil
@@ -495,11 +506,8 @@ final class DeviceSync {
         }
         for attempt in 0...4 {
             do {
-                let page = try await pull(cipher, after: stored.cursor, ownID: stored.uploadID, send: send)
-                if poll && attempt == 0 && page.cursor == stored.cursor {
-                    if stored.uploadID != nil { try save(context) { stored.uploadID = nil } }
-                    return nil
-                }
+                let page = try await pull(cipher, after: stored.cursor, ownIDs: Set(stored.uploadIDs), send: send)
+                if poll && attempt == 0 && page.cursor == stored.cursor && !stored.visiblePending { return nil }
                 let changes = try merge(page, stored: stored, in: context)
                 // A save during upload belongs to the next cycle, including its visible values.
                 let snapshot = try SheetSync.snapshot(in: context, token: token, complete: true)
@@ -507,6 +515,7 @@ final class DeviceSync {
                 let reply = try await send(VisibleWrite(payload: snapshot, epoch: cipher.epoch, cursor: stored.cursor))
                 guard reply.spreadsheetName != nil else { throw SheetSyncError.response }
                 try save(context) {
+                    stored.visiblePending = false
                     stored.lastSuccess = Date()
                     stored.version = 4
                     stored.failure = nil

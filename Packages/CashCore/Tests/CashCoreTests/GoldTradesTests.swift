@@ -11,6 +11,17 @@ final class GoldTradesTests: XCTestCase {
                   date: day.addingTimeInterval(Double(hours * 3600)), order: order, note: note)
     }
 
+    func testTiedSalesAllocateRoundedProfitByTradeID() throws {
+        func sale(_ id: String) -> GoldTrade {
+            GoldTrade(id: id, isBuy: false, kind: .sjc, chi: 1, pricePerChi: 101, date: day, order: 3, note: "")
+        }
+        let rows = [trade(1, 1, 100), trade(2, 1, 101), sale("b"), sale("a")]
+        for trades in [rows, Array(rows.reversed())] {
+            let ledger = try GoldTrades.ledger(trades, prices: [:])
+            XCTAssertEqual(ledger.realisedByTrade, ["a": 1, "b": 0])
+        }
+    }
+
     func testPartialSaleUsesWeightedCostAndBuyQuotePerLuong() throws {
         let trades = [trade(1, 2, 100), trade(2, 1, 160), trade(3, 1, 150, sell: true, hours: 24)]
         let result = try GoldTrades.ledger(trades.reversed(), prices: [

@@ -36,15 +36,15 @@ struct SyncCipher: Sendable {
         guard (try? open(check, label: "check")) == Self.marker else { throw SheetSyncError.password }
     }
 
-    func seal(_ change: SyncChange, sequence: Int) throws -> String {
+    func seal(_ change: SyncChange, uploadID: String, sequence: Int) throws -> String {
         let raw = try change.encoded()
         let compressed = try (raw as NSData).compressed(using: .lzfse) as Data
-        return try seal(compressed.count < raw.count ? compressed : raw, label: String(sequence))
+        return try seal(compressed.count < raw.count ? compressed : raw, label: uploadID + "\n" + String(sequence))
     }
 
-    func open(sequence: Int, body: String) throws -> SyncChange {
+    func open(uploadID: String, sequence: Int, body: String) throws -> SyncChange {
         do {
-            let bytes = try open(body, label: String(sequence))
+            let bytes = try open(body, label: uploadID + "\n" + String(sequence))
             let data = bytes.first == 0x7b ? bytes : try (bytes as NSData).decompressed(using: .lzfse) as Data
             return try SyncChange(decoding: data)
         } catch { throw SyncError.invalidRecord }
@@ -60,6 +60,7 @@ final class SyncKeys {
         kSecAttrAccount as String: "epochs"
     ]
     #if DEBUG
+    var failCleanup = false
     private var memory = [String: BackupKey]()
     #endif
 
@@ -91,7 +92,14 @@ final class SyncKeys {
         var keys = [cipher.epoch: cipher.key]
         if let previous, previous != cipher.epoch { keys[previous] = try read()[previous] }
         #if DEBUG
-        if BackupEnvironment.demo { memory = keys; return }
+        if BackupEnvironment.demo {
+            if failCleanup && previous == nil && memory[cipher.epoch] != nil {
+                failCleanup = false
+                throw SheetSyncError.keychain
+            }
+            memory = keys
+            return
+        }
         #endif
         let values: [String: Any] = [
             kSecValueData as String: try JSONEncoder().encode(keys),

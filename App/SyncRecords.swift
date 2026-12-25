@@ -22,9 +22,10 @@ final class StoredSyncState {
     var epoch: String?
     var starting: String?
     var cursor = 0
-    var uploadID: String?
+    var uploadIDs: [String] = []
+    var visiblePending = false
     var startID: String?
-    var goldMessage: String?
+    var message: String?
     var lastSuccess: Date?
     var version: Int?
     var failure: String?
@@ -32,6 +33,13 @@ final class StoredSyncState {
     var again = false
 
     init() {}
+
+    func appendMessage(_ line: String) {
+        var lines = message?.components(separatedBy: "\n") ?? []
+        guard !lines.contains(line) else { return }
+        lines.append(line)
+        message = lines.joined(separator: "\n")
+    }
 
     @MainActor static func read(in context: ModelContext) throws -> StoredSyncState? {
         let rows = try context.fetch(FetchDescriptor<StoredSyncState>())
@@ -327,7 +335,7 @@ final class SyncRecords {
             }
             let message = "Đã giữ sổ vàng trên Google Sheet vì số bán vượt số đang có. Thay đổi bị bỏ qua: "
                 + dropped.joined(separator: ", ") + "."
-            state.goldMessage = [state.goldMessage, message].compactMap { $0 }.joined(separator: "\n")
+            state.appendMessage(message)
             return try SyncMerge.join(local: local.filter { $0.kind == .gold }, remote: sheet.map(SyncChange.upsert)).apply
         }
     }
@@ -344,16 +352,55 @@ final class SyncRecords {
             where live.contains(SyncKey(kind: .notice, id: row.syncID)) { context.delete(row) }
         for row in try context.fetch(FetchDescriptor<PendingGoldDeletion>())
             where live.contains(SyncKey(kind: .gold, id: row.syncID)) { context.delete(row) }
-        for change in changes {
+        let checkBalance = plan.needsRebuild || changes.contains {
+            $0.key.kind == .asset || $0.key.kind == .notice || ($0.key.kind == .credit && $0.record == nil)
+        }
+        let negative = checkBalance ? try negativeCards().map(\.syncKey) : []
+        // Remove targets after their arriving entries have been materialized.
+        let ordered = changes.filter { $0.record != nil } + changes.filter { $0.record == nil }
+        for change in ordered {
             guard let write = writers[change.key.kind] else { throw SyncError.invalidRecord }
             try write(change)
         }
+        try detachDeletedCredits(changes, prior: prior)
         try reconcileGoldCards()
         if plan.needsRebuild {
             try PostingSession.stage(.rebuild, in: context)
             try flagConcurrentPurchases(prior: prior, sheet: plan.base)
         }
         try cleanCategories()
+        if checkBalance {
+            for card in try negativeCards() where !negative.contains(card.syncKey) {
+                state.appendMessage("Sau khi gộp hai máy, thẻ \(card.name) bị trừ quá số đang có. Hãy kiểm tra số dư của thẻ này.")
+            }
+        }
+    }
+
+    private func negativeCards() throws -> [StoredAsset] {
+        let bank = try AssetStore.bankBalance(in: context)
+        return try context.fetch(FetchDescriptor<StoredAsset>()).filter {
+            $0.selectableForEntry && $0.wallet(bank: bank).isNegative
+        }
+    }
+
+    // A credit deleted here has no SwiftData relationship left to pass to removeCredit.
+    private func detachDeletedCredits(_ changes: [SyncChange], prior: [SyncRecord]) throws {
+        guard changes.contains(where: { $0.key.kind == .notice && $0.record != nil }) else { return }
+        let current = Set(local.lazy.filter { $0.kind == .credit }.map(\.id))
+        let deleted = prior.filter { $0.kind == .credit && !current.contains($0.id) }
+        guard !deleted.isEmpty else { return }
+        var links = [String: Money.Link]()
+        for change in changes where change.key.kind == .notice {
+            guard case .string(let id)? = change.record?.fields["credit"],
+                  let old = deleted.first(where: { $0.id == id }) else { continue }
+            guard case .string(let raw)? = old.fields["rawKind"], let kind = CreditKind(rawValue: raw)
+            else { throw SyncError.invalidRecord }
+            links[change.key.id] = Money.Link(id, kind: kind)
+        }
+        guard !links.isEmpty else { return }
+        var session = try PostingSession(in: context, removedCredits: links)
+        for id in Set(links.values.map(\.id)).sorted() { try session.propose(.removeCredit(id)) }
+        session.apply(in: context)
     }
 
     private func cleanCategories() throws {
@@ -408,13 +455,17 @@ final class SyncRecords {
         let purchases = try context.fetch(FetchDescriptor<StoredNotice>()).filter {
             $0.isManual && !$0.isHistoryOnly && !$0.countedByUser && !$0.possibleDuplicate &&
             $0.transferKind == nil && $0.direction == Direction.outgoing.rawValue && $0.amount != nil
+        }.sorted {
+            if $0.receivedAt != $1.receivedAt { return $0.receivedAt < $1.receivedAt }
+            return ($0.syncID ?? "") < ($1.syncID ?? "")
         }
-        let candidates = Dictionary(grouping: purchases.filter { theirs.contains($0.syncID ?? "") }, by: \.amount)
+        var candidates = Dictionary(grouping: purchases.filter { theirs.contains($0.syncID ?? "") }, by: \.amount)
         for row in purchases where mine.contains(row.syncID ?? "") {
-            if candidates[row.amount]?.contains(where: {
+            if let match = candidates[row.amount]?.firstIndex(where: {
                 $0.card === row.card && $0.credit === row.credit && $0.memo == row.memo &&
                 abs($0.receivedAt.timeIntervalSince(row.receivedAt)) <= 60
-            }) == true {
+            }) {
+                candidates[row.amount]?.remove(at: match)
                 row.possibleDuplicate = true
             }
         }

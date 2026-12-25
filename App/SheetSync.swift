@@ -331,11 +331,14 @@ enum SheetSyncError: LocalizedError {
                 if !known || connecting || stored?.history == true {
                     probing = true
                     defer { probing = false }
+                    let hadHistory = stored?.history == true && connection?.url == target.url
                     let result: Reply
                     do { result = try await request(SyncRequest(action: "syncInfo")) }
-                    catch SheetSyncError.outdated {
+                    catch SheetSyncError.outdated where !hadHistory {
                         result = try await request(BackupRequest(action: "list", token: target.token))
                         guard result.copies != nil else { throw SheetSyncError.outdated }
+                    } catch SheetSyncError.refused(let code) where hadHistory && (code == "data" || code == nil) {
+                        throw SheetSyncError.outdated
                     }
                     let name = result.spreadsheetName ?? "Google Sheet"
                     let version = result.version ?? 0

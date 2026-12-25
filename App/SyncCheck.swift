@@ -2,6 +2,7 @@
 import CashCore
 import Foundation
 import JavaScriptCore
+import SQLite3
 import SwiftData
 
 @MainActor
@@ -45,11 +46,14 @@ enum SyncCheck {
         guard let epoch = try StoredSyncState.read(in: a)?.epoch else { throw SyncError.invalidRecord }
         let cipher = try first.keys.cipher(for: epoch)
         let example = SyncChange.delete(SyncKey(kind: .notice, id: UUID().uuidString))
-        let sealed = try cipher.seal(example, sequence: 1)
-        try expect(try cipher.open(sequence: 1, body: sealed) == example, "authenticated round trip")
-        try expect((try? cipher.open(sequence: 2, body: sealed)) == nil, "moved ciphertext rejected")
+        let uploadID = UUID().uuidString
+        let sealed = try cipher.seal(example, uploadID: uploadID, sequence: 1)
+        try expect((try? cipher.open(uploadID: UUID().uuidString, sequence: 1, body: sealed)) == nil,
+                   "exchanged upload ID rejected")
+        try expect(try cipher.open(uploadID: uploadID, sequence: 1, body: sealed) == example, "authenticated round trip")
+        try expect((try? cipher.open(uploadID: uploadID, sequence: 2, body: sealed)) == nil, "moved ciphertext rejected")
         let replacement = SyncCipher(epoch: UUID().uuidString, key: cipher.key)
-        try expect((try? replacement.open(sequence: 1, body: sealed)) == nil, "other epoch rejected")
+        try expect((try? replacement.open(uploadID: uploadID, sequence: 1, body: sealed)) == nil, "other epoch rejected")
         let original = try contents(a)
         try expect(Set(original.keys.map(\.kind)).count == 11, "all eleven kinds")
         let writes = script.writes
@@ -89,6 +93,22 @@ enum SyncCheck {
             try await second.device.syncNow()
             try await first.device.syncNow()
             try expect(try contents(a) == contents(b), name)
+        }
+        step = "same missing notice corrected offline"
+        for ignored in try a.fetch(FetchDescriptor<StoredIgnoredGap>()) { a.delete(ignored) }
+        try a.save()
+        try await converge("reopen missing notice")
+        for context in [a, b] {
+            guard let gap = try MissingNoticeStore.gaps(in: context).first(where: { $0.difference == -250_000 })
+            else { throw SyncError.invalidRecord }
+            try MissingNoticeStore.record(gap, in: context)
+        }
+        try await converge("same gap recorded on both devices")
+        for context in [a, b] {
+            let corrections = try context.fetch(FetchDescriptor<StoredNotice>()).filter {
+                $0.isHistoryOnly && $0.amount == 250_000
+            }
+            try expect(corrections.count == 1 && NoticeSnapshot(corrections[0]).isCounted, "gap correction counted once")
         }
         let cardA = try asset("Sổ mẫu", in: a)
         let cardB = try asset("Sổ mẫu", in: b)
@@ -139,18 +159,20 @@ enum SyncCheck {
         let paid = try notice("Trả một phần", in: a)
         try expect(paid.credit == nil && paid.creditAt == nil && paid.amount == 310, "payment detached")
 
+        try await deletedTargets(first, second, in: a, and: b)
         try add(517, "Cốc giấy", card: cardA, in: a)
         try add(517, "Cốc giấy", card: cardB, in: b)
-        try await converge("same purchase entered twice")
+        try add(517, "Cốc giấy", card: cardB, in: b)
+        try await converge("one-to-one purchase matching")
         for context in [a, b] {
             let pair = try context.fetch(FetchDescriptor<StoredNotice>()).filter { $0.memo == "Cốc giấy" }
-            try expect(pair.count == 2 && pair.filter(\.possibleDuplicate).count == 1, "one possible duplicate")
+            try expect(pair.count == 3 && pair.filter(\.possibleDuplicate).count == 1, "two against one flags only one")
         }
         let sale = GoldTradeDraft(isBuy: false, kind: .sjc, chi: 4, pricePerChi: 12_000_000, date: Date(), note: "")
         for context in [a, b] { try GoldTradeStore.save(sale, editing: nil, in: context) }
         try await converge("oversold gold")
         try expect(try GoldTradeStore.ledger(in: a) == GoldTradeStore.ledger(in: b), "valid gold ledger")
-        try expect(second.device.goldMessage?.contains("4 chỉ SJC") == true, "dropped sale message")
+        try expect(second.device.message?.contains("4 chỉ SJC") == true, "dropped sale message")
         guard let sold = try GoldTradeStore.trades(in: a).first(where: { !$0.isBuy && $0.chi == 4 }) else {
             throw SyncError.invalidRecord
         }
@@ -159,10 +181,16 @@ enum SyncCheck {
         try expect(try b.fetch(FetchDescriptor<PendingGoldDeletion>()).contains { $0.syncID == sold.id },
                    "gold deletion queued")
 
+        guard let rule = try b.fetch(FetchDescriptor<StoredRecurring>()).first else { throw SyncError.invalidRecord }
         for i in 0...1 {
+            rule.day = i == 0 ? 2 : 1
+            try b.save()
+            if i == 1 { try await converge("restore original recurring day") }
             let left = try RecurringStore.waiting(in: a).first
             let right = try RecurringStore.waiting(in: b).first
-            guard let left, let right, left.id == right.id else { throw SyncError.invalidRecord }
+            guard let left, let right else { throw SyncError.invalidRecord }
+            try expect(left.id.key == right.id.key && left.id.dayKey / 100 == right.id.dayKey / 100 &&
+                       (i != 0 || left.id.dayKey != right.id.dayKey), "same occurrence moved to another day")
             try RecurringStore.record(left.id, entry: left.entry, in: a)
             if i == 0 { try RecurringStore.record(right.id, entry: right.entry, in: b) }
             else { try RecurringStore.skip(right.id, in: b) }
@@ -170,6 +198,40 @@ enum SyncCheck {
             try expect(try a.fetch(FetchDescriptor<StoredNotice>()).filter { $0.memo == "Vé tháng" }.count == i + 1,
                        "one entry per month")
         }
+
+        step = "concurrent overspending"
+        let wallet = try AssetStore.add(name: "Ví nhỏ", in: a)
+        try AssetStore.setAmount(100, id: wallet, in: a)
+        try await converge("small wallet shared")
+        try add(70, "Giấy", card: asset("Ví nhỏ", in: a), in: a)
+        try add(60, "Bút", card: asset("Ví nhỏ", in: b), in: b)
+        try await converge("both overspending entries retained")
+        let warning = "Sau khi gộp hai máy, thẻ Ví nhỏ bị trừ quá số đang có. Hãy kiểm tra số dư của thẻ này."
+        for context in [a, b] {
+            let card = try asset("Ví nhỏ", in: context)
+            try expect(card.entries?.count == 2 && card.wallet(bank: nil).isNegative, "negative balance not corrected")
+            let lines = try StoredSyncState.read(in: context)?.message?.components(separatedBy: "\n") ?? []
+            try expect(lines.filter { $0 == warning }.count == 1, "negative balance warning once")
+        }
+        try AssetStore.setAmount(100, id: wallet, in: a)
+        try await converge("reset balance before transfers")
+        for (context, amount) in [(a, Int64(75)), (b, Int64(55))] {
+            let from = try asset("Ví nhỏ", in: context)
+            let to = try asset("Sổ mẫu", in: context)
+            let draft = EntryDraft(amount: amount, card: .asset(from.persistentModelID), targetCardID: to.persistentModelID)
+            try EntryStore.save(draft, editing: nil, accepting: [], in: context)
+        }
+        try await converge("simultaneous transfers overdraw the same card again")
+        for context in [a, b] {
+            let card = try asset("Ví nhỏ", in: context)
+            let lines = try StoredSyncState.read(in: context)?.message?.components(separatedBy: "\n") ?? []
+            try expect(card.entries?.count == 4 && card.wallet(bank: nil).isNegative &&
+                       lines.filter { $0 == warning }.count == 1, "transfers retained without duplicate warning")
+        }
+        try expect(second.device.message?.contains("4 chỉ SJC") == true, "gold and balance warnings coexist")
+        first.device.dismissMessage()
+        first.device.reload()
+        try expect(first.device.message == nil, "warning dismissal persists")
 
         try await consistency(a, b, converge: converge)
         step = "recurring ID collision"
@@ -183,7 +245,7 @@ enum SyncCheck {
             try expect(false, "commit reply should be lost")
         } catch SheetSyncError.network {}
         first.device = DeviceSync(sheet: first)
-        try expect(try first.device.isOn && StoredSyncState.read(in: a)?.uploadID != nil, "upload ID persisted")
+        try expect(try first.device.isOn && StoredSyncState.read(in: a)?.uploadIDs.count == 1, "upload ID persisted")
         try await second.device.syncNow()
         try expect(cardB.name == "Sổ mới", "lost upload visible to peer")
         cardB.name = "Sổ cuối"
@@ -191,14 +253,75 @@ enum SyncCheck {
         try await second.device.syncNow()
         try await first.device.syncNow()
         try expect(cardA.name == "Sổ cuối", "peer edit after lost reply survives")
+        step = "late commit after retry pull"
+        cardA.name = "Sổ tạm"
+        try a.save()
+        var delayed: SyncRequest?
+        script.beforePush = { push in
+            delayed = push
+            throw SheetSyncError.network
+        }
+        do {
+            try await first.device.syncNow()
+            try expect(false, "delayed upload did not time out")
+        } catch SheetSyncError.network {}
+        guard let delayed, let sent = delayed.id else { throw SyncError.invalidRecord }
+        first.device = DeviceSync(sheet: first)
+        await first.poll()
+        try expect(try StoredSyncState.read(in: a)?.uploadIDs == [sent], "empty poll retains timed-out ID")
+        script.beforePush = { retry in
+            guard let id = retry.id else { throw SyncError.invalidRecord }
+            try expect(try sent != id && StoredSyncState.read(in: a)?.uploadIDs == [sent, id], "retry keeps both IDs")
+            let reply = try await script.send(delayed)
+            try expect(reply.ok, "delayed upload committed")
+            try await second.device.syncNow()
+            try expect(cardB.name == "Sổ tạm", "peer saw late commit")
+            cardB.name = "Sổ sau"
+            try b.save()
+            try await second.device.syncNow()
+        }
+        try await first.device.syncNow()
+        try expect(try cardA.name == "Sổ sau" && StoredSyncState.read(in: a)?.uploadIDs.isEmpty == true,
+                   "peer edit after late commit survives")
+
+        step = "accepted upload followed by failed visible write"
+        cardB.name = "Sổ đã sửa"
+        try b.save()
+        script.failVisible = true
+        do {
+            try await second.device.syncNow()
+            try expect(false, "visible write should fail")
+        } catch SheetSyncError.network {}
+        let pendingWrites = script.writes, accepted = script.pushes
+        try expect(try StoredSyncState.read(in: b)?.visiblePending == true, "unfinished visible write persisted")
+        second.device = DeviceSync(sheet: second)
+        await second.poll()
+        try expect(try script.writes == pendingWrites + 1 && script.pushes == accepted &&
+                   StoredSyncState.read(in: b)?.visiblePending == false, "poll finishes only visible write")
+        try await first.device.syncNow()
+        let nfc = "Nước uống".precomposedStringWithCanonicalMapping
+        let nfd = nfc.decomposedStringWithCanonicalMapping
+        try expect(Data(nfc.utf8) != Data(nfd.utf8), "distinct accent encodings")
+        try add(612, nfc, card: cardA, in: a)
+        try add(613, nfd, card: cardB, in: b)
+        try await converge("NFC and NFD on both devices")
+        for context in [a, b] {
+            let rows = try context.fetch(FetchDescriptor<StoredNotice>())
+            for (amount, memo) in [(Int64(612), nfc), (Int64(613), nfd)] {
+                let text = rows.first { $0.amount == amount && $0.memo == memo }?.memo ?? ""
+                try expect(Data(text.utf8) == Data(memo.utf8), "original accented bytes on both devices")
+            }
+        }
         let quiet = script.pushes
+        let quietBytes = try contents(a)
         try await converge("quiet cycles")
+        try expect(try contents(a) == quietBytes && contents(b) == quietBytes, "byte-identical NFC and NFD quiet cycle")
         try expect(quiet == script.pushes, "no quiet uploads")
         let visible = script.writes
-        await first.poll()
+        try await first.perform(.poll)
         try expect(visible == script.writes, "quiet poll only pulls")
         second.device = DeviceSync(sheet: second)
-        try expect(second.device.goldMessage != nil && second.device.lastSuccess != nil, "offline restart status")
+        try expect(second.device.message != nil && second.device.lastSuccess != nil, "offline restart status")
 
         step = "interrupted multi-call upload"
         let before = try contents(b)
@@ -238,6 +361,7 @@ enum SyncCheck {
         step = "migration and replacement"
         let directory = try BackupArchive.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
+        try checkPartialBackup(in: directory)
         let url = directory.appendingPathComponent("notices.store")
         try Legacy15.create(url)
         let migrated = try NoticeStore.openStore(at: url)
@@ -282,7 +406,12 @@ enum SyncCheck {
         try expect(second.device.state == .joinAgain, "epoch change requires rejoin")
         await third.sync()
         try expect(third.device.state == .joinAgain, "other peer detects replacement")
+        step = "key cleanup failure after join"
+        second.keys.failCleanup = true
         try await second.device.join(password: newPassword, replacingLocalData: true)
+        second.device = DeviceSync(sheet: second)
+        try expect(!second.keys.failCleanup && second.device.isOn, "join survives failed key cleanup")
+        try await second.device.syncNow()
         try expect(try contents(a) == contents(b), "replacement rejoined")
         step = "damaged or missing journal"
         for remove in [false, true] {
@@ -310,9 +439,127 @@ enum SyncCheck {
             try await first.device.syncNow()
             try expect(false, "left device wrote to a linked sheet")
         } catch SheetSyncError.syncOn {}
+        for reply in [#"{"ok":true,"version":3}"#, #"{"ok":false,"version":4,"code":"data"}"#] {
+            step = "outdated script after leave"
+            script.infoReply = reply
+            do {
+                try await first.device.syncNow()
+                try expect(false, "outdated script allowed after leave")
+            } catch SheetSyncError.outdated {}
+            first.device.reload()
+            try expect(first.device.state == .needsUpdate && script.lists == 0, "no list fallback after leave")
+        }
         try expect(script.writes == priorWrites, "no visible writes after leaving")
         try expect(try contents(a) == kept && !first.device.isOn && a.fetchCount(FetchDescriptor<StoredSyncBase>()) == 0,
                    "leave forgets base only")
+        try timeMerge()
+    }
+
+    private static func timeMerge() throws {
+        step = "merge 5000 notices"
+        let store = try DemoScreen.empty.makeContainer()
+        let context = store.mainContext
+        let seed = StoredNotice(manualAt: Date())
+        seed.amount = 1
+        seed.direction = Direction.outgoing.rawValue
+        context.insert(seed)
+        try context.save()
+        guard let fields = try SyncRecords(context).local.first(where: { $0.kind == .notice })?.fields else {
+            throw SyncError.invalidRecord
+        }
+        context.delete(seed)
+        try context.save()
+        let remote = (0..<5_000).map { _ in
+            SyncChange.upsert(SyncRecord(kind: .notice, id: UUID().uuidString, fields: fields))
+        }
+        let sheet = SheetSync(store: store) { _ in throw SheetSyncError.network }
+        let state = StoredSyncState()
+        context.insert(state)
+        try context.save()
+        let start = ContinuousClock.Instant.now
+        let outgoing = try sheet.device.checkMerge(remote, state: state, in: context)
+        let elapsed = start.duration(to: ContinuousClock.Instant.now)
+        FileHandle.standardError.write(Data("syncCheck 5000 notices: \(elapsed)\n".utf8))
+        try expect(try outgoing.isEmpty && state.cursor == remote.count &&
+                   context.fetchCount(FetchDescriptor<StoredNotice>()) == remote.count &&
+                   context.fetchCount(FetchDescriptor<StoredSyncBase>()) == remote.count, "5000 notices and base saved")
+    }
+
+    private static func deletedTargets(_ first: SheetSync, _ second: SheetSync,
+                                       in a: ModelContext, and b: ModelContext) async throws {
+        for deletionFirst in [true, false] {
+            let order = deletionFirst ? "deletion first" : "postings first"
+            step = "deleted targets, \(order)"
+            let id = try CreditStore.save(CreditDraft(kind: .card, name: "Thẻ chi mẫu", amount: 0, remindersOn: false),
+                                          editing: nil, in: a)
+            let wallet = try AssetStore.add(name: "Ví tạm", in: a)
+            try AssetStore.setAmount(3_000, id: wallet, in: a)
+            try await first.device.syncNow()
+            try await second.device.syncNow()
+            guard let card = try b.fetch(FetchDescriptor<StoredCredit>()).first(where: { $0.name == "Thẻ chi mẫu" })
+            else { throw SyncError.invalidRecord }
+            try CreditStore.delete(id: id, in: a)
+            try AssetStore.delete(id: wallet, in: a)
+            let source = try asset("Sổ mẫu", in: b)
+            let gone = try asset("Ví tạm", in: b)
+            let choice = CardChoice.credit(card.persistentModelID)
+            let buy = try EntryStore.save(EntryDraft(amount: 943, content: "Mua thử", card: choice),
+                                          editing: nil, accepting: [], in: b)
+            let refund = try EntryStore.save(EntryDraft(direction: .incoming, amount: 112, content: "Hoàn thử", card: choice),
+                                             editing: nil, accepting: [], in: b)
+            let move = CreditMoveDraft(creditID: card.persistentModelID, transfer: .payDebt, amount: 326,
+                                       card: .asset(source.persistentModelID), note: "Trả thử")
+            let payment = try CreditStore.record(move, accepting: [], in: b)
+            let spend = try add(243, "Chi thử", card: gone, in: b)
+            let transfer = EntryDraft(amount: 154, card: .asset(source.persistentModelID), targetCardID: gone.persistentModelID)
+            let transferID = try EntryStore.save(transfer, editing: nil, accepting: [], in: b)
+            let ids = try [buy, refund, payment, spend.persistentModelID, transferID].map { id -> SyncKey in
+                guard let key = try EntryStore.record(id, in: b).syncID else { throw SyncError.invalidRecord }
+                return SyncKey(kind: .notice, id: key)
+            }
+            // Use the actual local deletion path as the reference for every posting field.
+            try PostingSession.stage(.removeCredit(card.reminderID), in: b)
+            spend.card = nil
+            let moved = try EntryStore.record(transferID, in: b)
+            moved.otherCard = nil
+            let expected = try contents(b)
+            b.rollback()
+            try expect(try EntryStore.record(refund, in: b).credit != nil && spend.card != nil && moved.otherCard != nil,
+                       "linked postings restored before sync, \(order)")
+            let leading = deletionFirst ? first : second
+            let following = deletionFirst ? second : first
+            try await leading.device.syncNow()
+            try await following.device.syncNow()
+            try await leading.device.syncNow()
+            for context in [a, b] {
+                let actual = try contents(context)
+                for (key, kind) in zip(ids, ["card spending", "refund", "payment", "asset spending", "transfer target"]) {
+                    try expect(expected[key] != nil && actual[key] == expected[key], "deleted target \(kind), \(order)")
+                }
+            }
+        }
+    }
+
+    private static func checkPartialBackup(in directory: URL) throws {
+        for table in ["ZSTOREDSYNCBASE", "ZSTOREDSYNCSTATE"] {
+            step = "strip snapshot containing only \(table)"
+            let url = directory.appendingPathComponent(table)
+            var db: OpaquePointer?
+            defer { sqlite3_close(db) }
+            guard sqlite3_open(url.path, &db) == SQLITE_OK else { throw BackupError.storage }
+            func execute(_ sql: String) throws {
+                guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw BackupError.storage }
+            }
+            try execute("CREATE TABLE \(table)(id INTEGER PRIMARY KEY); INSERT INTO \(table) VALUES(1)")
+            try BackupArchive.stripSyncCopy(url)
+            try execute("INSERT INTO \(table) VALUES(1)")
+            step = "strip snapshot propagates deletion error"
+            try execute("CREATE TRIGGER stop BEFORE DELETE ON \(table) BEGIN SELECT RAISE(ABORT, 'blocked'); END")
+            do {
+                try BackupArchive.stripSyncCopy(url)
+                try expect(false, "snapshot ignored deletion error")
+            } catch BackupError.storage {}
+        }
     }
 
     private static func asset(_ name: String, in context: ModelContext) throws -> StoredAsset {
@@ -441,7 +688,26 @@ enum SyncCheck {
         try AssetStore.rename("Quỹ dự phòng", id: asset("Vàng", in: context).persistentModelID, in: context)
         let trade = GoldTradeDraft(isBuy: true, kind: .ring, chi: 1, pricePerChi: 1_000, date: Date(), note: "")
         try GoldTradeStore.save(trade, editing: nil, in: context)
-        try expect(try asset("Vàng", in: context).syncKey == "gold-book", "automatic gold card key")
+        let book = try asset("Vàng", in: context)
+        try expect(book.syncKey == "gold-book", "automatic gold card key")
+        guard let old = try GoldTradeStore.trades(in: context).first else { throw SyncError.invalidRecord }
+        try GoldTradeStore.delete(id: old.id, in: context)
+        try AssetStore.rename("Tiền dự trữ", id: book.persistentModelID, in: context)
+        try AssetStore.setAmount(789, id: book.persistentModelID, in: context)
+        try GoldTradeStore.save(trade, editing: nil, in: context)
+        let cards = try context.fetch(FetchDescriptor<StoredAsset>())
+        try expect(!book.usesGoldTrades && book.amount == 789 && cards.filter { $0.syncKey == "gold-book" }.count == 1 &&
+                   cards.contains { $0.usesGoldTrades && $0 !== book }, "repurposed gold book protected without sync")
+        guard let fallback = cards.first(where: { $0.usesGoldTrades }) else { throw SyncError.invalidRecord }
+        let coins = try JSONEncoder().encode([Holding.coin(id: "demo", quantity: 1)])
+        for automatic in [true, false] {
+            fallback.usesGoldTrades = false
+            book.amount = 0
+            book.isAutomatic = automatic
+            book.holdingsData = automatic ? nil : coins
+            try GoldTradeStore.linkCard(in: context)
+            try expect(fallback.usesGoldTrades && !book.usesGoldTrades, "automatic or coin card rejected as gold book")
+        }
     }
 
     @MainActor
@@ -453,6 +719,10 @@ enum SyncCheck {
         var visible: VisibleWrite?
         var cut = false
         var loseCommit = false
+        var failVisible = false
+        var lists = 0
+        var infoReply: String?
+        var beforePush: (@MainActor (SyncRequest) async throws -> Void)?
         var duringPull: (@MainActor () throws -> Void)?
         var afterStage: (@MainActor () async throws -> Void)?
 
@@ -478,6 +748,20 @@ enum SyncCheck {
         }
 
         func send(_ request: any Encodable) async throws -> SheetSync.Reply {
+            if let command = request as? SyncRequest {
+                if command.action == "syncInfo", let infoReply {
+                    return try JSONDecoder().decode(SheetSync.Reply.self, from: Data(infoReply.utf8))
+                }
+                if command.action == "syncPush", let hook = beforePush {
+                    beforePush = nil
+                    try await hook(command)
+                }
+            }
+            if (request as? SheetSync.BackupRequest)?.action == "list" { lists += 1 }
+            if request is VisibleWrite && failVisible {
+                failVisible = false
+                throw SheetSyncError.network
+            }
             let text = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
             guard let output = js.objectForKeyedSubscript("submit")?.call(withArguments: [text])?.toString(),
                   js.exception == nil else { throw SheetSyncError.response }

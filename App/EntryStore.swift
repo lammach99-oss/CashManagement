@@ -1,4 +1,5 @@
 import CashCore
+import CryptoKit
 import Foundation
 import SwiftData
 
@@ -67,7 +68,8 @@ struct PostingSession {
     private let original: Money
     private(set) var result: Money
 
-    init(in context: ModelContext, including record: StoredNotice? = nil, previewing draft: EntryDraft? = nil) throws {
+    init(in context: ModelContext, including record: StoredNotice? = nil, previewing draft: EntryDraft? = nil,
+         removedCredits: [String: Money.Link] = [:]) throws {
         let cards = try context.fetch(FetchDescriptor<StoredAsset>())
         let loans = try context.fetch(FetchDescriptor<StoredCredit>())
         assets = Dictionary(uniqueKeysWithValues: cards.map { ($0.persistentModelID, $0) })
@@ -103,7 +105,15 @@ struct PostingSession {
             }))
             records = Dictionary(uniqueKeysWithValues: notices.map { ($0.persistentModelID, $0) })
         }
-        original = Money(rows: records.values.compactMap(\.postingRow), cards: cards.map(\.postingCard),
+        var rows = records.values.compactMap(\.postingRow)
+        if !removedCredits.isEmpty {
+            for i in rows.indices {
+                guard let id = rows[i].syncID, let link = removedCredits[id] else { continue }
+                rows[i].creditID = link.id
+                rows[i].creditKind = link.kind
+            }
+        }
+        original = Money(rows: rows, cards: cards.map(\.postingCard),
                          creditBalances: credits.mapValues { (typed: $0.typed, date: $0.typedAt) })
         result = original
         if let record { records[record.persistentModelID] = record }
@@ -188,6 +198,21 @@ struct PostingSession {
 
 @MainActor
 enum EntryStore {
+    static func stableID(_ seed: String) -> String {
+        var bytes = Array(SHA256.hash(data: Data(seed.utf8)).prefix(16))
+        bytes[6] = (bytes[6] & 0x0f) | 0x80
+        bytes[8] = (bytes[8] & 0x3f) | 0x80
+        return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+                           bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15])).uuidString
+    }
+
+    static func availableID(_ key: String, in context: ModelContext) throws -> String {
+        let deleted = FetchDescriptor<PendingSheetDeletion>(predicate: #Predicate { $0.syncID == key })
+        let existing = FetchDescriptor<StoredNotice>(predicate: #Predicate { $0.syncID == key })
+        let reused = try context.fetchCount(deleted) > 0 || context.fetchCount(existing) > 0
+        return reused ? UUID().uuidString : key
+    }
+
     static func cards(in context: ModelContext) throws -> [AssetSnapshot] {
         try AssetStore.load(in: context).filter { $0.holdings.isEmpty && !$0.usesGoldTrades }
     }
@@ -240,10 +265,7 @@ enum EntryStore {
         if id != nil {
             value.syncID = row.syncID ?? key
         } else {
-            let deleted = FetchDescriptor<PendingSheetDeletion>(predicate: #Predicate { $0.syncID == key })
-            let existing = FetchDescriptor<StoredNotice>(predicate: #Predicate { $0.syncID == key })
-            let reused = try context.fetchCount(deleted) > 0 || context.fetchCount(existing) > 0
-            value.syncID = reused ? row.syncID : key
+            value.syncID = try availableID(key, in: context)
         }
         value.arrivedAt = row.arrivedAt
         value.balance = row.balance

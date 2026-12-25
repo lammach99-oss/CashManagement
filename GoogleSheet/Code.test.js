@@ -1357,6 +1357,36 @@ test('sorted, deleted, blank or non-text journal cells stop a pull', () => {
   }
 });
 
+test('a missing, legacy or lagging watermark permits the committed header', () => {
+  const { app, post } = setup();
+  const props = app.PropertiesService.getScriptProperties();
+  assert.ok(post(begin(['YQ=='])).ok);
+  const old = props.getProperty('sync:epoch');
+  assert.equal(post(push(1, ['Yg=='])).head, 2);
+  for (const mark of [null, epoch, old]) {
+    if (mark === null) props.deleteProperty('sync:epoch');
+    else props.setProperty('sync:epoch', mark);
+    assert.equal(post(info).sync.head, 2);
+    assert.equal(post(pull()).rows.length, 2);
+  }
+});
+
+for (const [cell, column, value] of [['G1 lowered', 6, 1], ['F1 changed', 5, 3]]) {
+  test('commit watermark catches ' + cell + ' and lets a replacement repair it', () => {
+    const { post, sheet } = setup();
+    assert.ok(post(begin(['YQ=='])).ok);
+    assert.equal(post(push(1, ['Yg=='])).head, 2);
+    sheet('Đồng bộ').rows[0][column] = value;
+    assert.deepEqual(post(info).sync, { epoch, damaged: true });
+    for (const request of [pull(), push(value, ['Yw==']), { sync: { epoch, cursor: value } }]) {
+      assert.equal(post(request).code, 'syncLayout');
+    }
+    const repair = begin(['ZA=='], 'repaired', epoch);
+    assert.ok(post(repair).ok);
+    assert.deepEqual(post({ ...pull(), epoch: 'repaired' }).rows, [[1, repair.id, 'ZA==']]);
+  });
+}
+
 for (const missing of [true, false]) {
   test((missing ? 'missing' : 'damaged') + ' journal blocks sync until replacement or stop', () => {
     const { post, sheet, book } = setup();

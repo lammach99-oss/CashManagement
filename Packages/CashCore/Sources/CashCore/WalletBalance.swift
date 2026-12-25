@@ -10,6 +10,7 @@ public struct WalletBalance {
     public let anchor: Date
     private let total: Int128
     public let updatedAt: Date?
+    public var isNegative: Bool { total < 0 }
     public var amount: Int64 { Int64(clamping: max(0, total)) }
 
     /// A matched posting is already reflected in the bank reading, even if typed later.

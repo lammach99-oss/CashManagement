@@ -176,18 +176,27 @@ enum BackupArchive {
     }
 
     // Only touch the isolated SQLite snapshot. Vacuum removes the freed base pages before encryption.
-    private static func stripSyncCopy(_ url: URL) throws {
+    static func stripSyncCopy(_ url: URL) throws {
         let db = try database(url, flags: SQLITE_OPEN_READWRITE)
         defer { sqlite3_close(db) }
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "SELECT 1 FROM ZSTOREDSYNCBASE LIMIT 1", -1, &statement, nil) == SQLITE_OK
-        else { return }
-        let hasRows = sqlite3_step(statement) == SQLITE_ROW
-        sqlite3_finalize(statement)
-        if hasRows {
-            let sql = "DELETE FROM ZSTOREDSYNCBASE; DELETE FROM ZSTOREDSYNCSTATE; VACUUM;"
-            guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw BackupError.storage }
+        func exists(_ table: String) throws -> Bool {
+            var statement: OpaquePointer?
+            defer { sqlite3_finalize(statement) }
+            let query = "SELECT 1 FROM sqlite_master WHERE name = '\(table)' COLLATE NOCASE"
+            guard sqlite3_prepare_v2(db, query, -1, &statement, nil) == SQLITE_OK else { throw BackupError.storage }
+            switch sqlite3_step(statement) {
+            case SQLITE_ROW: return true
+            case SQLITE_DONE: return false
+            default: throw BackupError.storage
+            }
         }
+        var changed = false
+        for table in ["ZSTOREDSYNCBASE", "ZSTOREDSYNCSTATE"] {
+            guard try exists(table) else { continue }
+            guard sqlite3_exec(db, "DELETE FROM \(table)", nil, nil, nil) == SQLITE_OK else { throw BackupError.storage }
+            if sqlite3_changes(db) > 0 { changed = true }
+        }
+        if changed, sqlite3_exec(db, "VACUUM", nil, nil, nil) != SQLITE_OK { throw BackupError.storage }
     }
 
     static func check(_ url: URL) throws {

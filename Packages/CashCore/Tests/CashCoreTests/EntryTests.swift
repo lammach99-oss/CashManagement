@@ -55,6 +55,8 @@ final class EntryTests: XCTestCase {
         XCTAssertEqual(spent.updatedAt, time(2))
         let withoutIncome = WalletBalance(entries: [debit])
         XCTAssertEqual(withoutIncome.amount, 0)
+        XCTAssertTrue(withoutIncome.isNegative)
+        XCTAssertFalse(WalletBalance(entries: [debit, (time(3), 80_000)]).isNegative)
         XCTAssertEqual(withoutIncome.posting(70_000, .incoming, at: time(1))?.preview, .missing(10_000))
         XCTAssertEqual(WalletBalance(entries: [(time(1), 70_000), debit]).amount, 0)
         XCTAssertEqual(withoutIncome.posting(100_000, .incoming, at: time(1))?.preview, .remaining(20_000))
