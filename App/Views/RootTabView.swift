@@ -41,6 +41,7 @@ struct RootTabView: View {
     @State private var openCurrentMonthReportToken = 0
     @State private var popToRootToken: [AppTab: Int] = [:]
     @State private var isKeyboardVisible = false
+    @State private var recordingOccurrence: RecurringOccurrence?
 
     private var reminders: Reminders { Reminders.shared }
     private var lock: AppLock { AppLock.shared }
@@ -123,6 +124,9 @@ struct RootTabView: View {
         }) { target in
             QuickEntrySheet(target: target)
         }
+        .sheet(item: $recordingOccurrence) { occurrence in
+            RecordOccurrenceSheet(occurrence: occurrence)
+        }
         .alert("Lỗi dữ liệu", isPresented: hasUndoError) {
             Button("Đóng", role: .cancel) {}
         } message: {
@@ -140,6 +144,9 @@ struct RootTabView: View {
             handleReminderRoutes()
         }
         .onChange(of: reminders.openedCredit) { _, _ in
+            handleReminderRoutes()
+        }
+        .onChange(of: reminders.openedRecurring?.id) { _, _ in
             handleReminderRoutes()
         }
         .onChange(of: reminders.openedBudgets) { _, _ in
@@ -174,6 +181,11 @@ struct RootTabView: View {
 
     private func handleReminderRoutes() {
         guard !lock.isLocked else { return }
+        if let occurrence = reminders.openedRecurring {
+            reminders.openedRecurring = nil
+            selectedTab = .transactions
+            recordingOccurrence = occurrence
+        }
         if reminders.openedCredit != nil {
             selectedTab = .credits
         } else if reminders.openedBudgets || reminders.openedReportMonth != nil {

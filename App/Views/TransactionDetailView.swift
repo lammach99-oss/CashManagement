@@ -181,7 +181,7 @@ struct TransactionDetailView: View {
         do {
             try EntryStore.setCategory(categoryID, id: displaySnapshot.id, in: context)
             if categoryID != nil && !displaySnapshot.isManual {
-                pendingCategorySuggestion = try CategoryRuleStore.suggestion(for: displaySnapshot.id, in: context)
+                pendingCategorySuggestion = try? CategoryRuleStore.suggestion(for: displaySnapshot.id, in: context)
             } else {
                 pendingCategorySuggestion = nil
             }

@@ -136,11 +136,7 @@ private struct CategoryRuleRow: View {
     }
 
     private var sourceName: String {
-        switch BankSource(rawValue: rule.source) {
-        case .techcombank: return "Techcombank"
-        case .momo: return "MoMo"
-        case nil: return rule.source == "manual" ? "Nhập tay" : rule.source
-        }
+        BankSource(rawValue: rule.source)?.profile.name ?? rule.source
     }
 
     private var directionText: String {

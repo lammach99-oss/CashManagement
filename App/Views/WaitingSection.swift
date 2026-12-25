@@ -26,9 +26,8 @@ struct WaitingSection: View {
     }
 
     var body: some View {
-        // Read observable signals so List re-evaluates this section even when previously empty.
+        // An empty section has no row to run onAppear, so it follows the refresh signal here.
         let revision = AfterSave.revision
-        let openedReminder = Reminders.shared.openedRecurring
         let activeItems: [RecurringOccurrence]
         let loadError: String?
         if loadedRevision == revision {
@@ -49,7 +48,6 @@ struct WaitingSection: View {
             || errorMessage != nil
             || recordingOccurrence != nil
             || showingWarningsConfirm
-            || openedReminder != nil
 
         if shouldShow {
             Section {
@@ -87,13 +85,7 @@ struct WaitingSection: View {
             .font(AppFont.sectionHeading)
             .foregroundStyle(.primary)
             .textCase(nil)
-            .onLedgerRefresh {
-                reload()
-                consumeOpenedRecurringIfNeeded()
-            }
-            .onChange(of: Reminders.shared.openedRecurring?.id) { _, _ in
-                consumeOpenedRecurringIfNeeded()
-            }
+            .onLedgerRefresh { reload() }
             .sheet(item: $recordingOccurrence) { occurrence in
                 RecordOccurrenceSheet(occurrence: occurrence)
             }
@@ -144,13 +136,6 @@ struct WaitingSection: View {
             for category in incoming { names[category.id] = category.name }
         }
         return names
-    }
-
-    @MainActor
-    private func consumeOpenedRecurringIfNeeded() {
-        guard let opened = Reminders.shared.openedRecurring else { return }
-        Reminders.shared.openedRecurring = nil
-        recordingOccurrence = opened
     }
 
     @MainActor
