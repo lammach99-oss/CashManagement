@@ -97,15 +97,22 @@ struct QuickEntrySheet: View {
         NavigationStack {
             VStack(spacing: 0) {
                 if let currentDraft = draft {
+                    let directionBinding = Binding<Direction>(
+                        get: { currentDraft.direction },
+                        set: { newDirection in
+                            switchDirection(to: newDirection)
+                        }
+                    )
+
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 8) {
-                            WalletSegmentedControl(
-                                options: [Direction.outgoing, Direction.incoming],
-                                selection: currentDraft.direction,
-                                title: Self.directionTitle
-                            ) { newDirection in
-                                switchDirection(to: newDirection)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Picker("Loại giao dịch", selection: directionBinding) {
+                                Text("Chi").tag(Direction.outgoing)
+                                Text("Thu").tag(Direction.incoming)
                             }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .padding(.top, 4)
 
                             QuickEntryAmountHeader(
                                 direction: currentDraft.direction,
@@ -113,14 +120,23 @@ struct QuickEntrySheet: View {
                             ) {
                                 isContentFocused = false
                             }
+                            .padding(.vertical, 12)
 
                             contentInputRow
+
+                            Rectangle()
+                                .fill(LedgerColors.separator)
+                                .frame(height: 0.5)
 
                             if let reviewSnapshot {
                                 CollapsibleRawNoticeRow(
                                     snapshot: reviewSnapshot,
                                     isExpanded: $showRawNotice
                                 )
+
+                                Rectangle()
+                                    .fill(LedgerColors.separator)
+                                    .frame(height: 0.5)
                             }
 
                             QuickEntryCategoryGrid(
@@ -140,6 +156,11 @@ struct QuickEntrySheet: View {
                                     pendingCategoryDeletion = category
                                 }
                             )
+                            .padding(.vertical, 12)
+
+                            Rectangle()
+                                .fill(LedgerColors.separator)
+                                .frame(height: 0.5)
 
                             WalletNotesStrip(
                                 title: currentDraft.direction == .outgoing ? "Trả bằng" : "Nhận vào",
@@ -152,17 +173,22 @@ struct QuickEntrySheet: View {
                                     draft?.card = choice
                                 }
                             )
+                            .padding(.vertical, 2)
+
+                            Rectangle()
+                                .fill(LedgerColors.separator)
+                                .frame(height: 0.5)
 
                             dateRow
+                                .padding(.vertical, 2)
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 6)
+                        .padding(.horizontal, 20)
                         .padding(.bottom, 8)
                     }
                     .scrollBounceBehavior(.basedOnSize)
                     .scrollDismissesKeyboard(.interactively)
 
-                    VStack(spacing: 8) {
+                    VStack(spacing: 10) {
                         if !isContentFocused {
                             CalculatorKeypad(
                                 keyHeight: dynamicTypeSize.isAccessibilitySize ? 52 : 44,
@@ -176,9 +202,9 @@ struct QuickEntrySheet: View {
 
                         saveButton
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 20)
                     .padding(.top, 6)
-                    .padding(.bottom, 10)
+                    .padding(.bottom, 12)
                 } else {
                     Spacer()
                 }
@@ -280,24 +306,20 @@ struct QuickEntrySheet: View {
                 Button {
                     draft?.content = ""
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
+                    Image(systemName: "xmark.circle")
+                        .symbolVariant(.none)
                         .font(AppFont.body)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LedgerColors.secondaryText)
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(.vertical, -6)
-                .padding(.trailing, -6)
+                .padding(.vertical, -8)
+                .padding(.trailing, -10)
                 .accessibilityLabel("Xóa nội dung")
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-        )
+        .frame(minHeight: 44)
     }
 
     private var dateRow: some View {
@@ -306,8 +328,8 @@ struct QuickEntrySheet: View {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Ngày")
-                        .font(AppFont.labelStrong)
-                        .foregroundStyle(.secondary)
+                        .font(AppFont.body)
+                        .foregroundStyle(LedgerColors.secondaryText)
                     DatePicker(
                         "Ngày",
                         selection: dateBinding,
@@ -317,11 +339,13 @@ struct QuickEntrySheet: View {
                     .datePickerStyle(.compact)
                     .labelsHidden()
                 }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(.vertical, 4)
             } else {
                 HStack(spacing: 8) {
                     Text("Ngày")
-                        .font(AppFont.labelStrong)
-                        .foregroundStyle(.secondary)
+                        .font(AppFont.body)
+                        .foregroundStyle(LedgerColors.secondaryText)
                     Spacer(minLength: 8)
                     DatePicker(
                         "Ngày",
@@ -332,14 +356,9 @@ struct QuickEntrySheet: View {
                     .datePickerStyle(.compact)
                     .labelsHidden()
                 }
+                .frame(minHeight: 44)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 5)
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-        )
     }
 
     private var saveButton: some View {
@@ -349,10 +368,10 @@ struct QuickEntrySheet: View {
             Text("Lưu")
                 .font(AppFont.strong)
                 .foregroundStyle(LedgerColors.onAccent)
-                .frame(maxWidth: .infinity, minHeight: 48, maxHeight: 48)
+                .frame(maxWidth: .infinity, minHeight: 50, maxHeight: 50)
                 .background(
-                    canSave ? LedgerColors.action : LedgerColors.action.opacity(0.45),
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    canSave ? LedgerColors.action : LedgerColors.action.opacity(0.4),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                 )
         }
         .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
@@ -590,13 +609,6 @@ struct QuickEntrySheet: View {
             errorMessage = error.localizedDescription
         }
     }
-
-    private static func directionTitle(for direction: Direction) -> String {
-        switch direction {
-        case .outgoing: return "Chi"
-        case .incoming: return "Thu"
-        }
-    }
 }
 
 private struct QuickEntryAmountHeader: View {
@@ -621,19 +633,19 @@ private struct QuickEntryAmountHeader: View {
             return "\u{2013}"
         }
         if let value = expression.value, value > 0 {
-            return LedgerFormat.signedAmount(value, direction: direction, masked: false)
+            return LedgerFormat.unsignedAmount(value)
         }
         return LedgerFormat.unsignedAmount(0)
     }
 
     private var heroColor: Color {
         if expression.problem != nil {
-            return Color.secondary
+            return LedgerColors.secondaryText
         }
         if let value = expression.value, value > 0 {
             return direction == .incoming ? LedgerColors.moneyIn : LedgerColors.moneyOut
         }
-        return Color.secondary.opacity(0.6)
+        return LedgerColors.secondaryText.opacity(0.6)
     }
 
     private var accessibilityValueText: String {
@@ -661,17 +673,17 @@ private struct QuickEntryAmountHeader: View {
 
     var body: some View {
         Button(action: onTap) {
-            VStack(spacing: 2) {
+            VStack(spacing: 4) {
                 if let problemMessage {
                     Text(verbatim: problemMessage)
-                        .font(AppFont.caption)
-                        .foregroundStyle(LedgerColors.attention)
+                        .font(AppFont.label)
+                        .foregroundStyle(LedgerColors.moneyOut)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                         .minimumScaleFactor(0.85)
                         .multilineTextAlignment(.center)
                 } else if expression.isCalculation {
                     Text(verbatim: expression.text(LedgerFormat.plainAmount))
-                        .font(AppFont.caption)
+                        .font(AppFont.label)
                         .monospacedDigit()
                         .foregroundStyle(LedgerColors.expressionText)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
@@ -680,14 +692,13 @@ private struct QuickEntryAmountHeader: View {
                         .multilineTextAlignment(.center)
                 }
 
-                AmountText(value: displayValue)
+                AmountText(value: displayValue, smallerCurrency: true)
                     .font(AppFont.hero)
                     .foregroundStyle(heroColor)
                     .contentTransition(reduceMotion ? .identity : .numericText())
                     .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: displayValue)
             }
             .frame(maxWidth: .infinity, alignment: .center)
-            .padding(.vertical, 2)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -699,8 +710,8 @@ private struct QuickEntryAmountHeader: View {
 
 private struct QuickEntryCategoryGrid: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @ScaledMetric(relativeTo: .body) private var scaledIcon: CGFloat = 36
-    private var iconSize: CGFloat { min(scaledIcon, 48) }
+    @ScaledMetric(relativeTo: .body) private var scaledIcon: CGFloat = 32
+    private var iconSize: CGFloat { min(scaledIcon, 44) }
 
     let categories: [SpendingCategory]
     let selectedID: String?
@@ -711,11 +722,14 @@ private struct QuickEntryCategoryGrid: View {
 
     private var columns: [GridItem] {
         let count = dynamicTypeSize.isAccessibilitySize ? 2 : 6
-        return Array(repeating: GridItem(.flexible(), spacing: dynamicTypeSize.isAccessibilitySize ? 8 : 4), count: count)
+        return Array(
+            repeating: GridItem(.flexible(), spacing: dynamicTypeSize.isAccessibilitySize ? 12 : 4),
+            count: count
+        )
     }
 
     var body: some View {
-        LazyVGrid(columns: columns, alignment: .center, spacing: 8) {
+        LazyVGrid(columns: columns, alignment: .center, spacing: 10) {
             ForEach(categories) { category in
                 let isSelected = selectedID == category.id
                 let isCustom = !builtInIDs.contains(category.id)
@@ -748,16 +762,9 @@ private struct QuickEntryCategoryGrid: View {
                 size: iconSize,
                 isSelected: isSelected,
                 captionFont: isSelected ? AppFont.captionStrong : AppFont.caption,
-                captionColor: .primary
+                captionColor: isSelected ? LedgerColors.accent : LedgerColors.secondaryText
             )
-            .frame(maxWidth: .infinity, alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .center)
-            .padding(dynamicTypeSize.isAccessibilitySize ? 6 : 0)
-            .background {
-                if dynamicTypeSize.isAccessibilitySize {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(LedgerColors.surface)
-                }
-            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .center)
             .contentShape(Rectangle())
         }
         .buttonStyle(TactilePressStyle(pressedScale: 0.96, pressedOpacity: 0.9))
@@ -773,25 +780,20 @@ private struct QuickEntryCategoryGrid: View {
                         addIconBadge
                         Text("Thêm")
                             .font(AppFont.caption)
-                            .foregroundStyle(LedgerColors.accent)
+                            .foregroundStyle(LedgerColors.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(6)
-                    .background(
-                        LedgerColors.surface,
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    )
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 } else {
                     VStack(spacing: 4) {
                         addIconBadge
                         Text("Thêm")
                             .font(AppFont.caption)
-                            .foregroundStyle(LedgerColors.accent)
+                            .foregroundStyle(LedgerColors.secondaryText)
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
                     }
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, minHeight: 44)
                 }
             }
             .contentShape(Rectangle())
@@ -801,7 +803,7 @@ private struct QuickEntryCategoryGrid: View {
     }
 
     private var addIconBadge: some View {
-        IconTile(symbol: "plus", size: iconSize, tint: LedgerColors.accent)
+        IconTile(symbol: "plus", size: iconSize, tint: LedgerColors.secondaryText)
     }
 }
 
@@ -818,11 +820,11 @@ private struct CollapsibleRawNoticeRow: View {
         let parts = [snapshot.title, snapshot.subtitle, snapshot.body]
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: ", ")
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Button {
                 if reduceMotion {
                     isExpanded.toggle()
@@ -834,28 +836,31 @@ private struct CollapsibleRawNoticeRow: View {
             } label: {
                 HStack(alignment: .center, spacing: 8) {
                     Image(systemName: "envelope.open")
+                        .symbolVariant(.none)
                         .font(AppFont.label)
                         .foregroundStyle(LedgerColors.attention)
                         .accessibilityHidden(true)
 
-                    VStack(alignment: .leading, spacing: 1) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text("Thông báo gốc")
-                            .font(AppFont.labelStrong)
+                            .font(AppFont.rowTitle)
                             .foregroundStyle(.primary)
                         if !isExpanded, !previewText.isEmpty {
                             Text(verbatim: previewText)
                                 .font(AppFont.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(LedgerColors.secondaryText)
                                 .lineLimit(1)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                     Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                        .symbolVariant(.none)
                         .font(AppFont.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LedgerColors.secondaryText)
                         .accessibilityHidden(true)
                 }
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -864,14 +869,14 @@ private struct CollapsibleRawNoticeRow: View {
             .accessibilityHint(isExpanded ? "Chạm để thu gọn" : "Chạm để xem chi tiết")
 
             if isExpanded {
-                Divider()
                 if LedgerFormat.hidesAmounts {
                     Text(LedgerFormat.hiddenRawNoticeText)
                         .font(AppFont.label)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LedgerColors.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
+                        .padding(.bottom, 6)
                 } else {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 6) {
                         if !snapshot.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             rawField(label: "Tiêu đề", value: snapshot.title)
                         }
@@ -882,22 +887,17 @@ private struct CollapsibleRawNoticeRow: View {
                             rawField(label: "Nội dung", value: snapshot.body)
                         }
                     }
+                    .padding(.bottom, 8)
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-        )
     }
 
     private func rawField(label: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label)
                 .font(AppFont.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(LedgerColors.secondaryText)
             Text(verbatim: value)
                 .font(AppFont.label)
                 .foregroundStyle(.primary)

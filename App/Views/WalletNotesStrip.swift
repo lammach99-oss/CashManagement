@@ -2,17 +2,16 @@ import CashCore
 import SwiftData
 import SwiftUI
 
-/// Reusable horizontal (or accessibility-stacked) strip of coloured wallet notes,
-/// optional credit cards, and "Chỉ ghi lại". Used in QuickEntrySheet, CreditFormSheet, and CreditPaySheet.
+/// Plain row with a native menu listing wallets, optional credit cards, and "Chỉ ghi lại",
+/// showing what is left and any warnings directly below.
+/// Used in QuickEntrySheet, CreditFormSheet, and CreditPaySheet.
 struct WalletNotesStrip: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let title: String
     let cards: [AssetSnapshot]
     let creditCards: [CreditSnapshot]
     let selectedCard: CardChoice
-    /// Shown on the chosen note only.
     let preview: WalletPreview?
     let onSelect: (CardChoice) -> Void
 
@@ -32,343 +31,205 @@ struct WalletNotesStrip: View {
         self.onSelect = onSelect
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(verbatim: title)
-                .font(AppFont.labelStrong)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 2)
+    private var selectedAsset: AssetSnapshot? {
+        guard case .asset(let id) = selectedCard else { return nil }
+        return cards.first { $0.id == id }
+    }
 
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 10) {
-                    notesContent(fullWidth: true)
-                }
+    private var selectedCredit: CreditSnapshot? {
+        guard case .credit(let id) = selectedCard else { return nil }
+        return creditCards.first { $0.id == id }
+    }
+
+    private var selectedValueText: String {
+        switch selectedCard {
+        case .asset:
+            guard let card = selectedAsset else { return "Chỉ ghi lại" }
+            if case .remaining(let remaining) = preview {
+                return "\(card.name), còn \(LedgerFormat.displayPlainAmount(remaining))"
+            }
+            if card.updatedAt != nil {
+                return "\(card.name), còn \(LedgerFormat.displayPlainAmount(card.amount))"
+            }
+            return "\(card.name), chưa nhập"
+
+        case .credit:
+            guard let credit = selectedCredit else { return "Chỉ ghi lại" }
+            let owed: Int64
+            if case .owed(let projected) = preview {
+                owed = projected
             } else {
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 10) {
-                            notesContent(fullWidth: false)
-                        }
-                        .padding(.top, 8)
-                        .padding(.bottom, 10)
-                        .padding(.horizontal, 2)
-                    }
-                    .scrollClipDisabled()
-                    .onAppear {
-                        Task { @MainActor in
-                            proxy.scrollTo(selectedCard, anchor: .center)
-                        }
-                    }
-                    .onChange(of: cards) { _, _ in
-                        proxy.scrollTo(selectedCard, anchor: .center)
-                    }
-                    .onChange(of: creditCards) { _, _ in
-                        proxy.scrollTo(selectedCard, anchor: .center)
-                    }
-                    .onChange(of: selectedCard) { _, newChoice in
-                        if reduceMotion {
-                            proxy.scrollTo(newChoice, anchor: .center)
-                        } else {
-                            withAnimation(.easeInOut(duration: 0.25)) {
-                                proxy.scrollTo(newChoice, anchor: .center)
+                owed = credit.status.owed
+            }
+            if owed < 0 {
+                return "\(credit.name), dư có \(CreditFormat.plainMagnitude(owed))"
+            }
+            return "\(credit.name), nợ \(LedgerFormat.displayPlainAmount(owed))"
+
+        case .none:
+            return "Chỉ ghi lại"
+        }
+    }
+
+    private var warningText: String? {
+        if case .missing(let missing) = preview {
+            return "Thiếu \(LedgerFormat.displayAmount(missing))"
+        }
+        if let credit = selectedCredit, let limit = credit.limit, limit > 0 {
+            let owed: Int64
+            if case .owed(let projected) = preview {
+                owed = projected
+            } else {
+                owed = credit.status.owed
+            }
+            if owed > limit {
+                return "Vượt hạn mức \(LedgerFormat.displayAmount(owed - limit))"
+            }
+        }
+        return nil
+    }
+
+    private var voiceOverValue: String {
+        var parts = [selectedValueText]
+        if let warningText {
+            parts.append(warningText)
+        }
+        return LedgerFormat.spoken(parts.joined(separator: ", "))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Menu {
+                if !cards.isEmpty {
+                    Section("Ví") {
+                        ForEach(cards) { card in
+                            let choice = CardChoice.asset(card.id)
+                            Button {
+                                onSelect(choice)
+                            } label: {
+                                Text(verbatim: card.name)
+                                Text(verbatim: walletMenuSubtitle(card))
+                                if selectedCard == choice {
+                                    Image(systemName: "checkmark")
+                                }
                             }
                         }
                     }
                 }
+
+                if !creditCards.isEmpty {
+                    Section("Thẻ tín dụng") {
+                        ForEach(creditCards) { credit in
+                            let choice = CardChoice.credit(credit.id)
+                            Button {
+                                onSelect(choice)
+                            } label: {
+                                Text(verbatim: credit.name)
+                                Text(verbatim: creditMenuSubtitle(credit))
+                                if selectedCard == choice {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Section {
+                    Button {
+                        onSelect(.none)
+                    } label: {
+                        Text("Chỉ ghi lại")
+                        Text("Ví giữ nguyên")
+                        if selectedCard == .none {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+            } label: {
+                rowLabel
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(title)
+            .accessibilityValue(voiceOverValue)
+
+            if let warningText {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "exclamationmark.circle")
+                        .symbolVariant(.none)
+                        .accessibilityHidden(true)
+                    Text(verbatim: warningText)
+                        .monospacedDigit()
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(AppFont.label)
+                .foregroundStyle(LedgerColors.moneyOut)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(LedgerFormat.spoken(warningText))
             }
         }
     }
 
     @ViewBuilder
-    private func notesContent(fullWidth: Bool) -> some View {
-        ForEach(cards) { card in
-            let choice = CardChoice.asset(card.id)
-            let isSelected = selectedCard == choice
-            WalletNoteItemButton(
-                name: card.name,
-                colorIndex: card.colorIndex,
-                leadingSymbol: nil,
-                defaultBottomText: card.updatedAt != nil ? LedgerFormat.displayAmount(card.amount) : "Chưa nhập",
-                isSelected: isSelected,
-                preview: isSelected ? preview : nil,
-                fullWidth: fullWidth
-            ) {
-                onSelect(choice)
-            }
-            .id(choice)
-        }
-
-        ForEach(creditCards) { credit in
-            let choice = CardChoice.credit(credit.id)
-            let isSelected = selectedCard == choice
-            let currentText = credit.status.owed < 0
-                ? "Dư có \(CreditFormat.magnitude(credit.status.owed))"
-                : "Nợ \(LedgerFormat.displayAmount(credit.status.owed))"
-            WalletNoteItemButton(
-                name: credit.name,
-                colorIndex: credit.colorIndex,
-                leadingSymbol: "creditcard",
-                defaultBottomText: currentText,
-                isSelected: isSelected,
-                preview: isSelected ? preview : nil,
-                fullWidth: fullWidth
-            ) {
-                onSelect(choice)
-            }
-            .id(choice)
-        }
-
-        let isNoneSelected = selectedCard == .none
-        RecordOnlyNoteItemButton(
-            isSelected: isNoneSelected,
-            fullWidth: fullWidth
-        ) {
-            onSelect(.none)
-        }
-        .id(CardChoice.none)
-    }
-}
-
-private struct WalletNoteItemButton: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    let name: String
-    let colorIndex: Int
-    let leadingSymbol: String?
-    let defaultBottomText: String
-    let isSelected: Bool
-    let preview: WalletPreview?
-    let fullWidth: Bool
-    let action: () -> Void
-
-    private var voiceOverLabel: String {
-        let prefix = leadingSymbol != nil ? "Thẻ tín dụng \(name)" : name
-        let raw: String
-        switch preview {
-        case .remaining(let remaining):
-            raw = "\(prefix), còn \(LedgerFormat.displayAmount(remaining))."
-        case .missing(let missing):
-            raw = "\(prefix), thiếu \(LedgerFormat.displayAmount(missing))."
-        case .owed(let owed):
-            if owed < 0 {
-                raw = "\(prefix), dư có \(CreditFormat.magnitude(owed))."
-            } else {
-                raw = "\(prefix), nợ \(LedgerFormat.displayAmount(owed))."
-            }
-        case nil:
-            raw = "\(prefix), \(defaultBottomText)."
-        }
-        return LedgerFormat.spoken(raw)
-    }
-
-    var body: some View {
-        Button(action: action) {
+    private var rowLabel: some View {
+        if dynamicTypeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .center, spacing: 4) {
-                    if let leadingSymbol {
-                        Image(systemName: leadingSymbol)
-                            .font(AppFont.caption)
-                            .foregroundStyle(LedgerColors.onNote)
-                            .accessibilityHidden(true)
-                    }
+                Text(verbatim: title)
+                    .font(AppFont.body)
+                    .foregroundStyle(LedgerColors.secondaryText)
 
-                    Text(verbatim: name)
-                        .font(AppFont.labelStrong)
-                        .foregroundStyle(LedgerColors.onNote)
-                        .lineLimit(fullWidth ? nil : 1)
-                        .minimumScaleFactor(0.85)
-                        .fixedSize(horizontal: false, vertical: fullWidth)
-
-                    Spacer(minLength: 4)
-
-                    if isSelected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(AppFont.caption)
-                            .foregroundStyle(LedgerColors.onNote)
-                            .accessibilityHidden(true)
-                    }
-                }
-
-                Spacer(minLength: 0)
-
-                bottomLine
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 9)
-            .frame(
-                width: fullWidth ? nil : 136,
-                height: fullWidth ? nil : 64,
-                alignment: .leading
-            )
-            .frame(
-                maxWidth: fullWidth ? .infinity : nil,
-                minHeight: 64,
-                alignment: .leading
-            )
-            .background {
-                ZStack {
-                    LedgerColors.note(colorIndex)
-                    GuillochePattern(colorIndex: colorIndex)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(verbatim: selectedValueText)
+                        .font(AppFont.rowTitle)
+                        .monospacedDigit()
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: "chevron.down")
+                        .symbolVariant(.none)
+                        .font(AppFont.caption)
+                        .foregroundStyle(LedgerColors.secondaryText)
+                        .accessibilityHidden(true)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(LedgerColors.onNote.opacity(0.9), lineWidth: 1.5)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(verbatim: title)
+                    .font(AppFont.body)
+                    .foregroundStyle(LedgerColors.secondaryText)
+                    .fixedSize(horizontal: true, vertical: false)
+
+                Spacer(minLength: 8)
+
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(verbatim: selectedValueText)
+                        .font(AppFont.rowTitle)
+                        .monospacedDigit()
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Image(systemName: "chevron.down")
+                        .symbolVariant(.none)
+                        .font(AppFont.caption)
+                        .foregroundStyle(LedgerColors.secondaryText)
+                        .accessibilityHidden(true)
                 }
             }
-            .shadow(
-                color: isSelected ? LedgerColors.noteShadow : .clear,
-                radius: isSelected ? 8 : 0,
-                x: 0,
-                y: isSelected ? 6 : 0
-            )
-            .offset(y: (isSelected && !fullWidth && !reduceMotion) ? -6 : 0)
-            .animation(
-                reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.25),
-                value: isSelected
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }
-        .buttonStyle(TactilePressStyle(pressedScale: 0.97, pressedOpacity: 0.92))
-        .accessibilityLabel(voiceOverLabel)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    @ViewBuilder
-    private var bottomLine: some View {
-        switch preview {
-        case .remaining(let remaining):
-            let text = "Còn \(LedgerFormat.displayAmount(remaining))"
-            Text(verbatim: text)
-                .font(AppFont.captionStrong)
-                .monospacedDigit()
-                .foregroundStyle(LedgerColors.onNote)
-                .lineLimit(fullWidth ? nil : 1)
-                .minimumScaleFactor(0.75)
-                .fixedSize(horizontal: false, vertical: fullWidth)
-                .contentTransition(reduceMotion ? .identity : .numericText())
-                .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: text)
-
-        case .missing(let missing):
-            let text = "Thiếu \(LedgerFormat.displayAmount(missing))"
-            HStack(spacing: 4) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(AppFont.axis)
-                    .accessibilityHidden(true)
-                Text(verbatim: text)
-                    .font(AppFont.captionStrong)
-                    .monospacedDigit()
-                    .lineLimit(fullWidth ? nil : 1)
-                    .minimumScaleFactor(0.75)
-                    .fixedSize(horizontal: false, vertical: fullWidth)
-                    .contentTransition(reduceMotion ? .identity : .numericText())
-                    .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: text)
-            }
-            .foregroundStyle(LedgerColors.onNote)
-
-        case .owed(let owed):
-            let text = owed < 0
-                ? "Dư có \(CreditFormat.magnitude(owed))"
-                : "Nợ \(LedgerFormat.displayAmount(owed))"
-            Text(verbatim: text)
-                .font(AppFont.captionStrong)
-                .monospacedDigit()
-                .foregroundStyle(LedgerColors.onNote)
-                .lineLimit(fullWidth ? nil : 1)
-                .minimumScaleFactor(0.75)
-                .fixedSize(horizontal: false, vertical: fullWidth)
-                .contentTransition(reduceMotion ? .identity : .numericText())
-                .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: text)
-
-        case nil:
-            Text(verbatim: defaultBottomText)
-                .font(AppFont.caption)
-                .monospacedDigit()
-                .foregroundStyle(LedgerColors.onNote)
-                .lineLimit(fullWidth ? nil : 1)
-                .minimumScaleFactor(0.8)
-                .fixedSize(horizontal: false, vertical: fullWidth)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
         }
     }
-}
 
-private struct RecordOnlyNoteItemButton: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private func walletMenuSubtitle(_ card: AssetSnapshot) -> String {
+        guard card.updatedAt != nil else { return "Chưa nhập" }
+        return "Còn \(LedgerFormat.displayPlainAmount(card.amount))"
+    }
 
-    let isSelected: Bool
-    let fullWidth: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .center, spacing: 4) {
-                    Text("Chỉ ghi lại")
-                        .font(AppFont.labelStrong)
-                        .foregroundStyle(isSelected ? LedgerColors.accent : .primary)
-                        .lineLimit(fullWidth ? nil : 1)
-                        .minimumScaleFactor(0.85)
-                        .fixedSize(horizontal: false, vertical: fullWidth)
-
-                    Spacer(minLength: 4)
-
-                    if isSelected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(AppFont.caption)
-                            .foregroundStyle(LedgerColors.accent)
-                            .accessibilityHidden(true)
-                    }
-                }
-
-                Spacer(minLength: 0)
-
-                Text("Ví giữ nguyên")
-                    .font(AppFont.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(fullWidth ? nil : 1)
-                    .minimumScaleFactor(0.8)
-                    .fixedSize(horizontal: false, vertical: fullWidth)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 9)
-            .frame(
-                width: fullWidth ? nil : 136,
-                height: fullWidth ? nil : 64,
-                alignment: .leading
-            )
-            .frame(
-                maxWidth: fullWidth ? .infinity : nil,
-                minHeight: 64,
-                alignment: .leading
-            )
-            .background(
-                LedgerColors.surface,
-                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(
-                        isSelected ? LedgerColors.accent : Color.primary.opacity(0.18),
-                        style: StrokeStyle(lineWidth: isSelected ? 1.5 : 1, dash: [5, 4])
-                    )
-            }
-            .shadow(
-                color: isSelected ? LedgerColors.noteShadow : .clear,
-                radius: isSelected ? 8 : 0,
-                x: 0,
-                y: isSelected ? 6 : 0
-            )
-            .offset(y: (isSelected && !fullWidth && !reduceMotion) ? -6 : 0)
-            .animation(
-                reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.25),
-                value: isSelected
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    private func creditMenuSubtitle(_ credit: CreditSnapshot) -> String {
+        if credit.status.owed < 0 {
+            return "Dư có \(CreditFormat.plainMagnitude(credit.status.owed))"
         }
-        .buttonStyle(TactilePressStyle(pressedScale: 0.97, pressedOpacity: 0.92))
-        .accessibilityLabel("Chỉ ghi lại, ví giữ nguyên.")
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        return "Nợ \(LedgerFormat.displayPlainAmount(credit.status.owed))"
     }
 }

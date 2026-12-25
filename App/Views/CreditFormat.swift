@@ -81,7 +81,7 @@ enum CreditFormat {
     static func transferCaption(for snapshot: NoticeSnapshot) -> String? {
         guard let transfer = snapshot.transfer else { return nil }
         if let creditName = snapshot.creditName, !creditName.isEmpty {
-            return "\(transfer.rawValue) · \(creditName)"
+            return "\(transfer.rawValue), \(creditName)"
         }
         return transfer.rawValue
     }
@@ -110,13 +110,14 @@ enum CreditFormat {
             return "Lúc \(timeText)"
         }
         let daysText = ordered.map { $0 == 0 ? "đúng ngày" : "trước \($0) ngày" }.joined(separator: ", ")
-        return "\(daysText.prefix(1).uppercased())\(daysText.dropFirst()) · \(timeText)"
+        return "\(daysText.prefix(1).uppercased())\(daysText.dropFirst()), \(timeText)"
     }
 
     struct StateDisplay: Equatable {
         let text: String
         let spoken: String
         let isUrgent: Bool
+        let isOverdue: Bool
         let symbol: String?
     }
 
@@ -124,7 +125,13 @@ enum CreditFormat {
         let isLent = credit.kind == .lent
         if credit.isDone {
             let doneText = isLent ? "Đã thu hết" : "Đã trả hết"
-            return StateDisplay(text: doneText, spoken: doneText, isUrgent: false, symbol: "checkmark.circle.fill")
+            return StateDisplay(
+                text: doneText,
+                spoken: doneText,
+                isUrgent: false,
+                isOverdue: false,
+                symbol: "checkmark.circle"
+            )
         }
 
         let duePrefix = isLent ? "Hẹn" : "Hạn"
@@ -133,35 +140,50 @@ enum CreditFormat {
             if daysLeft < 0 {
                 let overdue = -daysLeft
                 let text = isLent ? "Quá hẹn \(overdue) ngày" : "Quá hạn \(overdue) ngày"
-                return StateDisplay(text: text, spoken: text, isUrgent: true, symbol: "exclamationmark.triangle.fill")
+                return StateDisplay(
+                    text: text,
+                    spoken: text,
+                    isUrgent: true,
+                    isOverdue: true,
+                    symbol: "exclamationmark.circle"
+                )
             }
             if let due = credit.status.due {
                 let dateShort = LedgerFormat.dayMonth(due, calendar: calendar)
                 let dateSpoken = LedgerFormat.shortDate(due, calendar: calendar)
                 if daysLeft == 0 {
                     return StateDisplay(
-                        text: "\(duePrefix) \(dateShort) · hôm nay",
+                        text: "\(duePrefix) \(dateShort), hôm nay",
                         spoken: "\(duePrefix) \(dateSpoken), hôm nay",
                         isUrgent: true,
-                        symbol: "exclamationmark.circle.fill"
+                        isOverdue: false,
+                        symbol: nil
                     )
                 }
                 if daysLeft == 1 {
                     return StateDisplay(
-                        text: "\(duePrefix) \(dateShort) · ngày mai",
+                        text: "\(duePrefix) \(dateShort), ngày mai",
                         spoken: "\(duePrefix) \(dateSpoken), ngày mai",
                         isUrgent: false,
+                        isOverdue: false,
                         symbol: nil
                     )
                 }
                 return StateDisplay(
-                    text: "\(duePrefix) \(dateShort) · còn \(daysLeft) ngày",
+                    text: "\(duePrefix) \(dateShort), còn \(daysLeft) ngày",
                     spoken: "\(duePrefix) \(dateSpoken), còn \(daysLeft) ngày",
                     isUrgent: false,
+                    isOverdue: false,
                     symbol: nil
                 )
             }
-            return StateDisplay(text: "Không hẹn ngày", spoken: "Không hẹn ngày", isUrgent: false, symbol: nil)
+            return StateDisplay(
+                text: "Không hẹn ngày",
+                spoken: "Không hẹn ngày",
+                isUrgent: false,
+                isOverdue: false,
+                symbol: nil
+            )
 
         case .nothingDue(let daysLeft):
             if let due = credit.status.due {
@@ -172,25 +194,34 @@ enum CreditFormat {
                         text: "Kỳ này chưa phát sinh",
                         spoken: "Kỳ này chưa phát sinh",
                         isUrgent: false,
+                        isOverdue: false,
                         symbol: nil
                     )
                 }
                 if daysLeft == 0 {
                     return StateDisplay(
-                        text: "\(duePrefix) \(dateShort) · hôm nay",
+                        text: "\(duePrefix) \(dateShort), hôm nay",
                         spoken: "\(duePrefix) \(dateSpoken), hôm nay",
                         isUrgent: false,
+                        isOverdue: false,
                         symbol: nil
                     )
                 }
                 return StateDisplay(
-                    text: "\(duePrefix) \(dateShort) · còn \(daysLeft) ngày",
+                    text: "\(duePrefix) \(dateShort), còn \(daysLeft) ngày",
                     spoken: "\(duePrefix) \(dateSpoken), còn \(daysLeft) ngày",
                     isUrgent: false,
+                    isOverdue: false,
                     symbol: nil
                 )
             }
-            return StateDisplay(text: "Không hẹn ngày", spoken: "Không hẹn ngày", isUrgent: false, symbol: nil)
+            return StateDisplay(
+                text: "Không hẹn ngày",
+                spoken: "Không hẹn ngày",
+                isUrgent: false,
+                isOverdue: false,
+                symbol: nil
+            )
 
         case .settled:
             let base = isLent ? "Đã thu kỳ này" : "Đã trả kỳ này"
@@ -198,13 +229,20 @@ enum CreditFormat {
                 let nextShort = LedgerFormat.dayMonth(nextDue, calendar: calendar)
                 let nextSpoken = LedgerFormat.shortDate(nextDue, calendar: calendar)
                 return StateDisplay(
-                    text: "\(base) · kỳ tới \(nextShort)",
+                    text: "\(base), kỳ tới \(nextShort)",
                     spoken: "\(base), kỳ tới \(nextSpoken)",
                     isUrgent: false,
-                    symbol: "checkmark.circle.fill"
+                    isOverdue: false,
+                    symbol: "checkmark.circle"
                 )
             }
-            return StateDisplay(text: base, spoken: base, isUrgent: false, symbol: "checkmark.circle.fill")
+            return StateDisplay(
+                text: base,
+                spoken: base,
+                isUrgent: false,
+                isOverdue: false,
+                symbol: "checkmark.circle"
+            )
 
         case .notYet:
             if let nextDue = credit.status.nextDue {
@@ -214,13 +252,26 @@ enum CreditFormat {
                     text: "Kỳ tới \(nextShort)",
                     spoken: "Kỳ tới \(nextSpoken)",
                     isUrgent: false,
+                    isOverdue: false,
                     symbol: nil
                 )
             }
-            return StateDisplay(text: "Chưa đến kỳ", spoken: "Chưa đến kỳ", isUrgent: false, symbol: nil)
+            return StateDisplay(
+                text: "Chưa đến kỳ",
+                spoken: "Chưa đến kỳ",
+                isUrgent: false,
+                isOverdue: false,
+                symbol: nil
+            )
 
         case .open:
-            return StateDisplay(text: "Không hẹn ngày", spoken: "Không hẹn ngày", isUrgent: false, symbol: nil)
+            return StateDisplay(
+                text: "Không hẹn ngày",
+                spoken: "Không hẹn ngày",
+                isUrgent: false,
+                isOverdue: false,
+                symbol: nil
+            )
         }
     }
 
@@ -240,6 +291,11 @@ enum CreditFormat {
         return value.magnitude.formatted(.number.locale(LedgerFormat.locale)) + "\u{00A0}₫"
     }
 
+    static func plainMagnitude(_ value: Int64) -> String {
+        if LedgerFormat.hidesAmounts { return LedgerFormat.maskedAmount }
+        return value.magnitude.formatted(.number.locale(LedgerFormat.locale))
+    }
+
     static func editableDecimal(_ value: Decimal) -> String {
         var number = value
         return NSDecimalString(&number, LedgerFormat.locale)
@@ -252,6 +308,13 @@ enum CreditFormat {
         return LedgerFormat.displayAmount(owed)
     }
 
+    static func owedPlainText(_ owed: Int64) -> String {
+        if owed < 0 {
+            return "Dư có \(CreditFormat.plainMagnitude(owed))"
+        }
+        return LedgerFormat.displayPlainAmount(owed)
+    }
+
     static func scheduleSummary(_ schedule: CreditSchedule, calendar: Calendar) -> String {
         switch schedule {
         case .none:
@@ -260,7 +323,7 @@ enum CreditFormat {
             return "Ngày \(LedgerFormat.dayMonthYear(date, calendar: calendar))"
         case .monthly(let dueDay, let statementDay):
             if let statementDay {
-                return "Sao kê ngày \(statementDay) · Hạn ngày \(dueDay) hằng tháng"
+                return "Sao kê ngày \(statementDay), hạn ngày \(dueDay) hằng tháng"
             }
             return "Ngày \(dueDay) hằng tháng"
         }
@@ -402,7 +465,7 @@ struct ChipFlowLayout: Layout {
     }
 }
 
-/// Reusable reminders settings card: switch, day chips (7, 5, 3, 1, Đúng ngày), and time picker.
+/// Reusable reminders settings group: native switch, day chips (7, 5, 3, 1, Đúng ngày), and time picker.
 struct CreditRemindersCard: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -429,25 +492,27 @@ struct CreditRemindersCard: View {
             Toggle(isOn: $remindersOn) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Nhắc nhở")
-                        .font(AppFont.strong)
+                        .font(AppFont.rowTitle)
                         .foregroundStyle(.primary)
                     Text(isScheduleNone
                          ? "Chọn ngày hẹn để nhận thông báo nhắc."
                          : "Nhắc trên iPhone, không hiển thị số tiền.")
                         .font(AppFont.label)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LedgerColors.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .disabled(isScheduleNone)
 
             if remindersOn && !isScheduleNone {
-                Divider()
+                Rectangle()
+                    .fill(LedgerColors.separator)
+                    .frame(height: 0.5)
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Nhắc trước")
-                        .font(AppFont.labelStrong)
-                        .foregroundStyle(.secondary)
+                        .font(AppFont.label)
+                        .foregroundStyle(LedgerColors.secondaryText)
 
                     ChipFlowLayout(spacing: 8) {
                         ForEach(CreditFormat.reminderDayOptions, id: \.self) { day in
@@ -468,10 +533,10 @@ struct CreditRemindersCard: View {
                                     .padding(.vertical, 8)
                                     .frame(minHeight: 44)
                                     .background(
-                                        isSelected ? LedgerColors.accent : LedgerColors.canvas,
-                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        isSelected ? LedgerColors.accent : LedgerColors.controlFill,
+                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                                     )
-                                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
                             .buttonStyle(TactilePressStyle(pressedScale: 0.96, pressedOpacity: 0.88))
                             .accessibilityLabel("Nhắc \(CreditFormat.dayChipSpoken(day))")
@@ -480,13 +545,15 @@ struct CreditRemindersCard: View {
                     }
                 }
 
-                Divider()
+                Rectangle()
+                    .fill(LedgerColors.separator)
+                    .frame(height: 0.5)
 
                 if dynamicTypeSize.isAccessibilitySize {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Giờ nhắc")
-                            .font(AppFont.labelStrong)
-                            .foregroundStyle(.secondary)
+                            .font(AppFont.rowTitle)
+                            .foregroundStyle(.primary)
                         DatePicker("Giờ nhắc", selection: timeBinding, displayedComponents: .hourAndMinute)
                             .datePickerStyle(.compact)
                             .labelsHidden()
@@ -494,25 +561,21 @@ struct CreditRemindersCard: View {
                 } else {
                     HStack(spacing: 12) {
                         Text("Giờ nhắc")
-                            .font(AppFont.labelStrong)
-                            .foregroundStyle(.secondary)
+                            .font(AppFont.rowTitle)
+                            .foregroundStyle(.primary)
                         Spacer(minLength: 8)
                         DatePicker("Giờ nhắc", selection: timeBinding, displayedComponents: .hourAndMinute)
                             .datePickerStyle(.compact)
                             .labelsHidden()
                     }
+                    .frame(minHeight: 44)
                 }
             }
         }
-        .padding(16)
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-        )
     }
 }
 
-/// Reusable loan spending question card ("Khoản mua này đã ghi vào chi tiêu chưa?").
+/// Reusable loan spending question group ("Khoản mua này đã ghi vào chi tiêu chưa?").
 struct LoanSpendingQuestionCard: View {
     @Binding var paymentsAreSpending: Bool
     @Binding var spendingCategoryID: String?
@@ -527,33 +590,34 @@ struct LoanSpendingQuestionCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Khoản mua này đã ghi vào chi tiêu chưa?")
-                .font(AppFont.strong)
+                .font(AppFont.rowTitle)
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            WalletSegmentedControl(
-                options: [false, true],
-                selection: paymentsAreSpending,
-                title: { $0 ? "Chưa" : "Đã ghi" }
-            ) { newValue in
-                paymentsAreSpending = newValue
+            Picker("Tính vào chi tiêu", selection: $paymentsAreSpending) {
+                Text("Đã ghi").tag(false)
+                Text("Chưa").tag(true)
             }
+            .pickerStyle(.segmented)
+            .labelsHidden()
 
             Text(paymentsAreSpending
                  ? "Mỗi lần trả sẽ tính vào chi tiêu của tháng đó."
                  : "Mỗi lần trả là chuyển tiền, không tính lại vào chi tiêu.")
                 .font(AppFont.label)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(LedgerColors.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
 
             if paymentsAreSpending {
-                Divider()
+                Rectangle()
+                    .fill(LedgerColors.separator)
+                    .frame(height: 0.5)
 
                 Button(action: onPickCategory) {
                     HStack(spacing: 10) {
                         Text("Danh mục chi tiêu")
-                            .font(AppFont.labelStrong)
-                            .foregroundStyle(.secondary)
+                            .font(AppFont.rowTitle)
+                            .foregroundStyle(.primary)
 
                         Spacer(minLength: 8)
 
@@ -562,12 +626,13 @@ struct LoanSpendingQuestionCard: View {
                             symbol: selectedCategory?.symbol,
                             caption: selectedCategory?.name ?? "Chưa phân loại",
                             placement: .beside,
-                            size: 24,
+                            size: 22,
                             captionFont: AppFont.body,
-                            captionColor: selectedCategory == nil ? .secondary : .primary
+                            captionColor: selectedCategory == nil ? LedgerColors.secondaryText : .primary
                         )
 
                         Image(systemName: "chevron.right")
+                            .symbolVariant(.none)
                             .font(AppFont.caption)
                             .foregroundStyle(.tertiary)
                             .accessibilityHidden(true)
@@ -580,10 +645,5 @@ struct LoanSpendingQuestionCard: View {
                 .accessibilityHint("Chạm để chọn danh mục chi tiêu cho các kỳ trả")
             }
         }
-        .padding(16)
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-        )
     }
 }

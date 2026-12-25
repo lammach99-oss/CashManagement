@@ -111,15 +111,6 @@ struct CategoryIcon: View {
         uniqueKeysWithValues: Categories.builtIn.map { ($0.id, $0.symbol) }
     )
 
-    static func colorIndex(for categoryID: String) -> Int {
-        categoryID.utf8.reduce(0) { ($0 + Int($1)) % LedgerColors.noteCount }
-    }
-
-    static func barColor(for categoryID: String?) -> Color {
-        guard let categoryID else { return LedgerColors.categoryNeutralBar }
-        return LedgerColors.categoryBar(colorIndex(for: categoryID))
-    }
-
     static func resolvedSymbol(for categoryID: String?, explicit: String? = nil) -> String {
         if let categoryID, let builtIn = builtInSymbols[categoryID] {
             return builtIn

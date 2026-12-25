@@ -84,11 +84,11 @@ struct SavedEntryToast: Identifiable, Equatable {
         case .entry(let amount, let direction, let categoryName):
             let signed = LedgerFormat.signedAmount(amount, direction: direction)
             if let categoryName, !categoryName.isEmpty {
-                return "Đã ghi \(signed) · \(categoryName)"
+                return "Đã ghi \(signed), \(categoryName)"
             }
             return "Đã ghi \(signed)"
         case .creditMove(let title, let amount):
-            return "Đã ghi \(title) · \(LedgerFormat.displayAmount(amount))"
+            return "Đã ghi \(title), \(LedgerFormat.displayAmount(amount))"
         }
     }
 }

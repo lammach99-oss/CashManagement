@@ -64,7 +64,7 @@ struct GoogleSheetView: View {
                 disconnectedContent
             }
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
         .navigationTitle("Google Sheet")
@@ -104,48 +104,55 @@ struct GoogleSheetView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Mỗi khi có thay đổi, ứng dụng ghi vào năm trang Giao dịch, Báo cáo, Tài sản, Vàng và Tín dụng trong file của bạn. Các trang khác trong file được giữ nguyên.")
                     .font(AppFont.body)
+                    .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
 
                 Text("Gửi đi: ngày giờ, nguồn, số tiền, danh mục, nội dung giao dịch, số tiền từng tài sản (gồm số dư Techcombank), các giao dịch mua bán vàng và các khoản tín dụng (tên, số tiền, hạn mức, hạn trả). Không gửi số tài khoản của bạn và thông báo gốc.")
                     .font(AppFont.label)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LedgerColors.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, 4)
+            .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+            .listRowSeparatorTint(LedgerColors.separator)
+            .listRowBackground(LedgerColors.canvas)
         }
-        .listRowBackground(LedgerColors.surface)
 
         Section {
             ForEach(Array(Self.steps.enumerated()), id: \.offset) { index, step in
                 GuideStepRow(number: index + 1, text: step)
+                    .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                    .listRowSeparatorTint(LedgerColors.separator)
+                    .listRowBackground(LedgerColors.canvas)
             }
         } header: {
             Text("Cách kết nối")
-                .font(AppFont.labelStrong)
+                .font(AppFont.sectionHeading)
+                .foregroundStyle(.primary)
                 .textCase(nil)
         }
-        .listRowBackground(LedgerColors.surface)
 
         Section {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 codeInputRow
 
                 if let connectError {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle.fill")
+                        Image(systemName: "exclamationmark.circle")
+                            .symbolVariant(.none)
                             .accessibilityHidden(true)
                         Text(connectError)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .font(AppFont.label)
-                    .foregroundStyle(LedgerColors.attention)
+                    .foregroundStyle(LedgerColors.moneyOut)
                 }
             }
-            .padding(.vertical, 2)
-        }
-        .listRowBackground(LedgerColors.surface)
+            .padding(.vertical, 4)
+            .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 8, trailing: 20))
+            .listRowSeparator(.hidden)
+            .listRowBackground(LedgerColors.canvas)
 
-        Section {
             Button {
                 handleConnect()
             } label: {
@@ -158,17 +165,18 @@ struct GoogleSheetView: View {
                         .font(AppFont.strong)
                 }
                 .foregroundStyle(LedgerColors.onAccent)
-                .frame(maxWidth: .infinity, minHeight: 52)
+                .frame(maxWidth: .infinity, minHeight: 50)
                 .background(
-                    canConnect ? LedgerColors.action : LedgerColors.action.opacity(0.45),
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    canConnect ? LedgerColors.action : LedgerColors.action.opacity(0.4),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                 )
             }
             .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
             .disabled(!canConnect)
+            .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 16, trailing: 20))
+            .listRowSeparator(.hidden)
+            .listRowBackground(LedgerColors.canvas)
         }
-        .listRowInsets(EdgeInsets())
-        .listRowBackground(Color.clear)
     }
 
     @ViewBuilder
@@ -192,6 +200,12 @@ struct GoogleSheetView: View {
             .autocorrectionDisabled()
             .submitLabel(.done)
             .disabled(isConnecting)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .background(
+                LedgerColors.controlFill,
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
             .onSubmit {
                 handleConnect()
             }
@@ -206,15 +220,15 @@ struct GoogleSheetView: View {
         } label: {
             Text("Dán")
                 .font(AppFont.labelStrong)
-                .foregroundStyle(LedgerColors.accent)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
                 .background(
-                    LedgerColors.accent.opacity(0.12),
+                    LedgerColors.controlFill,
                     in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                 )
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.plain)
         .disabled(isConnecting)
     }
 
@@ -224,10 +238,7 @@ struct GoogleSheetView: View {
 
         Section {
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "tablecells")
-                    .font(AppFont.heading)
-                    .foregroundStyle(LedgerColors.accent)
-                    .accessibilityHidden(true)
+                IconTile(symbol: "tablecells", size: 24)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: sheetSync.spreadsheetName ?? "Google Sheet")
@@ -238,22 +249,29 @@ struct GoogleSheetView: View {
                     if let lastSuccess = sheetSync.lastSuccess {
                         Text(verbatim: "Đồng bộ lần cuối \(LedgerFormat.lastSyncDateTime(lastSuccess, now: referenceNow, calendar: calendar))")
                             .font(AppFont.label)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(LedgerColors.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                     } else {
                         Text("Chưa đồng bộ lần nào")
                             .font(AppFont.label)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(LedgerColors.secondaryText)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, 4)
             .accessibilityElement(children: .combine)
+            .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+            .listRowSeparatorTint(LedgerColors.separator)
+            .listRowBackground(LedgerColors.canvas)
 
-            if !sheetSync.waitingForRestore { statusRow }
+            if !sheetSync.waitingForRestore {
+                statusRow
+                    .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                    .listRowSeparatorTint(LedgerColors.separator)
+                    .listRowBackground(LedgerColors.canvas)
+            }
         }
-        .listRowBackground(LedgerColors.surface)
 
         if sheetSync.waitingForRestore {
             WaitingForRestoreSection { showingRestore = true }
@@ -265,19 +283,26 @@ struct GoogleSheetView: View {
                         referenceNow = Date()
                     }
                 } label: {
-                    HStack {
+                    HStack(spacing: 12) {
+                        IconTile(
+                            symbol: "arrow.triangle.2.circlepath",
+                            size: 24,
+                            tint: sheetSync.status == .syncing ? LedgerColors.secondaryText : .primary
+                        )
                         Text("Đồng bộ ngay")
-                            .font(AppFont.strong)
+                            .font(AppFont.rowTitle)
+                            .foregroundStyle(sheetSync.status == .syncing ? LedgerColors.secondaryText : .primary)
                         Spacer()
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                            .font(AppFont.labelStrong)
-                            .accessibilityHidden(true)
                     }
+                    .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .disabled(sheetSync.status == .syncing)
+                .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
             }
-            .listRowBackground(LedgerColors.surface)
         }
 
         Section {
@@ -285,12 +310,15 @@ struct GoogleSheetView: View {
                 confirmingDisconnect = true
             } label: {
                 Text("Ngắt kết nối")
-                    .frame(maxWidth: .infinity)
+                    .font(AppFont.rowTitle)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
             }
             .disabled(sheetSync.status == .syncing)
+            .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+            .listRowSeparatorTint(LedgerColors.separator)
+            .listRowBackground(LedgerColors.canvas)
         }
-        .listRowBackground(LedgerColors.surface)
     }
 
     @ViewBuilder
@@ -301,14 +329,15 @@ struct GoogleSheetView: View {
                 ProgressView()
                 Text("Đang đồng bộ…")
                     .font(AppFont.body)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LedgerColors.secondaryText)
             }
             .padding(.vertical, 2)
             .accessibilityElement(children: .combine)
 
         case .idle:
             HStack(spacing: 10) {
-                Image(systemName: "checkmark.circle.fill")
+                Image(systemName: "checkmark.circle")
+                    .symbolVariant(.none)
                     .foregroundStyle(LedgerColors.moneyIn)
                     .accessibilityHidden(true)
                 Text("Đã đồng bộ")
@@ -320,8 +349,9 @@ struct GoogleSheetView: View {
 
         case .failed(let message):
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(LedgerColors.attention)
+                Image(systemName: "exclamationmark.circle")
+                    .symbolVariant(.none)
+                    .foregroundStyle(LedgerColors.moneyOut)
                     .accessibilityHidden(true)
                 Text(verbatim: message)
                     .font(AppFont.body)
@@ -374,9 +404,34 @@ struct WaitingForRestoreSection: View {
     var body: some View {
         Section {
             Text("Google Sheet có dữ liệu sao lưu. Ứng dụng chỉ đọc và chưa ghi gì lên Google Sheet.")
-            Button("Khôi phục bản sao lưu", action: restore)
-            Button("Bắt đầu mới, không khôi phục", role: .destructive) {
+                .font(AppFont.body)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+                .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
+
+            Button {
+                restore()
+            } label: {
+                Text("Khôi phục bản sao lưu")
+                    .font(AppFont.strong)
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+            .listRowSeparatorTint(LedgerColors.separator)
+            .listRowBackground(LedgerColors.canvas)
+
+            Button(role: .destructive) {
                 confirming = true
+            } label: {
+                Text("Bắt đầu mới, không khôi phục")
+                    .font(AppFont.rowTitle)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
             }
             .confirmationDialog("Bắt đầu mới, không khôi phục?", isPresented: $confirming, titleVisibility: .visible) {
                 Button("Bắt đầu mới, không khôi phục", role: .destructive) {
@@ -389,7 +444,18 @@ struct WaitingForRestoreSection: View {
             } message: {
                 Text("Các khoản cho vay, khoản nợ và tài sản trên Google Sheet sẽ bị thay thế bằng dữ liệu trên iPhone này.")
             }
-            if let errorMessage { Text(errorMessage) }
+            .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+            .listRowSeparatorTint(LedgerColors.separator)
+            .listRowBackground(LedgerColors.canvas)
+
+            if let errorMessage {
+                Text(verbatim: errorMessage)
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.moneyOut)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                    .listRowSeparatorTint(LedgerColors.separator)
+                    .listRowBackground(LedgerColors.canvas)
+            }
         }
         .disabled(BackupStore.shared.isWorking)
     }

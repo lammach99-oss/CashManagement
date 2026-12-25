@@ -88,13 +88,16 @@ struct TransactionDetailView: View {
                     confirmingDelete = true
                 } label: {
                     Text("Xóa giao dịch")
-                        .frame(maxWidth: .infinity)
+                        .font(AppFont.rowTitle)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                 }
+                .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
             }
-            .listRowBackground(LedgerColors.surface)
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
         .navigationTitle("Chi tiết")
@@ -228,47 +231,49 @@ private struct DetailAmountHeader: View {
     let snapshot: NoticeSnapshot
 
     var body: some View {
-        Section {
-            VStack(spacing: 6) {
-                if let amount = snapshot.amount, let direction = snapshot.direction {
-                    if let transferCaption = CreditFormat.transferCaption(for: snapshot) {
-                        AmountText(value: LedgerFormat.signedAmount(amount, direction: direction))
-                            .font(AppFont.hero)
-                            .foregroundStyle(.primary)
-                            .multilineTextAlignment(.center)
+        VStack(alignment: .leading, spacing: 6) {
+            if let amount = snapshot.amount, let direction = snapshot.direction {
+                if let transferCaption = CreditFormat.transferCaption(for: snapshot) {
+                    AmountText(
+                        value: LedgerFormat.signedAmount(amount, direction: direction),
+                        smallerCurrency: true
+                    )
+                    .font(AppFont.hero)
+                    .foregroundStyle(.primary)
 
-                        CategoryIcon(
-                            categoryID: nil,
-                            symbol: "arrow.left.arrow.right",
-                            caption: transferCaption,
-                            placement: .beside,
-                            size: 24,
-                            captionFont: AppFont.labelMedium,
-                            captionColor: .secondary
-                        )
-                    } else {
-                        AmountText(value: LedgerFormat.signedAmount(amount, direction: direction))
-                            .font(AppFont.hero)
-                            .foregroundStyle(direction == .incoming ? LedgerColors.moneyIn : LedgerColors.moneyOut)
-                            .multilineTextAlignment(.center)
-
-                        Text(direction == .incoming ? "Tiền vào" : "Tiền ra")
-                            .font(AppFont.label)
-                            .foregroundStyle(.secondary)
-                    }
+                    CategoryIcon(
+                        categoryID: nil,
+                        symbol: "arrow.left.arrow.right",
+                        caption: transferCaption,
+                        placement: .beside,
+                        size: 20,
+                        captionFont: AppFont.label,
+                        captionColor: LedgerColors.secondaryText
+                    )
                 } else {
-                    Text("Chưa đọc được số tiền")
-                        .font(AppFont.heading)
-                        .foregroundStyle(.primary)
-                        .multilineTextAlignment(.center)
+                    AmountText(
+                        value: LedgerFormat.signedAmount(amount, direction: direction),
+                        smallerCurrency: true
+                    )
+                    .font(AppFont.hero)
+                    .foregroundStyle(direction == .incoming ? LedgerColors.moneyIn : LedgerColors.moneyOut)
+
+                    Text(direction == .incoming ? "Tiền vào" : "Tiền ra")
+                        .font(AppFont.label)
+                        .foregroundStyle(LedgerColors.secondaryText)
                 }
+            } else {
+                Text("Chưa đọc được số tiền")
+                    .font(AppFont.heading)
+                    .foregroundStyle(.primary)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-            .accessibilityElement(children: .combine)
         }
-        .listRowBackground(Color.clear)
-        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 4, trailing: 16))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
+        .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 14, trailing: 20))
+        .listRowSeparatorTint(LedgerColors.separator)
+        .listRowBackground(LedgerColors.canvas)
     }
 }
 
@@ -284,29 +289,50 @@ private struct DetailAttentionSection: View {
             if !snapshot.processed {
                 AttentionMessageRow(
                     symbol: "exclamationmark.circle",
+                    color: LedgerColors.attention,
                     title: "Đã lưu thông báo gốc, chưa phân tích xong.",
                     detail: nil
                 )
+                .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
 
                 Button("Phân tích lại") {
                     onReprocess()
                 }
                 .font(AppFont.strong)
+                .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
 
                 if let reprocessError {
-                    Label(reprocessError, systemImage: "exclamationmark.triangle")
-                        .font(AppFont.label)
-                        .foregroundStyle(LedgerColors.attention)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: "exclamationmark.circle")
+                            .symbolVariant(.none)
+                            .accessibilityHidden(true)
+                        Text(verbatim: reprocessError)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.moneyOut)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                    .listRowSeparatorTint(LedgerColors.separator)
+                    .listRowBackground(LedgerColors.canvas)
                 }
             }
 
             if let reason = snapshot.reviewReason {
                 AttentionMessageRow(
                     symbol: "exclamationmark.circle",
+                    color: LedgerColors.attention,
                     title: reason,
                     detail: "Thông báo gốc vẫn được lưu đầy đủ."
                 )
+                .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
             }
 
             if snapshot.needsReview {
@@ -314,47 +340,60 @@ private struct DetailAttentionSection: View {
                     onCompleteReview()
                 }
                 .font(AppFont.strong)
+                .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
             }
 
             if snapshot.possibleDuplicate {
                 AttentionMessageRow(
                     symbol: "doc.on.doc",
+                    color: LedgerColors.secondaryText,
                     title: "Có thể trùng",
                     detail: "Giống một giao dịch khác nên chưa được tính vào tổng. Nếu đây là giao dịch riêng, chọn Tính giao dịch này; nếu trùng, bạn có thể xóa."
                 )
+                .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
 
                 Button("Tính giao dịch này") {
                     onCountDuplicate()
                 }
                 .font(AppFont.strong)
+                .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
             }
         }
-        .listRowBackground(LedgerColors.surface)
     }
 }
 
 private struct AttentionMessageRow: View {
     let symbol: String
+    let color: Color
     let title: String
     let detail: String?
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: symbol)
+                .symbolVariant(.none)
                 .font(AppFont.body)
-                .foregroundStyle(LedgerColors.attention)
+                .foregroundStyle(color)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
-                    .font(AppFont.body)
+                    .font(AppFont.rowTitle)
                     .foregroundStyle(.primary)
                 if let detail {
                     Text(detail)
                         .font(AppFont.label)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LedgerColors.secondaryText)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -381,26 +420,35 @@ private struct DetailInfoSection: View {
                     ? snapshot.categoryName
                     : nil
                 Button(action: onPickCategory) {
-                    LabeledContent("Danh mục") {
+                    LabeledContent {
                         HStack(spacing: 6) {
                             CategoryIcon(
                                 categoryID: displayCategory == nil ? nil : snapshot.categoryID,
                                 caption: displayCategory ?? "Chưa phân loại",
                                 placement: .beside,
-                                size: 24,
+                                size: 22,
                                 captionFont: AppFont.body,
-                                captionColor: displayCategory == nil ? .secondary : .primary
+                                captionColor: displayCategory == nil ? LedgerColors.secondaryText : .primary
                             )
                             Image(systemName: "chevron.right")
+                                .symbolVariant(.none)
                                 .font(AppFont.caption)
                                 .foregroundStyle(.tertiary)
                                 .accessibilityHidden(true)
                         }
+                    } label: {
+                        Text("Danh mục")
+                            .font(AppFont.body)
+                            .foregroundStyle(LedgerColors.secondaryText)
                     }
+                    .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("Chạm để chọn hoặc bỏ danh mục")
+                .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
             }
 
             if canLinkBankNotice {
@@ -408,77 +456,117 @@ private struct DetailInfoSection: View {
                     ?? snapshot.creditName
                     ?? "Không"
                 Button(action: onPickCreditLink) {
-                    LabeledContent("Khoản tín dụng") {
+                    LabeledContent {
                         HStack(spacing: 6) {
                             Text(verbatim: linkedText)
                                 .font(AppFont.body)
-                                .foregroundStyle(snapshot.creditID == nil ? .secondary : .primary)
+                                .foregroundStyle(snapshot.creditID == nil ? LedgerColors.secondaryText : .primary)
                             Image(systemName: "chevron.right")
+                                .symbolVariant(.none)
                                 .font(AppFont.caption)
                                 .foregroundStyle(.tertiary)
                                 .accessibilityHidden(true)
                         }
+                    } label: {
+                        Text("Khoản tín dụng")
+                            .font(AppFont.body)
+                            .foregroundStyle(LedgerColors.secondaryText)
                     }
+                    .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Khoản tín dụng: \(linkedText)")
                 .accessibilityHint("Chạm để gắn hoặc bỏ gắn khoản tín dụng")
+                .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
             } else if let transferCaption = CreditFormat.transferCaption(for: snapshot) {
-                LabeledContent("Khoản tín dụng", value: transferCaption)
+                infoRow(label: "Khoản tín dụng", value: transferCaption)
             } else if let creditName = snapshot.creditName, !creditName.isEmpty {
-                LabeledContent("Thẻ tín dụng", value: creditName)
+                infoRow(label: "Thẻ tín dụng", value: creditName)
             }
 
             if !snapshot.sourceName.isEmpty {
-                LabeledContent(snapshot.isManual ? "Nguồn" : "Ngân hàng", value: snapshot.sourceName)
+                infoRow(label: snapshot.isManual ? "Nguồn" : "Ngân hàng", value: snapshot.sourceName)
             }
 
             if let cardName = snapshot.cardName, !cardName.isEmpty {
-                LabeledContent("Thẻ ví", value: cardName)
+                infoRow(label: "Thẻ ví", value: cardName)
             }
 
-            LabeledContent("Thời gian", value: LedgerFormat.detailDateTime(snapshot.receivedAt, calendar: calendar))
+            infoRow(label: "Thời gian", value: LedgerFormat.detailDateTime(snapshot.receivedAt, calendar: calendar))
 
             if let last4 = snapshot.accountLast4, !last4.isEmpty {
-                LabeledContent("Tài khoản") {
-                    Text(verbatim: "•••• \(last4)")
-                        .monospacedDigit()
-                }
+                infoRow(label: "Tài khoản", value: "•••• \(last4)")
             }
 
             if let balance = snapshot.balance {
-                let amount = AmountText(value: LedgerFormat.balanceAmount(balance))
+                let amount = AmountText(value: LedgerFormat.netPlainAmount(balance))
+                    .font(AppFont.body)
+                    .foregroundStyle(.primary)
                 ViewThatFits(in: .horizontal) {
-                    LabeledContent("Số dư sau giao dịch") {
+                    LabeledContent {
                         amount
+                    } label: {
+                        Text("Số dư sau giao dịch")
+                            .font(AppFont.body)
+                            .foregroundStyle(LedgerColors.secondaryText)
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Số dư sau giao dịch")
-                        amount.foregroundStyle(.secondary)
+                            .font(AppFont.label)
+                            .foregroundStyle(LedgerColors.secondaryText)
+                        amount
                     }
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(LedgerFormat.spoken("Số dư sau giao dịch, \(LedgerFormat.balanceAmount(balance))"))
+                .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
             }
 
             if let memo = snapshot.trimmedMemo {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Nội dung")
                         .font(AppFont.label)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LedgerColors.secondaryText)
                     Text(verbatim: memo)
                         .accessibilityLabel(LedgerFormat.spoken(memo))
                         .font(AppFont.body)
+                        .foregroundStyle(.primary)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.vertical, 2)
+                .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
             }
         } header: {
             Text("Thông tin")
-                .font(AppFont.labelStrong)
+                .font(AppFont.sectionHeading)
+                .foregroundStyle(.primary)
                 .textCase(nil)
         }
-        .listRowBackground(LedgerColors.surface)
+    }
+
+    private func infoRow(label: String, value: String) -> some View {
+        LabeledContent {
+            Text(verbatim: value)
+                .font(AppFont.body)
+                .monospacedDigit()
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.trailing)
+        } label: {
+            Text(verbatim: label)
+                .font(AppFont.body)
+                .foregroundStyle(LedgerColors.secondaryText)
+        }
+        .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+        .listRowSeparatorTint(LedgerColors.separator)
+        .listRowBackground(LedgerColors.canvas)
     }
 }
 
@@ -492,17 +580,32 @@ private struct DetailRawNoticeSection: View {
                 if LedgerFormat.hidesAmounts {
                     Text(LedgerFormat.hiddenRawNoticeText)
                         .font(AppFont.body)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LedgerColors.secondaryText)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, 2)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                        .listRowSeparatorTint(LedgerColors.separator)
+                        .listRowBackground(LedgerColors.canvas)
                 } else {
                     RawNoticeField(label: "Tiêu đề", value: snapshot.title)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                        .listRowSeparatorTint(LedgerColors.separator)
+                        .listRowBackground(LedgerColors.canvas)
                     RawNoticeField(label: "Phụ đề", value: snapshot.subtitle)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                        .listRowSeparatorTint(LedgerColors.separator)
+                        .listRowBackground(LedgerColors.canvas)
                     RawNoticeField(label: "Nội dung", value: snapshot.body)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                        .listRowSeparatorTint(LedgerColors.separator)
+                        .listRowBackground(LedgerColors.canvas)
                 }
             }
+            .font(AppFont.rowTitle)
+            .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+            .listRowSeparatorTint(LedgerColors.separator)
+            .listRowBackground(LedgerColors.canvas)
         }
-        .listRowBackground(LedgerColors.surface)
     }
 }
 
@@ -514,10 +617,10 @@ private struct RawNoticeField: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label)
                 .font(AppFont.label)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(LedgerColors.secondaryText)
             Text(verbatim: value.isEmpty ? "(Trống)" : value)
                 .font(AppFont.body)
-                .foregroundStyle(value.isEmpty ? .secondary : .primary)
+                .foregroundStyle(value.isEmpty ? LedgerColors.secondaryText : .primary)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

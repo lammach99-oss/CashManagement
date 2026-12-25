@@ -15,74 +15,67 @@ struct LockView: View {
     }
 
     var body: some View {
-        ZStack {
-            PocketPatternBackdrop()
+        GeometryReader { proxy in
+            ScrollView {
+                VStack(spacing: 24) {
+                    Spacer(minLength: 48)
 
-            GeometryReader { proxy in
-                ScrollView {
-                    VStack(spacing: 24) {
-                        Spacer(minLength: 48)
+                    VStack(spacing: 14) {
+                        Image(systemName: "lock")
+                            .symbolVariant(.none)
+                            .font(.system(size: 36, weight: .light))
+                            .foregroundStyle(.primary)
+                            .accessibilityHidden(true)
 
-                        VStack(spacing: 16) {
-                            Image(systemName: "lock")
-                                .font(.system(size: 30))
-                                .foregroundStyle(LedgerColors.onPocket)
-                                .frame(width: 68, height: 68)
-                                .background(
-                                    LedgerColors.onPocket.opacity(0.14),
-                                    in: RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                )
-                                .accessibilityHidden(true)
-
-                            Text("Sổ giao dịch")
-                                .font(AppFont.hero)
-                                .foregroundStyle(LedgerColors.onPocket)
-                                .multilineTextAlignment(.center)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-
-                        Button {
-                            Task { @MainActor in
-                                await performUnlock()
-                            }
-                        } label: {
-                            HStack(spacing: 8) {
-                                if isUnlocking {
-                                    ProgressView()
-                                        .tint(LedgerColors.pocket)
-                                }
-                                Text("Mở khóa")
-                                    .font(AppFont.strong)
-                            }
-                            .foregroundStyle(LedgerColors.pocket)
-                            .padding(.horizontal, 28)
-                            .frame(minWidth: 160, minHeight: 52)
-                            .background(
-                                LedgerColors.onPocket,
-                                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            )
-                            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        }
-                        .buttonStyle(TactilePressStyle(pressedScale: 0.97, pressedOpacity: 0.9))
-                        .disabled(isUnlocking)
-                        .padding(.top, 8)
-
-                        if let error = AppLock.shared.unlockError {
-                            Text(verbatim: error)
-                                .font(AppFont.label)
-                                .foregroundStyle(LedgerColors.pocketSecondary)
-                                .multilineTextAlignment(.center)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-
-                        Spacer(minLength: 48)
+                        Text("Sổ giao dịch")
+                            .font(AppFont.screenTitle)
+                            .foregroundStyle(.primary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.horizontal, 28)
-                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+
+                    Button {
+                        Task { @MainActor in
+                            await performUnlock()
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            if isUnlocking {
+                                ProgressView()
+                                    .tint(LedgerColors.onAccent)
+                            }
+                            Text("Mở khóa")
+                                .font(AppFont.strong)
+                        }
+                        .foregroundStyle(LedgerColors.onAccent)
+                        .padding(.horizontal, 28)
+                        .frame(minWidth: 160, minHeight: 50)
+                        .background(
+                            LedgerColors.action,
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .buttonStyle(TactilePressStyle(pressedScale: 0.97, pressedOpacity: 0.9))
+                    .disabled(isUnlocking)
+                    .padding(.top, 8)
+
+                    if let error = AppLock.shared.unlockError {
+                        Text(verbatim: error)
+                            .font(AppFont.label)
+                            .foregroundStyle(LedgerColors.moneyOut)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    Spacer(minLength: 48)
                 }
-                .scrollBounceBehavior(.basedOnSize)
+                .padding(.horizontal, 28)
+                .frame(maxWidth: .infinity, minHeight: proxy.size.height)
             }
+            .scrollBounceBehavior(.basedOnSize)
         }
+        .background(LedgerColors.canvas.ignoresSafeArea())
         .accessibilityAddTraits(.isModal)
         .task(id: scenePhase) {
             guard !isDemo, scenePhase == .active, !didAttemptAutoUnlock else { return }
@@ -102,17 +95,8 @@ struct LockView: View {
 
 struct CoverView: View {
     var body: some View {
-        PocketPatternBackdrop()
+        LedgerColors.canvas
+            .ignoresSafeArea()
             .accessibilityHidden(true)
-    }
-}
-
-private struct PocketPatternBackdrop: View {
-    var body: some View {
-        ZStack {
-            LedgerColors.pocket
-            GuillochePattern(colorIndex: 0)
-        }
-        .ignoresSafeArea()
     }
 }

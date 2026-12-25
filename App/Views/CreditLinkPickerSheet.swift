@@ -19,7 +19,7 @@ struct CreditLinkPickerSheet: View {
         if let direction, let transfer = Transfer.move(for: credit.kind, direction: direction),
            transfer.isSpending(for: credit.kind, paymentsAreSpending: credit.paymentsAreSpending) {
             let category = categories.first { $0.id == credit.spendingCategoryID }
-            return "Tính vào chi tiêu · \(category?.name ?? "Chưa phân loại")"
+            return "Tính vào chi tiêu, \(category?.name ?? "Chưa phân loại")"
         }
         return "Chuyển tiền, không tính vào thu nhập hay chi tiêu"
     }
@@ -34,46 +34,51 @@ struct CreditLinkPickerSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    Button {
-                        onSelect(nil)
-                        dismiss()
-                    } label: {
-                        HStack(spacing: 12) {
-                            CategoryIcon(
-                                categoryID: nil,
-                                symbol: "xmark",
-                                caption: "Không",
-                                placement: .beside,
-                                size: 28,
-                                captionFont: AppFont.body,
-                                captionColor: .primary
-                            )
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                    onSelect(nil)
+                    dismiss()
+                } label: {
+                    HStack(spacing: 12) {
+                        CategoryIcon(
+                            categoryID: nil,
+                            symbol: "xmark",
+                            caption: "Không",
+                            placement: .beside,
+                            size: 24,
+                            isSelected: selectedCreditID == nil,
+                            captionFont: selectedCreditID == nil ? AppFont.strong : AppFont.rowTitle,
+                            captionColor: selectedCreditID == nil ? LedgerColors.accent : LedgerColors.secondaryText
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
-                            if selectedCreditID == nil {
-                                Image(systemName: "checkmark")
-                                    .font(AppFont.labelStrong)
-                                    .foregroundStyle(LedgerColors.accent)
-                                    .accessibilityHidden(true)
-                            }
+                        if selectedCreditID == nil {
+                            Image(systemName: "checkmark")
+                                .symbolVariant(.none)
+                                .font(AppFont.labelStrong)
+                                .foregroundStyle(LedgerColors.accent)
+                                .accessibilityHidden(true)
                         }
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Không gắn khoản tín dụng")
-                    .accessibilityAddTraits(selectedCreditID == nil ? .isSelected : [])
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
-                .listRowBackground(LedgerColors.surface)
+                .buttonStyle(.plain)
+                .accessibilityLabel("Không gắn khoản tín dụng")
+                .accessibilityAddTraits(selectedCreditID == nil ? .isSelected : [])
+                .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
 
                 Section {
                     if choices.isEmpty {
                         Text("Chưa có khoản tín dụng phù hợp để gắn.")
                             .font(AppFont.label)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.vertical, 10)
+                            .foregroundStyle(LedgerColors.secondaryText)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 8)
+                            .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(LedgerColors.canvas)
                     } else {
                         ForEach(choices) { credit in
                             let isSelected = selectedCreditID == credit.id
@@ -81,55 +86,59 @@ struct CreditLinkPickerSheet: View {
                                 onSelect(credit.id)
                                 dismiss()
                             } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: CreditFormat.kindSymbol(credit.kind))
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(LedgerColors.onNote)
-                                        .frame(width: 28, height: 28)
-                                        .background(
-                                            LedgerColors.note(credit.colorIndex),
-                                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        )
-                                        .accessibilityHidden(true)
+                                HStack(alignment: .center, spacing: 12) {
+                                    IconTile(
+                                        symbol: CreditFormat.kindSymbol(credit.kind),
+                                        size: 24,
+                                        tint: isSelected ? LedgerColors.accent : .primary,
+                                        isSelected: isSelected
+                                    )
 
-                                    VStack(alignment: .leading, spacing: 2) {
+                                    VStack(alignment: .leading, spacing: 3) {
                                         Text(verbatim: credit.name)
-                                            .font(AppFont.body)
+                                            .font(isSelected ? AppFont.strong : AppFont.rowTitle)
                                             .foregroundStyle(.primary)
                                             .fixedSize(horizontal: false, vertical: true)
-                                        Text(verbatim: "\(CreditFormat.kindShortTitle(credit.kind)) · \(CreditFormat.owedText(credit.status.owed))")
+                                        Text(verbatim: "\(CreditFormat.kindShortTitle(credit.kind)), \(CreditFormat.owedPlainText(credit.status.owed))")
                                             .font(AppFont.label)
                                             .monospacedDigit()
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(LedgerColors.secondaryText)
                                             .fixedSize(horizontal: false, vertical: true)
                                         Text(verbatim: effect(for: credit))
+                                            .font(AppFont.caption)
+                                            .foregroundStyle(LedgerColors.secondaryText)
+                                            .fixedSize(horizontal: false, vertical: true)
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
 
                                     if isSelected {
                                         Image(systemName: "checkmark")
+                                            .symbolVariant(.none)
                                             .font(AppFont.labelStrong)
                                             .foregroundStyle(LedgerColors.accent)
                                             .accessibilityHidden(true)
                                     }
                                 }
-                                .padding(.vertical, 2)
+                                .padding(.vertical, 4)
                                 .frame(minHeight: 44)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(LedgerFormat.spoken("\(credit.name), \(CreditFormat.kindShortTitle(credit.kind)), \(CreditFormat.owedText(credit.status.owed)). \(effect(for: credit))."))
                             .accessibilityAddTraits(isSelected ? .isSelected : [])
+                            .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                            .listRowSeparatorTint(LedgerColors.separator)
+                            .listRowBackground(LedgerColors.canvas)
                         }
                     }
                 } header: {
                     Text("Khoản tín dụng phù hợp")
-                        .font(AppFont.labelStrong)
+                        .font(AppFont.sectionHeading)
+                        .foregroundStyle(.primary)
                         .textCase(nil)
                 }
-                .listRowBackground(LedgerColors.surface)
             }
-            .listStyle(.insetGrouped)
+            .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(LedgerColors.canvas)
             .navigationTitle("Khoản tín dụng")
