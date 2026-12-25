@@ -102,11 +102,11 @@ struct GoogleSheetView: View {
     private var disconnectedContent: some View {
         Section {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Mỗi khi có giao dịch mới, sửa tài sản hoặc ghi sổ vàng, ứng dụng ghi vào bốn trang Giao dịch, Báo cáo, Tài sản và Vàng trong file của bạn. Các trang khác trong file được giữ nguyên.")
+                Text("Mỗi khi có thay đổi, ứng dụng ghi vào năm trang Giao dịch, Báo cáo, Tài sản, Vàng và Tín dụng trong file của bạn. Các trang khác trong file được giữ nguyên.")
                     .font(AppFont.body)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Text("Gửi đi: ngày giờ, nguồn, số tiền, danh mục, nội dung giao dịch, số tiền từng tài sản (gồm số dư Techcombank) và các giao dịch mua bán vàng. Không gửi số tài khoản của bạn và thông báo gốc.")
+                Text("Gửi đi: ngày giờ, nguồn, số tiền, danh mục, nội dung giao dịch, số tiền từng tài sản (gồm số dư Techcombank), các giao dịch mua bán vàng và các khoản tín dụng (tên, số tiền, hạn mức, hạn trả). Không gửi số tài khoản của bạn và thông báo gốc.")
                     .font(AppFont.label)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

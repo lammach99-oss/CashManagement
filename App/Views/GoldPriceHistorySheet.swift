@@ -491,11 +491,6 @@ private struct GoldHistoryChartSection: View {
                     )
                     .foregroundStyle(LedgerColors.goldSell)
                     .symbolSize(days.count == 1 ? 42 : 18)
-                    .annotation(position: .top, alignment: .trailing, spacing: 4) {
-                        Text("Bán ra")
-                            .font(AppFont.axis)
-                            .foregroundStyle(LedgerColors.goldSell)
-                    }
 
                     PointMark(
                         x: .value("Ngày", last.day),
@@ -503,11 +498,6 @@ private struct GoldHistoryChartSection: View {
                     )
                     .foregroundStyle(LedgerColors.goldBuy)
                     .symbolSize(days.count == 1 ? 42 : 18)
-                    .annotation(position: .bottom, alignment: .trailing, spacing: 4) {
-                        Text("Mua vào")
-                            .font(AppFont.axis.weight(.semibold))
-                            .foregroundStyle(LedgerColors.goldBuy)
-                    }
                 }
 
                 if let selectedDay {
@@ -597,11 +587,30 @@ private struct GoldHistoryChartSection: View {
             }
             .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
         } else {
-            Text("Đơn vị: đồng/lượng")
-                .font(AppFont.caption)
-                .foregroundStyle(LedgerColors.secondaryText)
-                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+            // Names stay above the plot, where neither line can run through them.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) { legend }
+                VStack(alignment: .leading, spacing: 4) { legend }
+            }
+            .font(AppFont.caption)
+            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
         }
+    }
+
+    @ViewBuilder
+    private var legend: some View {
+        ForEach(GoldChartSeries.allCases, id: \.self) { series in
+            HStack(spacing: 6) {
+                Capsule()
+                    .fill(series.color)
+                    .frame(width: 14, height: 2)
+                    .accessibilityHidden(true)
+                Text(verbatim: series.rawValue)
+                    .foregroundStyle(series.color)
+            }
+        }
+        Text("đồng/lượng")
+            .foregroundStyle(LedgerColors.secondaryText)
     }
 }
 

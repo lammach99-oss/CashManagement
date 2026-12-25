@@ -70,18 +70,8 @@ struct ReportChartCard: View {
         case .quarter:
             return allLabels
         case .year:
-            let last = bars.count - 1
-            let candidates = dynamicTypeSize.isAccessibilitySize
-                ? [0, 3, 6, 9]
-                : [0, 3, 6, 9, last]
-            var labels: [String] = []
-            for idx in candidates where bars.indices.contains(idx) {
-                let label = bars[idx].label
-                if !labels.contains(label) {
-                    labels.append(label)
-                }
-            }
-            return labels
+            guard dynamicTypeSize.isAccessibilitySize else { return allLabels }
+            return [0, 3, 6, 9].filter(bars.indices.contains).map { bars[$0].label }
         }
     }
 
@@ -130,15 +120,16 @@ struct ReportChartCard: View {
             .chartYAxis(.hidden)
             .chartXSelection(value: $selectedLabel)
             .chartXAxis {
-                AxisMarks(values: xAxisLabels) { value in
-                    AxisValueLabel {
-                        if let label = value.as(String.self) {
+                // A text axis labels every category whatever values it is given, so leave some out here.
+                AxisMarks { value in
+                    if let label = value.as(String.self), xAxisLabels.contains(label) {
+                        AxisValueLabel {
                             Text(verbatim: label)
                                 .font(AppFont.axis)
                                 .foregroundStyle(LedgerColors.secondaryText)
                                 .monospacedDigit()
                                 .lineLimit(1)
-                                .minimumScaleFactor(0.75)
+                                .fixedSize()
                         }
                     }
                 }
