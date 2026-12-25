@@ -52,10 +52,11 @@ public struct RestoreInbox {
         return data
     }
 
-    public mutating func append(_ input: BankNotice) throws {
+    public mutating func append(_ input: BankNotice, id: UUID = UUID()) throws {
+        guard !items.contains(where: { $0.id == id.uuidString }) else { return }
         guard items.count < Self.capacity else { throw CocoaError(.fileWriteOutOfSpace) }
         var next = self
-        next.items.append(Item(id: UUID().uuidString, source: input.source.rawValue, title: input.title,
+        next.items.append(Item(id: id.uuidString, source: input.source.rawValue, title: input.title,
                                subtitle: input.subtitle, body: input.body, receivedAt: input.receivedAt))
         _ = try next.encoded()
         self = next

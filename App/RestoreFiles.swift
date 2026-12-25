@@ -91,7 +91,7 @@ enum RestoreFiles {
         try data.write(to: inbox, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
-    static func enqueue(_ input: BankNotice) throws {
+    static func enqueue(_ input: BankNotice, id: UUID) throws {
         var folder = inboxFolder
         try files.createDirectory(at: folder, withIntermediateDirectories: true,
                                   attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
@@ -99,7 +99,7 @@ enum RestoreFiles {
         values.isExcludedFromBackup = true
         try folder.setResourceValues(values)
         var queue = try loadInbox()
-        try queue.append(input)
+        try queue.append(input, id: id)
         try persist(queue.encoded())
     }
 

@@ -8,13 +8,16 @@ final class RestoreTests: XCTestCase {
 
     func testReplayAcknowledgesOnlySavedRowsAndReusesIDAfterCrash() throws {
         var queue = RestoreInbox()
-        try queue.append(input)
+        let captureID = UUID()
+        try queue.append(input, id: captureID)
+        try queue.append(input, id: captureID)
         try queue.append(input)
         var disk = try queue.encoded()
         var saved = Set<String>()
         enum Failure: Error { case crash }
         XCTAssertThrowsError(try queue.replay(record: { id, notice in
             XCTAssertEqual(notice.receivedAt, self.input.receivedAt)
+            XCTAssertEqual(id, captureID.uuidString)
             saved.insert(id)
         }, persist: { _ in throw Failure.crash }))
         queue = try RestoreInbox(data: disk)

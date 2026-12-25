@@ -107,16 +107,22 @@ enum NoticeStore {
     // All writes run synchronously on the main actor, including concurrent intent invocations.
     @discardableResult
     static func capture(_ input: BankNotice) throws -> Bool {
-        if try BackupStore.shared.captureBlocked {
-            do { try RestoreFiles.enqueue(input) } catch { throw NoticeError.rawSave }
-            return false
+        let id = UUID()
+        if (try? BackupStore.shared.captureBlocked) == false, let context = try? container().mainContext,
+           !context.hasChanges {
+            do {
+                try insert(input, id: id.uuidString, in: context)
+                return true
+            } catch NoticeError.rawSave {
+                // The failed insert was rolled back. Replay will check the same ID before inserting.
+            }
         }
-        let context = try container().mainContext
-        try record(input, in: context)
-        return true
+        do { try RestoreFiles.enqueue(input, id: id) } catch { throw NoticeError.rawSave }
+        return false
     }
 
     static func record(_ input: BankNotice, id: String? = nil, in context: ModelContext) throws {
+        guard !context.hasChanges else { throw NoticeError.rawSave }
         if let id {
             let deleted = FetchDescriptor<PendingSheetDeletion>(predicate: #Predicate { $0.syncID == id })
             guard try context.fetchCount(deleted) == 0 else { return }
@@ -126,9 +132,13 @@ enum NoticeStore {
                 return
             }
         }
+        try insert(input, id: id ?? UUID().uuidString, in: context)
+    }
+
+    // Start with a clean context. The first save isolates the raw text from a later parse rollback.
+    private static func insert(_ input: BankNotice, id: String, in context: ModelContext) throws {
         let record = StoredNotice(input)
-        record.syncID = id ?? UUID().uuidString
-        // Keep the bank text even if another change is waiting. Nothing here is rolled back.
+        record.syncID = id
         context.insert(record)
         do {
             try AfterSave.saveOnly(context)

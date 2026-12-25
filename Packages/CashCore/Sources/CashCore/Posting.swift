@@ -427,9 +427,9 @@ public struct Posting<ID: Hashable & Comparable> {
             entries.map { .init($0.date, creditID: $0.creditID,
                                 role: $0.transfer == .betweenCards ? role($0, direction) : nil) }
         }
-        var former: Int?
+        var formerGroup: String?
         if let index = manual.firstIndex(where: { $0.id == deleted?.id }) {
-            former = DuplicateRule.recount(banks, entries: inputs(manual)).firstIndex { $0.matchedEntry == index }
+            formerGroup = DuplicateRule.recount(banks, entries: inputs(manual)).first { $0.matchedEntry == index }?.group
         }
         let entries = manual.filter { $0.id != deleted?.id }
         let decisions = DuplicateRule.recount(banks, entries: inputs(entries),
@@ -439,7 +439,7 @@ public struct Posting<ID: Hashable & Comparable> {
             if let index = decision.coveredEntry { coverage[index] = decision.receivedAt }
             var row = notices[i]
             guard row.id != deleted?.id else { continue }
-            let released = i == former && !decision.matchesEntry
+            let released = decision.group == formerGroup && !decision.possibleDuplicate && !row.countedByUser
             let promoted = decision.inheritsLink(hasOwn: row.creditID != nil || row.transfer != nil)
             if let deleted, released || promoted {
                 inherit(from: deleted, into: &row, released: released)
@@ -476,9 +476,9 @@ public struct Posting<ID: Hashable & Comparable> {
 
     private func inherit(from old: Row, into row: inout Row, released: Bool) {
         if released && old.transfer == .betweenCards { return }
-        if old.isOpening, old.creditID != nil, row.creditID == old.creditID {
+        if released, old.creditID != nil, row.creditID == old.creditID {
             row.creditAt = old.creditAt
-            row.isOpening = true
+            if old.isOpening { row.isOpening = true }
         }
         if row.creditID == nil, old.creditID != nil || old.transfer != nil {
             row.creditID = old.creditID

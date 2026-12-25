@@ -26,7 +26,8 @@ enum MissingNoticeStore {
     private static func signed(_ row: StoredNotice) -> Int64? {
         guard let amount = row.amount, amount > 0,
               let direction = row.direction.flatMap(Direction.init(rawValue:)) else { return nil }
-        return direction == .incoming ? amount : -amount
+        let delta = direction == .incoming ? amount : -amount
+        return row.isManual && row.otherCard?.isAutomatic == true ? -delta : delta
     }
 
     static func gaps(in context: ModelContext) throws -> [MissingNotice] {
@@ -34,15 +35,20 @@ enum MissingNoticeStore {
             $0.processed && $0.reviewReason == nil
         })
         let rows = try context.fetch(query)
-        let manual = rows.filter { $0.isManual && !$0.possibleDuplicate && $0.card?.isAutomatic == true }
+        let manual = rows.filter { row in
+            row.isManual && !row.possibleDuplicate && row.coveredAt == nil &&
+                (row.card?.isAutomatic == true || row.otherCard?.isAutomatic == true)
+        }
         let ignored = try context.fetch(FetchDescriptor<StoredIgnoredGap>())
         let keys = Set(ignored.filter { $0.entryID == nil }.map(\.key))
-        // A correction only answers its gap while it still holds the missing amount.
-        let corrections = Dictionary(ignored.compactMap { row in row.entryID.map { (row.key, $0) } },
-                                     uniquingKeysWith: { $1 })
-        func isCorrected(_ gap: MissingNotices.Gap) -> Bool {
-            guard let entryID = corrections[gap.key] else { return false }
-            return manual.contains { $0.syncID == entryID && signed($0) == gap.difference }
+        let corrections = Dictionary(grouping: ignored, by: \.key)
+        func isCorrected(_ gap: MissingNotices.Gap, account: String, date: Date) -> Bool {
+            guard let references = corrections[gap.key] else { return false }
+            return manual.contains { row in
+                guard row.isHistoryOnly, row.accountLast4 == account, row.receivedAt == date,
+                      signed(row) == gap.difference, let id = row.syncID else { return false }
+                return references.contains { $0.entryID == id }
+            }
         }
         var readings: [String: [MissingNotices.Reading]] = [:]
         var byID: [String: StoredNotice] = [:]
@@ -64,10 +70,10 @@ enum MissingNoticeStore {
                 guard owner == nil || owner == account, let amount = signed(row) else { return nil }
                 return .init(date: row.receivedAt, amount: amount)
             }
-            for gap in MissingNotices.gaps(account: account, readings: group, manual: entries, ignored: keys)
-            where !isCorrected(gap) {
+            for gap in MissingNotices.gaps(account: account, readings: group, manual: entries, ignored: keys) {
                 guard let first = byID[gap.previousID], let last = byID[gap.nextID] else { continue }
                 let date = first.receivedAt.addingTimeInterval(last.receivedAt.timeIntervalSince(first.receivedAt) / 2)
+                if isCorrected(gap, account: account, date: date) { continue }
                 result.append(MissingNotice(id: gap.key, previousID: first.persistentModelID,
                                             nextID: last.persistentModelID, difference: gap.difference, date: date))
             }

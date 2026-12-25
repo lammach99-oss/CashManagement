@@ -135,6 +135,11 @@ enum FeatureDemo {
         let pending = StoredNotice(manualAt: now)
         context.insert(pending)
         do {
+            let notice = BankNotice(source: .techcombank, title: "- VND 200", subtitle: "", body: "", receivedAt: now)
+            try NoticeStore.record(notice, id: UUID().uuidString, in: context)
+            fatalError("Inbox replay saved an unrelated insert")
+        } catch NoticeError.rawSave {}
+        do {
             try CreditStore.delete(id: card, in: context)
             fatalError("Deleted a card with an unrelated insert pending")
         } catch AssetError.save {}
@@ -207,6 +212,43 @@ enum FeatureDemo {
               try EntryStore.cards(in: context).first(where: { $0.id == before.id })?.amount == before.amount
         else { fatalError("Gap was posted twice or left open") }
         try NoticeStore.delete(row, in: context)
+
+        let balance = last.balance
+        last.balance = 2_910_000
+        try AfterSave.saveOnly(context)
+        let debit = EntryDraft(amount: 45_000, date: gap.date, card: .asset(before.id))
+        let warnings = try EntryStore.warnings(for: debit, editing: nil, in: context)
+        let debitID = try EntryStore.save(debit, editing: nil, accepting: warnings, in: context)
+        let matched = try EntryStore.record(debitID, in: context)
+        guard matched.coveredAt == last.receivedAt,
+              try MissingNoticeStore.gaps(in: context).first?.difference == -45_000
+        else { fatalError("Matched debit also explained a gap") }
+        try NoticeStore.delete(matched, in: context)
+
+        last.balance = 3_205_000
+        try AfterSave.saveOnly(context)
+        guard let cash = try EntryStore.cards(in: context).first(where: { $0.role == .cash }),
+              try MissingNoticeStore.gaps(in: context).first?.difference == 250_000
+        else { fatalError("Missing deposit gap") }
+        try AssetStore.setAmount(500_000, id: cash.id, in: context)
+        let move = EntryDraft(amount: 250_000, date: gap.date, card: .asset(cash.id), targetCardID: before.id)
+        let moveID = try EntryStore.save(move, editing: nil, accepting: [], in: context)
+        guard try MissingNoticeStore.gaps(in: context).isEmpty else { fatalError("Incoming move left a gap") }
+        try NoticeStore.delete(EntryStore.record(moveID, in: context), in: context)
+
+        last.balance = balance
+        let date = first.receivedAt
+        first.receivedAt = last.receivedAt
+        try AfterSave.saveOnly(context)
+        guard let tied = try MissingNoticeStore.gaps(in: context).first else { fatalError("Missing tied gap") }
+        let correction = try MissingNoticeStore.record(tied, in: context)
+        guard try MissingNoticeStore.gaps(in: context).isEmpty else { fatalError("Tied gap left open") }
+        var edit = try EntryStore.draft(for: correction, in: context)
+        edit.date = tied.date.addingTimeInterval(-40 * 86_400)
+        try EntryStore.save(edit, editing: correction, accepting: [], in: context)
+        guard try MissingNoticeStore.gaps(in: context).contains(tied) else { fatalError("Moved correction hid gap") }
+        first.receivedAt = date
+        try AfterSave.saveOnly(context)
         try MissingNoticeStore.ignore(gap, in: context)
         guard try MissingNoticeStore.gaps(in: context).isEmpty else { fatalError("Ignored gap reopened") }
     }

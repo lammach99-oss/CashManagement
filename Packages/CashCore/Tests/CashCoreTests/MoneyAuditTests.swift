@@ -34,6 +34,41 @@ extension PostingTests {
         XCTAssertEqual(owed(book, "loan"), 400)
     }
 
+    func testLinkedRepeatOwnsPaymentAsSoonAsManualExpenseIsDeleted() throws {
+        var book = Book()
+        try book.apply(.entry(entry("expense", 10, 100)), now: now)
+        try book.apply(.notice(notice("a", 20, 100, balance: 900)), now: now)
+        try book.apply(.notice(notice("b", 30, 100, balance: 900)), now: now)
+        XCTAssertEqual(book.rows["a"]?.matchesEntry, true)
+        try book.apply(.link("b", .init("loan", kind: .loan)), now: now)
+        try book.apply(.delete("expense"), now: now)
+        XCTAssertEqual(book.rows["a"]?.possibleDuplicate, true)
+        XCTAssertEqual(book.rows["b"]?.possibleDuplicate, false)
+        XCTAssertEqual(owed(book, "loan"), 400)
+        XCTAssertEqual(figures(book).totals.outgoing, 0)
+
+        let saved = book.rows
+        try book.apply(.rebuild, now: now)
+        XCTAssertEqual(book.rows, saved)
+        try book.apply(.notice(notice("week", 20 + 7 * 86_400, 100, balance: 800)), now: now)
+        XCTAssertEqual(book.rows["a"], saved["a"])
+        XCTAssertEqual(book.rows["b"], saved["b"])
+        XCTAssertEqual(owed(book, "loan"), 400)
+    }
+
+    func testReleasedPaymentFollowsOriginalWhenEarlierPlainRepeatArrivedLate() throws {
+        var book = Book()
+        try book.apply(.notice(notice("paid", 30, 100, balance: 900)), now: now)
+        try book.apply(.entry(entry("payment", 31, 100), payment: .init("loan", kind: .loan)), now: now)
+        try book.apply(.notice(notice("early", 20, 100, balance: 900)), now: now)
+        XCTAssertEqual(book.rows["paid"]?.matchesEntry, true)
+        try book.apply(.delete("payment"), now: now)
+        XCTAssertEqual(owed(book, "loan"), 400)
+        let saved = book.rows
+        try book.apply(.rebuild, now: now)
+        XCTAssertEqual(book.rows, saved)
+    }
+
     func testEarlierRepeatKeepsMarkedJoinedAndMatchedOwners() throws {
         var book = Book(cards: wallets())
         try book.apply(.notice(notice("bank", 36_300, 100, balance: 900)), now: now)
@@ -156,6 +191,20 @@ extension PostingTests {
 }
 
 extension PostingTests {
+    func testDeletingPaymentKeepsDebtReducedOnAlreadyLinkedNotice() throws {
+        var book = Book(cards: wallets())
+        let loan = Book.Link("loan", kind: .loan)
+        try book.apply(.notice(notice("debit", 10, 100, balance: 900)), now: time(10))
+        let payment = entry("payment", 30, 100, card: "bank")
+        try book.apply(.entry(payment, payment: loan), now: time(40))
+        try book.apply(.link("debit", loan), now: now)
+        XCTAssertEqual(owed(book, "loan", at: 20), 400)
+        try book.apply(.delete("payment"), now: now)
+        XCTAssertEqual(book.rows["debit"]?.creditAt, time(40))
+        XCTAssertEqual(book.rows["debit"]?.isOpening, false)
+        XCTAssertEqual(owed(book, "loan", at: 20), 400)
+    }
+
     func testDeletingOpeningKeepsEffectiveCreditDateOnAlreadyLinkedNotice() throws {
         var book = Book(cards: wallets())
         let loan = Book.Link("loan", kind: .loan)
@@ -185,6 +234,23 @@ extension PostingTests {
 }
 
 extension PostingTests {
+    func testReversedBurstUsesUniqueFinalBalanceAndLatestReceipt() throws {
+        var book = Book(cards: wallets())
+        for var row in [notice("end", 10, 20, .incoming, balance: 130),
+                        notice("middle", 20, 10, .incoming, balance: 110),
+                        notice("start", 30, 5, .incoming, balance: 100)] {
+            row.account = "mist"
+            try book.apply(.notice(row), now: now)
+        }
+        XCTAssertEqual(book.wallet("bank")?.amount, 130)
+        XCTAssertEqual(book.bank?.date, time(30))
+
+        var unrelated = notice("other", 5, 7, .incoming, balance: 200)
+        unrelated.account = "mist"
+        try book.apply(.notice(unrelated), now: now)
+        XCTAssertEqual(book.bank?.amount, 100)
+    }
+
     func testBankUsesOnlyUniqueReverseContinuityWithinWindow() throws {
         func bank(_ delay: Double, amount: Int64 = 10, direction: Direction = .incoming) throws -> Book {
             var first = notice("first", 36_000, 15, .incoming, balance: 115)
