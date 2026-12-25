@@ -22,17 +22,17 @@ struct WalletView: View {
     let onOpenReport: () -> Void
 
     @State private var assets: [AssetSnapshot] = []
+    @State private var firstGoldLinkCardID: PersistentIdentifier?
     @State private var navigationPath: [WalletRoute] = []
     @State private var monthSummary: MonthSummary?
     @State private var creditTotals: CreditTotals?
-    @State private var hasCredits = false
     @State private var referenceNow = Date()
     @State private var openedCardID: PersistentIdentifier?
     @State private var detailVisible = false
     @State private var openedScrollY: CGFloat = 0
     @State private var scrollMetrics = WalletScrollMetrics(scrollY: 0, visibleHeight: 0)
     @State private var stackOriginY: CGFloat = 0
-    @State private var dragOffset: CGFloat = 0
+    @GestureState private var cardDrag = CardDragState()
     @State private var isDraggingCard = false
     @State private var sheetTarget: AmountSheetTarget?
     @State private var goldHistoryTarget: GoldHistorySheetTarget?
@@ -84,10 +84,12 @@ struct WalletView: View {
         return CGFloat(assets.count - 1) * stripStep + closedCardHeight
     }
 
+    private var activeDragOffset: CGFloat {
+        isDraggingCard && cardDrag.isDragging ? cardDrag.offset : 0
+    }
+
     private var cardSpring: Animation {
-        reduceMotion
-            ? .easeInOut(duration: 0.22)
-            : .spring(duration: 0.45, bounce: 0.0)
+        .spring(duration: 0.45, bounce: 0.0)
     }
 
     private var hasError: Binding<Bool> {
@@ -196,6 +198,16 @@ struct WalletView: View {
         .task {
             await refreshPrices(force: false)
         }
+        .onChange(of: cardDrag.isDragging) { _, dragging in
+            if !dragging && isDraggingCard {
+                Task { @MainActor in
+                    isDraggingCard = false
+                }
+            }
+        }
+        .onDisappear {
+            isDraggingCard = false
+        }
         .onChange(of: reselectToken) { _, _ in
             if !navigationPath.isEmpty {
                 navigationPath.removeAll()
@@ -269,6 +281,7 @@ struct WalletView: View {
                         asset: opened,
                         referenceNow: referenceNow,
                         embedsScrollView: false,
+                        canLinkFirstGoldTrade: opened.id == firstGoldLinkCardID,
                         onEditAmount: {
                             sheetTarget = AmountSheetTarget(asset: opened)
                         },
@@ -279,6 +292,7 @@ struct WalletView: View {
                             closeCard(animated: false)
                         }
                     )
+                    .opacity(detailVisible ? 1 : 0)
                     .padding(.top, 16)
                 } else {
                     overviewHeader
@@ -335,6 +349,7 @@ struct WalletView: View {
             let openedCardTopY = openedScrollY + 4
             let detailOriginY = openedCardTopY + openedCardHeight + 16
             let detailHeight = max(180, effectiveViewportHeight - (openedCardHeight + 20))
+            let dragOffset = activeDragOffset
             let dragDetailFade: Double = isCardOpen ? Double(max(0, 1 - max(0, dragOffset) / 160)) : 1
 
             ScrollView {
@@ -377,6 +392,7 @@ struct WalletView: View {
                             asset: opened,
                             referenceNow: referenceNow,
                             embedsScrollView: true,
+                            canLinkFirstGoldTrade: opened.id == firstGoldLinkCardID,
                             onEditAmount: {
                                 sheetTarget = AmountSheetTarget(asset: opened)
                             },
@@ -391,6 +407,7 @@ struct WalletView: View {
                         .padding(.top, detailOriginY)
                         .opacity(detailVisible ? dragDetailFade : 0)
                         .offset(y: (detailVisible ? 0 : (reduceMotion ? 0 : 24)) + max(0, dragOffset) * 0.3)
+                        .animation(cardDrag.isDragging || reduceMotion ? nil : cardSpring, value: dragOffset)
                         .allowsHitTesting(isCardOpen)
                         .transition(.opacity)
                         .zIndex(20)
@@ -414,7 +431,7 @@ struct WalletView: View {
                             referenceNow: referenceNow,
                             calendar: calendar
                         ) {
-                            guard !isDraggingCard else { return }
+                            guard !isDraggingCard && !cardDrag.isDragging else { return }
                             if isThisOpen {
                                 closeCard()
                             } else {
@@ -426,6 +443,7 @@ struct WalletView: View {
                         .opacity(cardOpacity(isThisOpen: isThisOpen))
                         .offset(y: yPosition + settleOffset + (isThisOpen ? dragOffset : 0))
                         .animation(isCardOpen ? nil : settleAnimation(for: index), value: hasSettled)
+                        .animation(cardDrag.isDragging || reduceMotion ? nil : cardSpring, value: dragOffset)
                         .allowsHitTesting(!isCardOpen || isThisOpen)
                         .zIndex(isThisOpen ? 100 : Double(index))
                         .simultaneousGesture(
@@ -494,17 +512,23 @@ struct WalletView: View {
 
     private var cardDragGesture: some Gesture {
         DragGesture(minimumDistance: 12, coordinateSpace: .local)
-            .onChanged { value in
+            .updating($cardDrag) { value, state, _ in
                 let dy = value.translation.height
                 let dx = value.translation.width
-                if !isDraggingCard {
+                if !state.isDragging {
                     guard abs(dy) > abs(dx) else { return }
-                    isDraggingCard = true
+                    state.isDragging = true
                 }
                 if reduceMotion {
-                    dragOffset = max(0, dy * 0.25)
+                    state.offset = max(0, dy * 0.25)
                 } else {
-                    dragOffset = dy >= 0 ? dy : dy * 0.18
+                    state.offset = dy >= 0 ? dy : dy * 0.18
+                }
+            }
+            .onChanged { value in
+                if !isDraggingCard {
+                    guard abs(value.translation.height) > abs(value.translation.width) else { return }
+                    isDraggingCard = true
                 }
             }
             .onEnded { value in
@@ -513,10 +537,6 @@ struct WalletView: View {
                 let predicted = value.predictedEndTranslation.height
                 if wasDragging && (dy > 88 || predicted > 220) {
                     closeCard()
-                } else {
-                    withAnimation(cardSpring) {
-                        dragOffset = 0
-                    }
                 }
                 Task { @MainActor in
                     isDraggingCard = false
@@ -537,7 +557,7 @@ struct WalletView: View {
                 .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: totalAmount)
                 .accessibilityLabel("Tổng tài sản, \(LedgerFormat.spoken(totalText))")
 
-            if hasCredits, let creditTotals {
+            if let creditTotals, creditTotals.debts != 0 || creditTotals.lent != 0 {
                 netAfterDebtLine(net: creditTotals.net)
                     .padding(.top, 6)
             }
@@ -572,12 +592,9 @@ struct WalletView: View {
                     Text("Sau khi trừ nợ")
                         .font(AppFont.table)
                         .foregroundStyle(LedgerColors.secondaryText)
-                    Text(verbatim: plainNet)
+                    AmountText(value: plainNet)
                         .font(AppFont.tableStrong)
-                        .monospacedDigit()
                         .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.65)
                 }
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -634,29 +651,33 @@ struct WalletView: View {
 
     private func openCard(_ asset: AssetSnapshot, animated: Bool = true) {
         openedScrollY = scrollMetrics.scrollY
-        dragOffset = 0
-        if !animated || reduceMotion {
-            if animated {
-                withAnimation(.easeInOut(duration: 0.22)) {
-                    openedCardID = asset.id
-                    detailVisible = true
+        isDraggingCard = false
+        let targetID = asset.id
+        if !animated {
+            openedCardID = targetID
+            detailVisible = true
+        } else if reduceMotion {
+            detailVisible = false
+            openedCardID = targetID
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(16))
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    if openedCardID == targetID {
+                        detailVisible = true
+                    }
                 }
-            } else {
-                openedCardID = asset.id
-                detailVisible = true
             }
         } else {
             detailVisible = false
             withAnimation(cardSpring) {
-                openedCardID = asset.id
+                openedCardID = targetID
             }
             withAnimation(cardSpring.delay(0.10)) {
-                if openedCardID == asset.id {
+                if openedCardID == targetID {
                     detailVisible = true
                 }
             }
         }
-        let targetID = asset.id
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(140))
             if openedCardID == targetID {
@@ -667,23 +688,30 @@ struct WalletView: View {
 
     private func closeCard(animated: Bool = true) {
         let previousID = openedCardID
+        isDraggingCard = false
         if !animated {
             detailVisible = false
             openedCardID = nil
-            dragOffset = 0
         } else if reduceMotion {
-            withAnimation(.easeInOut(duration: 0.2)) {
+            withAnimation(.easeOut(duration: 0.16)) {
                 detailVisible = false
-                openedCardID = nil
-                dragOffset = 0
             }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(160))
+                if !detailVisible && openedCardID == previousID {
+                    openedCardID = nil
+                    if let previousID {
+                        focusedCardID = previousID
+                    }
+                }
+            }
+            return
         } else {
             withAnimation(.easeOut(duration: 0.16)) {
                 detailVisible = false
             }
             withAnimation(cardSpring) {
                 openedCardID = nil
-                dragOffset = 0
             }
         }
         if let previousID {
@@ -715,6 +743,21 @@ struct WalletView: View {
         let calendar = LedgerFormat.calendar
         do {
             let loadedAssets = try AssetStore.load(in: context)
+            let storedByOrder = try context.fetch(
+                FetchDescriptor<StoredAsset>(sortBy: [SortDescriptor(\.sortOrder)])
+            )
+            let computedFirstGoldLinkID: PersistentIdentifier?
+            if storedByOrder.contains(where: { $0.usesGoldTrades }) {
+                computedFirstGoldLinkID = nil
+            } else {
+                computedFirstGoldLinkID = storedByOrder.first { asset in
+                    guard !asset.isAutomatic, let holdings = try? asset.holdings() else { return false }
+                    return holdings.coinIDs.isEmpty && holdings.contains {
+                        if case .gold = $0 { return true }
+                        return false
+                    }
+                }?.persistentModelID
+            }
             let loadedSummary = try AssetStore.monthSummary(now: referenceNow, calendar: calendar, in: context)
             let creditCount = try context.fetchCount(FetchDescriptor<StoredCredit>())
             let loadedCreditTotals: CreditTotals? = creditCount > 0 ? try CreditStore.totals(in: context) : nil
@@ -722,13 +765,13 @@ struct WalletView: View {
 
             let applyState = {
                 assets = loadedAssets
+                firstGoldLinkCardID = computedFirstGoldLinkID
                 monthSummary = loadedSummary
-                hasCredits = creditCount > 0
                 creditTotals = loadedCreditTotals
                 if !openStillExists {
                     openedCardID = nil
                     detailVisible = false
-                    dragOffset = 0
+                    isDraggingCard = false
                 }
             }
 
@@ -874,6 +917,11 @@ struct WalletView: View {
     #endif
 }
 
+private struct CardDragState: Equatable {
+    var isDragging = false
+    var offset: CGFloat = 0
+}
+
 private struct WalletScrollMetrics: Equatable {
     var scrollY: CGFloat
     var visibleHeight: CGFloat
@@ -1010,18 +1058,15 @@ private struct MonthOverviewButton: View {
     }
 
     private func accessibilityRow(label: String, value: String, color: Color) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(label)
                 .font(AppFont.label)
                 .foregroundStyle(LedgerColors.secondaryText)
-            Spacer(minLength: 8)
-            Text(verbatim: value)
+            AmountText(value: value)
                 .font(AppFont.strong)
-                .monospacedDigit()
                 .foregroundStyle(color)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -1164,22 +1209,30 @@ private struct WalletCardView: View {
     @ViewBuilder
     private func trailingAmount(large: Bool) -> some View {
         if asset.updatedAt != nil {
-            Text(verbatim: LedgerFormat.displayPlainAmount(asset.amount))
-                .font(large ? AppFont.hero : AppFont.cardAmount)
-                .monospacedDigit()
-                .foregroundStyle(LedgerColors.onNote)
-                .lineLimit(1)
-                .minimumScaleFactor(0.65)
+            if dynamicTypeSize.isAccessibilitySize {
+                AmountText(value: LedgerFormat.displayPlainAmount(asset.amount))
+                    .font(large ? AppFont.hero : AppFont.cardAmount)
+                    .foregroundStyle(LedgerColors.onNote)
+            } else {
+                Text(verbatim: LedgerFormat.displayPlainAmount(asset.amount))
+                    .font(large ? AppFont.hero : AppFont.cardAmount)
+                    .monospacedDigit()
+                    .foregroundStyle(LedgerColors.onNote)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+            }
         } else if !asset.holdings.isEmpty {
             Text("Chưa có giá")
                 .font(AppFont.labelMedium)
                 .foregroundStyle(LedgerColors.onNote)
-                .lineLimit(1)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
         } else {
             Text("Chưa nhập")
                 .font(AppFont.labelMedium)
                 .foregroundStyle(LedgerColors.onNote)
-                .lineLimit(1)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
         }
     }
 

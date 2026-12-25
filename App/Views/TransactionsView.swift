@@ -339,6 +339,19 @@ struct TransactionsView: View {
                     .listRowBackground(LedgerColors.canvas)
                 }
 
+                if let footer = LedgerFormat.exclusionFooter(
+                    reviewCount: 0,
+                    duplicateCount: summary.duplicateCount
+                ) {
+                    Text(verbatim: footer)
+                        .font(AppFont.label)
+                        .foregroundStyle(LedgerColors.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(LedgerColors.canvas)
+                }
+
                 listModeHeader(count: visibleSnapshots.count)
                     .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 4, trailing: 20))
                     .listRowSeparator(.hidden)
@@ -428,6 +441,7 @@ struct TransactionsView: View {
         let weekday = LedgerFormat.weekdayName(day, calendar: calendar)
         let dayOutgoing = cell?.outgoing ?? 0
         let dayIncoming = cell?.incoming ?? 0
+        let dayItemCount = cell?.itemCount ?? 0
         let clampedBigDay = min(bigDaySize, 112)
 
         let numberView = Text(verbatim: "\(dayNumber)")
@@ -455,7 +469,7 @@ struct TransactionsView: View {
                     .foregroundStyle(LedgerColors.moneyIn)
             }
             if dayOutgoing == 0 && dayIncoming == 0 {
-                Text("Không có giao dịch")
+                Text(dayItemCount == 0 ? "Không có giao dịch" : "Không tính vào thu chi")
                     .font(AppFont.label)
                     .foregroundStyle(LedgerColors.secondaryText)
             }
@@ -488,6 +502,7 @@ struct TransactionsView: View {
             weekday: weekday,
             dayOutgoing: dayOutgoing,
             dayIncoming: dayIncoming,
+            dayItemCount: dayItemCount,
             summary: summary,
             calendar: calendar
         ))
@@ -620,6 +635,7 @@ struct TransactionsView: View {
         weekday: String,
         dayOutgoing: Int64,
         dayIncoming: Int64,
+        dayItemCount: Int,
         summary: MonthSummary,
         calendar: Calendar
     ) -> String {
@@ -631,7 +647,7 @@ struct TransactionsView: View {
             parts.append("tiền vào \(LedgerFormat.displayAmount(dayIncoming))")
         }
         if dayOutgoing == 0 && dayIncoming == 0 {
-            parts.append("không có giao dịch")
+            parts.append(dayItemCount == 0 ? "không có giao dịch" : "không tính vào thu chi")
         }
         parts.append("cả tháng tiền ra \(LedgerFormat.displayAmount(summary.outgoing)), tiền vào \(LedgerFormat.displayAmount(summary.incoming))")
         return LedgerFormat.spoken(parts.joined(separator: ", "))

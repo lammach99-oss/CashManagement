@@ -282,33 +282,12 @@ private struct CalculatorOperationButton: View {
     }
 }
 
-struct SecondaryButtonPair: View {
-    struct Item {
-        let title: String
-        let symbol: String
-        let action: () -> Void
-    }
-
+struct SecondaryActionButton: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    let leading: Item
-    let trailing: Item
+    let item: SecondaryButtonPair.Item
 
     var body: some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(spacing: 10) {
-                button(for: leading)
-                button(for: trailing)
-            }
-        } else {
-            HStack(spacing: 10) {
-                button(for: leading)
-                button(for: trailing)
-            }
-        }
-    }
-
-    private func button(for item: Item) -> some View {
         Button(action: item.action) {
             HStack(spacing: 7) {
                 Image(systemName: item.symbol)
@@ -332,5 +311,32 @@ struct SecondaryButtonPair: View {
             .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         }
         .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.88))
+    }
+}
+
+struct SecondaryButtonPair: View {
+    struct Item {
+        let title: String
+        let symbol: String
+        let action: () -> Void
+    }
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    let leading: Item
+    let trailing: Item
+
+    var body: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(spacing: 10) {
+                SecondaryActionButton(item: leading)
+                SecondaryActionButton(item: trailing)
+            }
+        } else {
+            HStack(spacing: 10) {
+                SecondaryActionButton(item: leading)
+                SecondaryActionButton(item: trailing)
+            }
+        }
     }
 }

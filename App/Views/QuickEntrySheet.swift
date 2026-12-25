@@ -15,6 +15,7 @@ struct QuickEntrySheet: View {
     @State private var categories: [SpendingCategory] = []
     @State private var cards: [AssetSnapshot] = []
     @State private var creditCards: [CreditSnapshot] = []
+    @State private var keptCardName: String? = nil
     @State private var maxDate = Date()
     @State private var showRawNotice = false
     @State private var showingAddCategoryAlert = false
@@ -167,10 +168,12 @@ struct QuickEntrySheet: View {
                                 cards: cards,
                                 creditCards: creditCards,
                                 selectedCard: currentDraft.card,
+                                unavailableCardName: keptCardName,
                                 preview: cardPreview(currentDraft),
                                 onSelect: { choice in
                                     isContentFocused = false
                                     draft?.card = choice
+                                    keptCardName = resolveKeptCardName(for: choice, among: cards)
                                 }
                             )
                             .padding(.vertical, 2)
@@ -411,6 +414,18 @@ struct QuickEntrySheet: View {
     }
 
     @MainActor
+    private func resolveKeptCardName(for choice: CardChoice, among availableCards: [AssetSnapshot]) -> String? {
+        guard case .asset(let id) = choice,
+              !availableCards.contains(where: { $0.id == id }),
+              let editingID,
+              let card = try? EntryStore.record(editingID, in: context).card,
+              card.persistentModelID == id else {
+            return nil
+        }
+        return card.name
+    }
+
+    @MainActor
     private func reloadCards() {
         guard let draft else { return }
         do {
@@ -418,16 +433,25 @@ struct QuickEntrySheet: View {
             creditCards = try EntryStore.creditCards(in: context)
             switch draft.card {
             case .asset(let id):
-                if !cards.contains(where: { $0.id == id }),
-                   try editingID.map({ try EntryStore.record($0, in: context).card?.persistentModelID == id }) != true {
-                    self.draft?.card = .none
+                if !cards.contains(where: { $0.id == id }) {
+                    if let editingID,
+                       let card = try EntryStore.record(editingID, in: context).card,
+                       card.persistentModelID == id {
+                        keptCardName = card.name
+                    } else {
+                        keptCardName = nil
+                        self.draft?.card = .none
+                    }
+                } else {
+                    keptCardName = nil
                 }
             case .credit(let id):
+                keptCardName = nil
                 if !creditCards.contains(where: { $0.id == id }) {
                     self.draft?.card = .none
                 }
             case .none:
-                break
+                keptCardName = nil
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -441,13 +465,14 @@ struct QuickEntrySheet: View {
         maxDate = Date()
 
         do {
+            let availableCards = try EntryStore.cards(in: context)
             var loadedDraft: EntryDraft
             var initialExpression = AmountExpression()
             switch target.mode {
             case .new:
                 loadedDraft = try EntryStore.newDraft(in: context)
-                if let id = target.cardID, try EntryStore.cards(in: context).contains(where: { $0.id == id }) {
-                    loadedDraft.card = .asset(id)
+                if let id = target.cardID {
+                    loadedDraft.card = availableCards.contains(where: { $0.id == id }) ? .asset(id) : .none
                 }
             case .edit(let id):
                 loadedDraft = try EntryStore.draft(for: id, in: context)
@@ -490,9 +515,10 @@ struct QuickEntrySheet: View {
 
             expression = initialExpression
             draft = loadedDraft
-            cards = try EntryStore.cards(in: context)
+            cards = availableCards
             creditCards = try EntryStore.creditCards(in: context)
             categories = try EntryStore.categories(loadedDraft.direction, in: context)
+            keptCardName = resolveKeptCardName(for: loadedDraft.card, among: availableCards)
         } catch {
             errorMessage = error.localizedDescription
         }

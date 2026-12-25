@@ -294,7 +294,7 @@ private struct GoldSummarySection: View {
                     .font(AppFont.label)
                     .foregroundStyle(LedgerColors.secondaryText)
 
-                AmountText(value: LedgerFormat.unsignedAmount(row.day.buy), smallerCurrency: true)
+                AmountText(value: LedgerFormat.displayAmount(row.day.buy), smallerCurrency: true)
                     .font(AppFont.hero)
                     .foregroundStyle(.primary)
                     .contentTransition(reduceMotion ? .identity : .numericText())
@@ -350,7 +350,7 @@ private struct GoldSummarySection: View {
             Text("Bán ra")
                 .font(AppFont.label)
                 .foregroundStyle(LedgerColors.secondaryText)
-            AmountText(value: LedgerFormat.plainAmount(row.day.sell))
+            AmountText(value: LedgerFormat.displayPlainAmount(row.day.sell))
                 .font(AppFont.heading)
                 .foregroundStyle(.primary)
         }
@@ -361,7 +361,7 @@ private struct GoldSummarySection: View {
         let deltaText: String
         let deltaColor: Color
         if let delta = row.buyDelta {
-            deltaText = LedgerFormat.netPlainAmount(delta, masked: false, showPlus: true)
+            deltaText = LedgerFormat.netPlainAmount(delta, showPlus: true)
             if delta > 0 {
                 deltaColor = LedgerColors.moneyIn
             } else if delta < 0 {
@@ -530,7 +530,7 @@ private struct GoldHistoryChartSection: View {
                         .foregroundStyle(LedgerColors.separator)
                     AxisValueLabel {
                         if let amount = value.as(Double.self) {
-                            Text(verbatim: LedgerFormat.shortAxisAmount(amount, masked: false))
+                            Text(verbatim: LedgerFormat.shortAxisAmount(amount))
                                 .font(AppFont.axis)
                                 .foregroundStyle(LedgerColors.secondaryText)
                                 .monospacedDigit()
@@ -573,17 +573,19 @@ private struct GoldHistoryChartSection: View {
     @ViewBuilder
     private var topReadout: some View {
         if let selectedDay {
+            let readout = "Mua vào \(LedgerFormat.displayPlainAmount(selectedDay.buy)), bán ra \(LedgerFormat.displayPlainAmount(selectedDay.sell))"
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: LedgerFormat.dayMonthYear(selectedDay.day, calendar: calendar))
                     .font(AppFont.caption)
                     .foregroundStyle(LedgerColors.secondaryText)
                     .monospacedDigit()
 
-                Text(verbatim: "Mua vào \(LedgerFormat.plainAmount(selectedDay.buy)), bán ra \(LedgerFormat.plainAmount(selectedDay.sell))")
+                Text(verbatim: readout)
                     .font(AppFont.labelMedium)
                     .foregroundStyle(.primary)
                     .monospacedDigit()
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(LedgerFormat.spoken(readout))
             }
             .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
         } else {
@@ -704,7 +706,7 @@ private struct GoldHistoryTableSection: View {
                 .minimumScaleFactor(0.8)
                 .frame(width: dateColumnWidth, alignment: .leading)
 
-            Text(verbatim: LedgerFormat.plainAmount(row.day.buy))
+            Text(verbatim: LedgerFormat.displayPlainAmount(row.day.buy))
                 .font(AppFont.caption)
                 .foregroundStyle(.primary)
                 .monospacedDigit()
@@ -712,7 +714,7 @@ private struct GoldHistoryTableSection: View {
                 .minimumScaleFactor(0.75)
                 .frame(maxWidth: .infinity, alignment: .trailing)
 
-            Text(verbatim: LedgerFormat.plainAmount(row.day.sell))
+            Text(verbatim: LedgerFormat.displayPlainAmount(row.day.sell))
                 .font(AppFont.caption)
                 .foregroundStyle(LedgerColors.secondaryText)
                 .monospacedDigit()
@@ -742,7 +744,7 @@ private struct GoldHistoryTableSection: View {
                 Text("Mua vào")
                     .font(AppFont.label)
                     .foregroundStyle(LedgerColors.secondaryText)
-                AmountText(value: LedgerFormat.plainAmount(row.day.buy))
+                AmountText(value: LedgerFormat.displayPlainAmount(row.day.buy))
                     .font(AppFont.tableStrong)
                     .foregroundStyle(.primary)
             }
@@ -751,7 +753,7 @@ private struct GoldHistoryTableSection: View {
                 Text("Bán ra")
                     .font(AppFont.label)
                     .foregroundStyle(LedgerColors.secondaryText)
-                AmountText(value: LedgerFormat.plainAmount(row.day.sell))
+                AmountText(value: LedgerFormat.displayPlainAmount(row.day.sell))
                     .font(AppFont.tableStrong)
                     .foregroundStyle(LedgerColors.secondaryText)
             }

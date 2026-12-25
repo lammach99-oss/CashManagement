@@ -211,11 +211,12 @@ struct GoldTradeFormSheet: View {
                     .foregroundStyle(.primary)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .frame(minHeight: 36)
+                    .frame(minHeight: 44)
                     .background(
                         LedgerColors.controlFill,
                         in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                     )
+                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .accessibilityLabel(LedgerFormat.spoken(buttonLabel))
             }
             .buttonStyle(.plain)

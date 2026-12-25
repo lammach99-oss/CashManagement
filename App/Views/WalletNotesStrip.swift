@@ -12,6 +12,7 @@ struct WalletNotesStrip: View {
     let cards: [AssetSnapshot]
     let creditCards: [CreditSnapshot]
     let selectedCard: CardChoice
+    let unavailableCardName: String?
     let preview: WalletPreview?
     let onSelect: (CardChoice) -> Void
 
@@ -20,6 +21,7 @@ struct WalletNotesStrip: View {
         cards: [AssetSnapshot],
         creditCards: [CreditSnapshot] = [],
         selectedCard: CardChoice,
+        unavailableCardName: String? = nil,
         preview: WalletPreview?,
         onSelect: @escaping (CardChoice) -> Void
     ) {
@@ -27,6 +29,7 @@ struct WalletNotesStrip: View {
         self.cards = cards
         self.creditCards = creditCards
         self.selectedCard = selectedCard
+        self.unavailableCardName = unavailableCardName
         self.preview = preview
         self.onSelect = onSelect
     }
@@ -41,10 +44,17 @@ struct WalletNotesStrip: View {
         return creditCards.first { $0.id == id }
     }
 
+    private var unavailableValueText: String {
+        if let unavailableCardName, !unavailableCardName.isEmpty {
+            return "\(unavailableCardName), không nhận giao dịch mới"
+        }
+        return "Không nhận giao dịch mới"
+    }
+
     private var selectedValueText: String {
         switch selectedCard {
         case .asset:
-            guard let card = selectedAsset else { return "Chỉ ghi lại" }
+            guard let card = selectedAsset else { return unavailableValueText }
             if case .remaining(let remaining) = preview {
                 return "\(card.name), còn \(LedgerFormat.displayPlainAmount(remaining))"
             }
@@ -54,7 +64,7 @@ struct WalletNotesStrip: View {
             return "\(card.name), chưa nhập"
 
         case .credit:
-            guard let credit = selectedCredit else { return "Chỉ ghi lại" }
+            guard let credit = selectedCredit else { return unavailableValueText }
             let owed: Int64
             if case .owed(let projected) = preview {
                 owed = projected

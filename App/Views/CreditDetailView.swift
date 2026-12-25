@@ -339,11 +339,12 @@ struct CreditDetailView: View {
         plan: InstallmentPlan,
         result: InstallmentResult
     ) -> some View {
-        Section {
-            DisclosureGroup(
-                "Lịch trả góp (\(credit.paidPeriods)/\(plan.months) kỳ)",
-                isExpanded: $showSchedule
-            ) {
+        let scheduleTitle = LedgerFormat.hidesAmounts
+            ? "Lịch trả góp (\(LedgerFormat.maskedAmount) kỳ)"
+            : "Lịch trả góp (\(credit.paidPeriods)/\(plan.months) kỳ)"
+
+        return Section {
+            DisclosureGroup(isExpanded: $showSchedule) {
                 ForEach(result.periods, id: \.number) { period in
                     let isPaid = period.number <= credit.paidPeriods
                     InstallmentPeriodRow(period: period, isPaid: isPaid)
@@ -351,6 +352,11 @@ struct CreditDetailView: View {
                         .listRowSeparatorTint(LedgerColors.separator)
                         .listRowBackground(LedgerColors.canvas)
                 }
+            } label: {
+                Text(verbatim: scheduleTitle)
+                    .accessibilityLabel(
+                        LedgerFormat.hidesAmounts ? "Lịch trả góp, số kỳ đã ẩn" : scheduleTitle
+                    )
             }
             .font(AppFont.rowTitle)
             .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
@@ -403,14 +409,16 @@ struct CreditDetailView: View {
             }
 
             if !trimmedNote.isEmpty {
+                let displayNote = LedgerFormat.displayNote(trimmedNote)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Ghi chú")
                         .font(AppFont.label)
                         .foregroundStyle(LedgerColors.secondaryText)
-                    Text(verbatim: trimmedNote)
+                    Text(verbatim: displayNote)
                         .font(AppFont.body)
                         .foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel(LedgerFormat.spoken(displayNote))
                 }
                 .padding(.vertical, 2)
                 .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
@@ -573,23 +581,31 @@ private struct CreditDetailHeader: View {
             }
 
             if credit.kind == .card, let limit = credit.limit, limit > 0 {
+                let hides = LedgerFormat.hidesAmounts
                 let used = max(Int64(0), credit.status.owed)
                 let available = max(Int64(0), limit - used)
                 let ratio = min(1.0, max(0.0, CGFloat(used) / CGFloat(limit)))
                 let overLimit = used > limit
 
                 VStack(alignment: .leading, spacing: 6) {
-                    GeometryReader { proxy in
-                        let width = barFilled ? proxy.size.width * ratio : 0
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(LedgerColors.controlFill)
-                            Capsule()
-                                .fill(overLimit ? LedgerColors.moneyOut : LedgerColors.accent)
-                                .frame(width: min(proxy.size.width, max(ratio > 0 && barFilled ? 4 : 0, width)))
+                    if hides {
+                        Capsule()
+                            .fill(LedgerColors.controlFill)
+                            .frame(height: 5)
+                            .accessibilityHidden(true)
+                    } else {
+                        GeometryReader { proxy in
+                            let width = barFilled ? proxy.size.width * ratio : 0
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(LedgerColors.controlFill)
+                                Capsule()
+                                    .fill(overLimit ? LedgerColors.moneyOut : LedgerColors.accent)
+                                    .frame(width: min(proxy.size.width, max(ratio > 0 && barFilled ? 4 : 0, width)))
+                            }
                         }
+                        .frame(height: 5)
+                        .accessibilityHidden(true)
                     }
-                    .frame(height: 5)
-                    .accessibilityHidden(true)
 
                     Text(verbatim: overLimit
                          ? "Vượt hạn mức \(LedgerFormat.displayPlainAmount(used - limit))"
@@ -602,11 +618,17 @@ private struct CreditDetailHeader: View {
             }
 
             if let plan = credit.plan, plan.months > 0 {
+                let hides = LedgerFormat.hidesAmounts
                 let totalMonths = max(1, plan.months)
                 let paid = min(totalMonths, max(0, credit.paidPeriods))
 
                 VStack(alignment: .leading, spacing: 6) {
-                    if totalMonths <= 24 {
+                    if hides {
+                        Capsule()
+                            .fill(LedgerColors.controlFill)
+                            .frame(height: 5)
+                            .accessibilityHidden(true)
+                    } else if totalMonths <= 24 {
                         HStack(spacing: 3) {
                             ForEach(0..<totalMonths, id: \.self) { index in
                                 Capsule()
@@ -632,7 +654,7 @@ private struct CreditDetailHeader: View {
                         .accessibilityHidden(true)
                     }
 
-                    Text(verbatim: "\(paid)/\(totalMonths) kỳ")
+                    Text(verbatim: hides ? "\(LedgerFormat.maskedAmount) kỳ" : "\(paid)/\(totalMonths) kỳ")
                         .font(AppFont.label)
                         .monospacedDigit()
                         .foregroundStyle(LedgerColors.secondaryText)
@@ -641,7 +663,7 @@ private struct CreditDetailHeader: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(LedgerFormat.spoken("\(credit.name), \(heroLabel) \(heroAmount), \(stateDisplay.spoken)."))
+        .accessibilityLabel(voiceOverLabel)
         .onAppear {
             guard !barFilled else { return }
             if reduceMotion {
@@ -653,6 +675,33 @@ private struct CreditDetailHeader: View {
             }
         }
     }
+
+    private var voiceOverLabel: String {
+        var parts = [
+            credit.name,
+            "\(heroLabel) \(heroAmount)",
+            stateDisplay.spoken
+        ]
+        if credit.kind == .card, let limit = credit.limit, limit > 0 {
+            let used = max(Int64(0), credit.status.owed)
+            let available = max(Int64(0), limit - used)
+            if used > limit {
+                parts.append("vượt hạn mức \(LedgerFormat.displayAmount(used - limit))")
+            } else {
+                parts.append("còn dùng được \(LedgerFormat.displayAmount(available))")
+            }
+        }
+        if let plan = credit.plan, plan.months > 0 {
+            let totalMonths = max(1, plan.months)
+            let paid = min(totalMonths, max(0, credit.paidPeriods))
+            if LedgerFormat.hidesAmounts {
+                parts.append("số kỳ trả góp đã ẩn")
+            } else {
+                parts.append("đã trả \(paid) trên \(totalMonths) kỳ")
+            }
+        }
+        return LedgerFormat.spoken(parts.joined(separator: ", ") + ".")
+    }
 }
 
 struct InstallmentPeriodRow: View {
@@ -661,6 +710,10 @@ struct InstallmentPeriodRow: View {
     let period: InstallmentPeriod
     var isPaid: Bool = false
     var allowsMasking: Bool = true
+
+    private var isMasked: Bool {
+        allowsMasking && LedgerFormat.hidesAmounts
+    }
 
     private func formatPlain(_ value: Int64) -> String {
         allowsMasking ? LedgerFormat.displayPlainAmount(value) : LedgerFormat.plainAmount(value)
@@ -682,13 +735,16 @@ struct InstallmentPeriodRow: View {
     }
 
     var body: some View {
+        let showPaid = isPaid && !isMasked
+        let periodSpoken = isMasked ? "Kỳ đã ẩn" : "Kỳ \(period.number)\(isPaid ? ", đã trả" : "")"
+
         VStack(alignment: .leading, spacing: 4) {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 2) {
                     periodTitle
                     AmountText(value: formatPlain(period.payment))
                         .font(AppFont.tableStrong)
-                        .foregroundStyle(isPaid ? LedgerColors.secondaryText : .primary)
+                        .foregroundStyle(showPaid ? LedgerColors.secondaryText : .primary)
                 }
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -696,7 +752,7 @@ struct InstallmentPeriodRow: View {
                     Spacer(minLength: 8)
                     AmountText(value: formatPlain(period.payment))
                         .font(AppFont.tableStrong)
-                        .foregroundStyle(isPaid ? LedgerColors.secondaryText : .primary)
+                        .foregroundStyle(showPaid ? LedgerColors.secondaryText : .primary)
                 }
             }
 
@@ -713,21 +769,22 @@ struct InstallmentPeriodRow: View {
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(LedgerFormat.spoken("Kỳ \(period.number)\(isPaid ? ", đã trả" : ""), thanh toán \(formatSpoken(period.payment)), \(breakdownText), còn lại \(formatSpoken(period.remaining))."))
+        .accessibilityLabel(LedgerFormat.spoken("\(periodSpoken), thanh toán \(formatSpoken(period.payment)), \(breakdownText), còn lại \(formatSpoken(period.remaining))."))
     }
 
     private var periodTitle: some View {
-        HStack(spacing: 6) {
-            if isPaid {
+        let showPaid = isPaid && !isMasked
+        return HStack(spacing: 6) {
+            if showPaid {
                 Image(systemName: "checkmark.circle")
                     .symbolVariant(.none)
                     .font(AppFont.caption)
                     .foregroundStyle(LedgerColors.moneyIn)
                     .accessibilityHidden(true)
             }
-            Text(verbatim: "Kỳ \(period.number)")
+            Text(verbatim: isMasked ? "Kỳ \(LedgerFormat.maskedAmount)" : "Kỳ \(period.number)")
                 .font(AppFont.tableStrong)
-                .foregroundStyle(isPaid ? LedgerColors.secondaryText : .primary)
+                .foregroundStyle(showPaid ? LedgerColors.secondaryText : .primary)
         }
     }
 }

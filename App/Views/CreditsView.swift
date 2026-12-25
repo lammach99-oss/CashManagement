@@ -768,11 +768,26 @@ private struct CreditListRow: View {
         return credit.status.owed > limit
     }
 
+    private var overLimitFragment: String? {
+        guard isOverLimit, let limit = credit.limit else { return nil }
+        return "vượt hạn mức \(LedgerFormat.displayPlainAmount(credit.status.owed - limit))"
+    }
+
     private var subtitleText: String {
         if stateDisplay.isOverdue {
+            if let overLimitFragment {
+                return "\(stateDisplay.text), \(overLimitFragment)"
+            }
             return stateDisplay.text
         }
         if let plan = credit.plan, plan.months > 0 {
+            if LedgerFormat.hidesAmounts {
+                if let due = credit.status.due, case .toPay = credit.status.state {
+                    let prefix = credit.kind == .lent ? "Hẹn" : "Hạn"
+                    return "\(prefix) \(LedgerFormat.dayMonth(due, calendar: calendar)), kỳ \(LedgerFormat.maskedAmount)"
+                }
+                return "\(stateDisplay.text), \(LedgerFormat.maskedAmount) kỳ"
+            }
             let nextPeriod = min(plan.months, credit.paidPeriods + 1)
             if let due = credit.status.due, case .toPay = credit.status.state {
                 let prefix = credit.kind == .lent ? "Hẹn" : "Hạn"
@@ -780,10 +795,19 @@ private struct CreditListRow: View {
             }
             return "\(stateDisplay.text), \(credit.paidPeriods)/\(plan.months) kỳ"
         }
-        if isOverLimit, let limit = credit.limit {
-            return "\(stateDisplay.text), vượt hạn mức \(LedgerFormat.displayPlainAmount(credit.status.owed - limit))"
+        if let overLimitFragment {
+            return "\(stateDisplay.text), \(overLimitFragment)"
         }
         return stateDisplay.text
+    }
+
+    private var secondaryTotalDebtText: String? {
+        guard case .toPay(let dueAmount, _) = credit.status.state,
+              credit.status.owed != dueAmount else {
+            return nil
+        }
+        let label = credit.kind == .lent ? "Tổng" : "Tổng nợ"
+        return "\(label) \(CreditFormat.owedPlainText(credit.status.owed))"
     }
 
     private var subtitleColor: Color {
@@ -836,6 +860,14 @@ private struct CreditListRow: View {
                             AmountText(value: amountText)
                                 .font(AppFont.strong)
                                 .foregroundStyle(amountColor)
+
+                            if let secondaryTotalDebtText {
+                                Text(verbatim: secondaryTotalDebtText)
+                                    .font(AppFont.label)
+                                    .monospacedDigit()
+                                    .foregroundStyle(LedgerColors.secondaryText)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
@@ -865,14 +897,25 @@ private struct CreditListRow: View {
                                     .font(AppFont.label)
                                     .monospacedDigit()
                                     .foregroundStyle(subtitleColor)
-                                    .lineLimit(1)
+                                    .lineLimit(2)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
 
-                            AmountText(value: amountText)
-                                .font(AppFont.strong)
-                                .foregroundStyle(amountColor)
-                                .layoutPriority(1)
+                            VStack(alignment: .trailing, spacing: 2) {
+                                AmountText(value: amountText)
+                                    .font(AppFont.strong)
+                                    .foregroundStyle(amountColor)
+
+                                if let secondaryTotalDebtText {
+                                    Text(verbatim: secondaryTotalDebtText)
+                                        .font(AppFont.caption)
+                                        .monospacedDigit()
+                                        .foregroundStyle(LedgerColors.secondaryText)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.8)
+                                }
+                            }
+                            .layoutPriority(1)
                         }
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
@@ -914,11 +957,19 @@ private struct CreditListRow: View {
         var parts = [credit.name, stateDisplay.spoken]
         if let amount = CreditFormat.amountToPayNow(for: credit), amount > 0 {
             parts.append("\(CreditFormat.dueLabel(for: credit.kind)) \(LedgerFormat.displayAmount(amount))")
+            if credit.status.owed != amount {
+                let label = credit.kind == .lent ? "tổng cho vay" : "tổng nợ"
+                parts.append("\(label) \(CreditFormat.owedText(credit.status.owed))")
+            }
         } else {
             parts.append(CreditFormat.owedText(credit.status.owed))
         }
         if let plan = credit.plan, plan.months > 0 {
-            parts.append("đã trả \(credit.paidPeriods) trên \(plan.months) kỳ")
+            if LedgerFormat.hidesAmounts {
+                parts.append("số kỳ trả góp đã ẩn")
+            } else {
+                parts.append("đã trả \(credit.paidPeriods) trên \(plan.months) kỳ")
+            }
         }
         if isOverLimit, let limit = credit.limit {
             parts.append("vượt hạn mức \(LedgerFormat.displayAmount(credit.status.owed - limit))")

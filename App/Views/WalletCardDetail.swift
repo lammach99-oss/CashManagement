@@ -10,6 +10,7 @@ struct WalletCardDetail: View {
     let asset: AssetSnapshot
     let referenceNow: Date
     let embedsScrollView: Bool
+    var canLinkFirstGoldTrade: Bool = false
     let onEditAmount: () -> Void
     let onRefreshPrices: () async -> Void
     let onMissingCard: () -> Void
@@ -38,6 +39,18 @@ struct WalletCardDetail: View {
             if case .gold = holding { return true }
             return false
         }
+    }
+
+    private var canTakeEntries: Bool {
+        asset.holdings.isEmpty && !asset.usesGoldTrades
+    }
+
+    private var canAddGoldTrade: Bool {
+        asset.usesGoldTrades || (holdsGold && canLinkFirstGoldTrade)
+    }
+
+    private var referenceMonth: Date {
+        Ledger.month(of: referenceNow, calendar: LedgerFormat.calendar)
     }
 
     private var manualGoldChi: Decimal? {
@@ -99,6 +112,9 @@ struct WalletCardDetail: View {
         .onChange(of: asset) { oldValue, newValue in
             reload(resetPage: oldValue.id != newValue.id)
         }
+        .onChange(of: referenceMonth) { _, _ in
+            reload(resetPage: false)
+        }
         .onChange(of: priceStore.isRefreshing) { _, refreshing in
             if !refreshing {
                 reload(resetPage: false)
@@ -117,9 +133,9 @@ struct WalletCardDetail: View {
 
     private var detailContent: some View {
         let calendar = LedgerFormat.calendar
-        let showsGoldTrades = holdsGold && !goldTrades.isEmpty
+        let showsGoldTrades = asset.usesGoldTrades && !goldTrades.isEmpty
         let showsTransactions = !historySnapshots.isEmpty
-        let showsMonthSummary = showsTransactions || hasMonthActivity
+        let showsMonthSummary = canTakeEntries || showsTransactions || hasMonthActivity
 
         return LazyVStack(alignment: .leading, spacing: 0) {
             actionButtons
@@ -193,7 +209,7 @@ struct WalletCardDetail: View {
 
     private var actionButtons: some View {
         Group {
-            if holdsGold {
+            if canAddGoldTrade {
                 SecondaryButtonPair(
                     leading: .init(
                         title: "Sửa số vàng",
@@ -208,7 +224,7 @@ struct WalletCardDetail: View {
                         }
                     )
                 )
-            } else {
+            } else if canTakeEntries {
                 SecondaryButtonPair(
                     leading: .init(
                         title: "Sửa số tiền",
@@ -223,6 +239,14 @@ struct WalletCardDetail: View {
                         }
                     )
                 )
+            } else {
+                SecondaryActionButton(
+                    item: .init(
+                        title: "Sửa số tiền",
+                        symbol: "pencil",
+                        action: onEditAmount
+                    )
+                )
             }
         }
     }
@@ -235,13 +259,18 @@ struct WalletCardDetail: View {
                     let kindName = LedgerFormat.goldKindName(position.kind)
                     let qty = LedgerFormat.displayQuantity(position.chi, unit: "chỉ")
                     if let quote = position.quote {
-                        let buyPerChi = LedgerFormat.unsignedAmount(quote.price.buy / 10)
-                        let dateTag = LedgerFormat.priceDateTag(
-                            quote.price.day,
-                            now: referenceNow,
-                            calendar: calendar
-                        )
-                        lines.append("\(kindName), \(qty), mua vào \(buyPerChi)/chỉ, \(dateTag.lowercased())")
+                        let buyPerChi = LedgerFormat.displayAmount(quote.price.buy / 10)
+                        if let source = LedgerFormat.goldPriceSource(position, now: referenceNow) {
+                            lines.append("\(kindName), \(qty), mua vào \(buyPerChi)/chỉ")
+                            lines.append(source)
+                        } else {
+                            let dateTag = LedgerFormat.priceDateTag(
+                                quote.price.day,
+                                now: referenceNow,
+                                calendar: calendar
+                            )
+                            lines.append("\(kindName), \(qty), mua vào \(buyPerChi)/chỉ, \(dateTag.lowercased())")
+                        }
                     } else {
                         lines.append("\(kindName), \(qty)")
                     }
@@ -250,7 +279,7 @@ struct WalletCardDetail: View {
                 let qty = LedgerFormat.displayQuantity(chi, unit: "chỉ")
                 if let pricePerChi = goldUnitValue?.amount {
                     let kind = goldUnitValue?.goldKind ?? asset.goldKind ?? .sjc
-                    let priceLine = LedgerFormat.goldBuyPerChiLine(kind: kind, pricePerChi: pricePerChi)
+                    let priceLine = LedgerFormat.goldBuyPerChiLine(kind: kind, pricePerChi: pricePerChi, masked: true)
                     if let priceDate = goldUnitValue?.priceDate ?? asset.priceDate {
                         let dateTag = LedgerFormat.priceDateTag(priceDate, now: referenceNow, calendar: calendar)
                         lines.append("\(qty), \(priceLine), \(dateTag.lowercased())")
@@ -285,6 +314,9 @@ struct WalletCardDetail: View {
     }
 
     private func formattedCoinUnitPrice(_ value: Decimal) -> String {
+        if LedgerFormat.hidesAmounts {
+            return LedgerFormat.maskedAmount
+        }
         if value >= 1 {
             var rounded = Decimal.zero
             var input = value
@@ -460,23 +492,24 @@ struct WalletCardDetail: View {
             errorMessage = error.localizedDescription
         }
 
-        if holdsGold {
+        if asset.usesGoldTrades {
             do {
                 goldTrades = try GoldTradeStore.trades(in: context)
                 goldLedger = goldTrades.isEmpty ? nil : try GoldTradeStore.ledger(in: context)
             } catch {
                 goldTrades = []
                 goldLedger = nil
+                errorMessage = error.localizedDescription
             }
-            if !asset.usesGoldTrades {
+            goldUnitValue = nil
+        } else {
+            goldTrades = []
+            goldLedger = nil
+            if holdsGold {
                 goldUnitValue = try? priceStore.value(of: [.gold(chi: Decimal(1))], in: context)
             } else {
                 goldUnitValue = nil
             }
-        } else {
-            goldTrades = []
-            goldLedger = nil
-            goldUnitValue = nil
         }
 
         if !coinHoldings.isEmpty {
@@ -571,18 +604,15 @@ private struct CardMonthTotalsSection: View {
     }
 
     private func accessibilityRow(label: String, value: String, color: Color) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(label)
                 .font(AppFont.label)
                 .foregroundStyle(LedgerColors.secondaryText)
-            Spacer(minLength: 8)
-            Text(verbatim: value)
+            AmountText(value: value)
                 .font(AppFont.heading)
-                .monospacedDigit()
                 .foregroundStyle(color)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -605,18 +635,14 @@ private struct CardGoldTradeRow: View {
         if trimmedNote.isEmpty {
             return pricePart
         }
-        return "\(pricePart), \(trimmedNote)"
+        return "\(pricePart), \(LedgerFormat.displayNote(trimmedNote))"
     }
 
     private var amountText: String {
         guard let total = try? GoldTrades.roundedTotal(chi: trade.chi, pricePerChi: trade.pricePerChi) else {
             return "\u{2013}"
         }
-        if LedgerFormat.hidesAmounts {
-            return LedgerFormat.maskedAmount
-        }
-        let plain = LedgerFormat.plainAmount(total)
-        return trade.isBuy ? plain : "+\(plain)"
+        return LedgerFormat.signedPlainAmount(total, direction: trade.isBuy ? .outgoing : .incoming)
     }
 
     var body: some View {
@@ -673,7 +699,7 @@ private struct CardGoldTradeRow: View {
         VStack(alignment: alignment, spacing: 2) {
             AmountText(value: amountText)
                 .font(AppFont.strong)
-                .foregroundStyle(trade.isBuy ? Color.primary : LedgerColors.moneyIn)
+                .foregroundStyle(trade.isBuy ? LedgerColors.moneyOut : LedgerColors.moneyIn)
 
             if let profit = realisedProfit {
                 let profitColor: Color = profit > 0
@@ -699,7 +725,7 @@ private struct CardGoldTradeRow: View {
         }
         let trimmedNote = trade.note.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedNote.isEmpty {
-            parts.append(trimmedNote)
+            parts.append(LedgerFormat.displayNote(trimmedNote))
         }
         return LedgerFormat.spoken(parts.joined(separator: ", ") + ".")
     }

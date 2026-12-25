@@ -107,6 +107,15 @@ enum LedgerFormat {
         text.replacingOccurrences(of: maskedAmount, with: maskedAmountSpoken)
     }
 
+    static func displayNote(_ text: String) -> String {
+        guard hidesAmounts else { return text }
+        return text.replacingOccurrences(
+            of: #"\p{Nd}+(?:[., '’\x{00A0}]+\p{Nd}+)*"#,
+            with: maskedAmount,
+            options: .regularExpression
+        )
+    }
+
     // Computed fresh so time-zone changes are never stale.
     static var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
@@ -394,8 +403,10 @@ enum LedgerFormat {
         return "Giá ngày \(dayMonth(date, calendar: calendar))"
     }
 
-    static func signedPlainDelta(_ delta: Int64?) -> String {
-        guard let delta, delta != 0 else { return "\u{2013}" }
+    static func signedPlainDelta(_ delta: Int64?, masked: Bool = true) -> String {
+        guard let delta else { return "\u{2013}" }
+        if masked && hidesAmounts { return maskedAmount }
+        guard delta != 0 else { return "\u{2013}" }
         let formatted = delta.magnitude.formatted(.number.locale(locale))
         return delta > 0 ? "+\(formatted)" : minusSign + formatted
     }
@@ -416,14 +427,19 @@ enum LedgerFormat {
         return "Theo giá \(goldKindName(quote.kind)) ngày \(date)"
     }
 
-    static func goldBuyPerChiLine(kind: GoldKind, pricePerChi: Int64) -> String {
-        "\(goldKindName(kind)) mua vào \(unsignedAmount(pricePerChi))/chỉ"
+    static func goldBuyPerChiLine(kind: GoldKind, pricePerChi: Int64, masked: Bool = false) -> String {
+        let amount = masked ? displayAmount(pricePerChi) : unsignedAmount(pricePerChi)
+        return "\(goldKindName(kind)) mua vào \(amount)/chỉ"
     }
 
     static func goldDayAccessibilityLabel(_ day: GoldDay, delta: Int64? = nil, calendar: Calendar) -> String {
-        var result = "Ngày \(shortDate(day.day, calendar: calendar)) năm \(calendar.component(.year, from: day.day)), mua vào \(unsignedAmount(day.buy)), bán ra \(unsignedAmount(day.sell)) mỗi lượng"
+        let buyText = hidesAmounts ? maskedAmountSpoken : unsignedAmount(day.buy)
+        let sellText = hidesAmounts ? maskedAmountSpoken : unsignedAmount(day.sell)
+        var result = "Ngày \(shortDate(day.day, calendar: calendar)) năm \(calendar.component(.year, from: day.day)), mua vào \(buyText), bán ra \(sellText) mỗi lượng"
         if let delta {
-            if delta > 0 {
+            if hidesAmounts {
+                result += ", thay đổi \(maskedAmountSpoken)"
+            } else if delta > 0 {
                 result += ", tăng \(unsignedAmount(delta))"
             } else if delta < 0 {
                 result += ", giảm \(unsignedAmount(Int64(clamping: delta.magnitude)))"

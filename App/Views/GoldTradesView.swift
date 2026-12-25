@@ -504,7 +504,7 @@ private struct GoldTradeListRow: View {
 
     private var trimmedNote: String? {
         let trimmed = trade.note.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        return trimmed.isEmpty ? nil : LedgerFormat.displayNote(trimmed)
     }
 
     var body: some View {
