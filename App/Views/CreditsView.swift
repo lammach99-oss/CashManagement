@@ -68,6 +68,7 @@ struct CreditsView: View {
     #endif
 
     private var reminders: CreditReminders { CreditReminders.shared }
+    private var privacy: Privacy { Privacy.shared }
 
     private var segmentItems: [CreditSnapshot] {
         credits.filter { segment.includes($0.kind) }
@@ -77,8 +78,29 @@ struct CreditsView: View {
         segmentItems.filter { !$0.isDone }
     }
 
+    private var scheduledItems: [CreditSnapshot] {
+        openItems.filter { $0.schedule != .none }
+    }
+
+    private var unscheduledItems: [CreditSnapshot] {
+        openItems.filter { $0.schedule == .none }
+    }
+
     private var doneItems: [CreditSnapshot] {
         segmentItems.filter { $0.isDone }
+    }
+
+    private var scheduledDueTotal: Int64 {
+        scheduledItems.reduce(Int64(0)) { partial, item in
+            let amount = CreditFormat.amountToPayNow(for: item) ?? 0
+            return Int64(clamping: Int128(partial) + Int128(max(0, amount)))
+        }
+    }
+
+    private var unscheduledTotal: Int64 {
+        unscheduledItems.reduce(Int64(0)) { partial, item in
+            Int64(clamping: Int128(partial) + Int128(max(0, item.status.owed)))
+        }
     }
 
     private var hasError: Binding<Bool> {
@@ -88,82 +110,131 @@ struct CreditsView: View {
         )
     }
 
+    private var segmentBinding: Binding<CreditSegment> {
+        Binding(
+            get: { segment },
+            set: { newSegment in
+                guard newSegment != segment else { return }
+                if reduceMotion {
+                    segment = newSegment
+                } else {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        segment = newSegment
+                    }
+                }
+            }
+        )
+    }
+
     var body: some View {
         let calendar = LedgerFormat.calendar
 
         NavigationStack(path: $navigationPath) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    CreditsPocketCard(totals: totals)
-
-                    if !segmentItems.isEmpty {
-                        topActionButtons
-                    }
+                VStack(alignment: .leading, spacing: 20) {
+                    CreditsSummaryHeader(totals: totals)
 
                     if reminders.isDenied {
-                        remindersDeniedBanner
+                        remindersDeniedRow
                     }
 
-                    WalletSegmentedControl(
-                        options: CreditSegment.allCases,
-                        selection: segment,
-                        title: \.title
-                    ) { newSegment in
-                        guard newSegment != segment else { return }
-                        if reduceMotion {
-                            segment = newSegment
-                        } else {
-                            withAnimation(.easeInOut(duration: 0.22)) {
-                                segment = newSegment
-                            }
+                    Picker("Phân loại", selection: segmentBinding) {
+                        ForEach(CreditSegment.allCases, id: \.self) { option in
+                            Text(option.title).tag(option)
                         }
                     }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
 
                     if openItems.isEmpty && doneItems.isEmpty {
-                        emptySegmentCard
+                        emptySegmentSection
                     } else {
-                        if !openItems.isEmpty {
-                            VStack(spacing: 12) {
-                                ForEach(openItems) { credit in
-                                    CreditNoteCard(
-                                        credit: credit,
-                                        calendar: calendar,
-                                        onOpen: {
-                                            navigationPath.append(.detail(credit.id))
-                                        },
-                                        onPay: {
-                                            payPresentation = CreditPayPresentation(credit: credit, transfer: nil)
-                                        }
-                                    )
-                                }
-                            }
-                        } else {
+                        if !scheduledItems.isEmpty {
+                            creditRowsSection(
+                                title: segment == .debts ? "Cần trả sắp tới" : "Cần thu",
+                                total: scheduledDueTotal,
+                                items: scheduledItems,
+                                calendar: calendar
+                            )
+                        }
+
+                        if !unscheduledItems.isEmpty {
+                            creditRowsSection(
+                                title: "Không hẹn ngày",
+                                total: unscheduledTotal,
+                                items: unscheduledItems,
+                                calendar: calendar
+                            )
+                        }
+
+                        if openItems.isEmpty {
                             Text(segment == .debts
                                  ? "Không còn khoản nợ nào đang mở."
                                  : "Không còn khoản cho vay nào đang mở.")
                                 .font(AppFont.label)
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .center)
-                                .padding(.vertical, 20)
-                                .padding(.horizontal, 16)
-                                .background(
-                                    LedgerColors.surface,
-                                    in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                )
+                                .foregroundStyle(LedgerColors.secondaryText)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 8)
                         }
 
                         if !doneItems.isEmpty {
                             doneSection
                         }
                     }
+
+                    toolsSection
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 24)
+                .padding(.horizontal, 20)
+                .padding(.top, 4)
+                .padding(.bottom, 28)
             }
             .background(LedgerColors.canvas.ignoresSafeArea())
             .navigationTitle("Tín dụng")
             .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        #if DEBUG
+                        if DemoScreen.current != nil { return }
+                        #endif
+                        privacy.hidesAmounts.toggle()
+                    } label: {
+                        Image(systemName: LedgerFormat.hidesAmounts ? "eye.slash" : "eye")
+                            .symbolVariant(.none)
+                    }
+                    .accessibilityLabel(LedgerFormat.hidesAmounts ? "Hiện số tiền" : "Che số tiền")
+
+                    Menu {
+                        Button {
+                            formPresentation = CreditFormPresentation(editingID: nil, initialKind: .card)
+                        } label: {
+                            Label("Thẻ tín dụng, ví trả sau", systemImage: "creditcard")
+                        }
+
+                        Button {
+                            formPresentation = CreditFormPresentation(editingID: nil, initialKind: .loan)
+                        } label: {
+                            Label("Khoản vay", systemImage: "banknote")
+                        }
+
+                        Button {
+                            installmentPresentation = InstallmentPresentation(editingID: nil, demoPrefill: false)
+                        } label: {
+                            Label("Trả góp", systemImage: "percent")
+                        }
+
+                        Button {
+                            formPresentation = CreditFormPresentation(editingID: nil, initialKind: .lent)
+                        } label: {
+                            Label("Cho người khác vay", systemImage: "person.2")
+                        }
+                    } label: {
+                        Image(systemName: "plus")
+                            .symbolVariant(.none)
+                    }
+                    .accessibilityLabel("Thêm khoản")
+                }
+            }
             .navigationDestination(for: CreditRoute.self) { route in
                 switch route {
                 case .detail(let creditID):
@@ -262,107 +333,90 @@ struct CreditsView: View {
         }
     }
 
-    @ViewBuilder
-    private var topActionButtons: some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(spacing: 10) {
-                addCreditButton
-                installmentButton
-            }
-        } else {
-            HStack(spacing: 10) {
-                addCreditButton
-                installmentButton
-            }
-        }
-    }
+    // MARK: - Sections
 
-    private var addCreditButton: some View {
-        Button {
-            formPresentation = CreditFormPresentation(editingID: nil, initialKind: nil)
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "plus")
-                    .font(AppFont.labelStrong)
-                    .accessibilityHidden(true)
-                Text("Thêm khoản")
-                    .font(AppFont.strong)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                    .minimumScaleFactor(0.85)
-            }
-            .foregroundStyle(LedgerColors.onAccent)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: 48)
-            .background(
-                LedgerColors.action,
-                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }
-        .buttonStyle(TactilePressStyle(pressedScale: 0.97, pressedOpacity: 0.9))
-    }
-
-    private var installmentButton: some View {
-        Button {
-            installmentPresentation = InstallmentPresentation(editingID: nil, demoPrefill: false)
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "percent")
-                    .font(AppFont.labelStrong)
-                    .foregroundStyle(LedgerColors.accent)
-                    .accessibilityHidden(true)
-                Text("Tính trả góp")
-                    .font(AppFont.strong)
+    private func creditRowsSection(
+        title: String,
+        total: Int64,
+        items: [CreditSnapshot],
+        calendar: Calendar
+    ) -> some View {
+        let totalText = LedgerFormat.displayPlainAmount(total)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(verbatim: title)
+                    .font(AppFont.sectionHeading)
                     .foregroundStyle(.primary)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                    .minimumScaleFactor(0.85)
+                    .accessibilityAddTraits(.isHeader)
+
+                Spacer(minLength: 8)
+
+                if total > 0 {
+                    Text(verbatim: totalText)
+                        .font(AppFont.label)
+                        .monospacedDigit()
+                        .foregroundStyle(LedgerColors.secondaryText)
+                        .accessibilityLabel(LedgerFormat.spoken(totalText))
+                }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: 48)
-            .background(
-                LedgerColors.surface,
-                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+            VStack(spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, credit in
+                    CreditListRow(
+                        credit: credit,
+                        calendar: calendar,
+                        onOpen: {
+                            navigationPath.append(.detail(credit.id))
+                        },
+                        onPay: {
+                            payPresentation = CreditPayPresentation(credit: credit, transfer: nil)
+                        }
+                    )
+
+                    if index < items.count - 1 {
+                        Rectangle()
+                            .fill(LedgerColors.separator)
+                            .frame(height: 0.5)
+                    }
+                }
+            }
         }
-        .buttonStyle(TactilePressStyle(pressedScale: 0.97, pressedOpacity: 0.9))
     }
 
-    private var remindersDeniedBanner: some View {
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 8) {
-                    deniedLabel
-                    openSettingsButton
-                }
-            } else {
-                HStack(spacing: 10) {
-                    deniedLabel
-                    Spacer(minLength: 8)
-                    openSettingsButton
+    private var remindersDeniedRow: some View {
+        VStack(spacing: 0) {
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 4) {
+                        deniedLabel
+                        openSettingsButton
+                    }
+                } else {
+                    HStack(spacing: 10) {
+                        deniedLabel
+                        Spacer(minLength: 8)
+                        openSettingsButton
+                    }
                 }
             }
+            .padding(.vertical, 4)
+
+            Rectangle()
+                .fill(LedgerColors.separator)
+                .frame(height: 0.5)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-        )
     }
 
     private var deniedLabel: some View {
         HStack(spacing: 8) {
             Image(systemName: "bell.slash")
-                .font(AppFont.labelStrong)
-                .foregroundStyle(LedgerColors.attention)
+                .symbolVariant(.none)
+                .font(AppFont.label)
+                .foregroundStyle(LedgerColors.secondaryText)
                 .accessibilityHidden(true)
             Text("Thông báo đang tắt")
-                .font(AppFont.labelMedium)
-                .foregroundStyle(.primary)
+                .font(AppFont.label)
+                .foregroundStyle(LedgerColors.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -375,42 +429,50 @@ struct CreditsView: View {
         } label: {
             Text("Mở Cài đặt")
                 .font(AppFont.labelStrong)
-                .foregroundStyle(LedgerColors.accent)
-                .padding(.horizontal, 10)
+                .foregroundStyle(.primary)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 
-    private var emptySegmentCard: some View {
+    private var emptySegmentSection: some View {
         VStack(spacing: 14) {
             Image(systemName: segment == .debts ? "creditcard" : "person.2")
+                .symbolVariant(.none)
                 .font(AppFont.hero)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(LedgerColors.secondaryText)
                 .accessibilityHidden(true)
 
             Text(segment == .debts
                  ? "Chưa có thẻ tín dụng, khoản vay hay trả góp nào."
                  : "Chưa có khoản cho người khác vay nào.")
                 .font(AppFont.body)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(LedgerColors.secondaryText)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
 
-            VStack(spacing: 10) {
-                addCreditButton
-                installmentButton
+            Button {
+                formPresentation = CreditFormPresentation(
+                    editingID: nil,
+                    initialKind: segment == .lent ? .lent : nil
+                )
+            } label: {
+                Text("Thêm khoản")
+                    .font(AppFont.strong)
+                    .foregroundStyle(LedgerColors.onAccent)
+                    .padding(.horizontal, 24)
+                    .frame(minHeight: 48)
+                    .background(
+                        LedgerColors.action,
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
             }
+            .buttonStyle(TactilePressStyle(pressedScale: 0.97, pressedOpacity: 0.9))
             .padding(.top, 4)
         }
         .frame(maxWidth: .infinity)
-        .padding(.horizontal, 20)
-        .padding(.vertical, 32)
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 20, style: .continuous)
-        )
+        .padding(.vertical, 28)
     }
 
     private var doneSection: some View {
@@ -419,23 +481,23 @@ struct CreditsView: View {
                 if reduceMotion {
                     showDone.toggle()
                 } else {
-                    withAnimation(.easeInOut(duration: 0.22)) {
+                    withAnimation(.easeInOut(duration: 0.2)) {
                         showDone.toggle()
                     }
                 }
             } label: {
                 HStack(spacing: 8) {
                     Text(verbatim: "Đã xong (\(doneItems.count))")
-                        .font(AppFont.strong)
-                        .foregroundStyle(.secondary)
+                        .font(AppFont.sectionHeading)
+                        .foregroundStyle(LedgerColors.secondaryText)
                     Spacer(minLength: 8)
                     Image(systemName: showDone ? "chevron.up" : "chevron.down")
-                        .font(AppFont.labelStrong)
-                        .foregroundStyle(.secondary)
+                        .symbolVariant(.none)
+                        .font(AppFont.caption)
+                        .foregroundStyle(LedgerColors.secondaryText)
                         .accessibilityHidden(true)
                 }
-                .padding(.horizontal, 16)
-                .frame(minHeight: 48)
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -444,55 +506,80 @@ struct CreditsView: View {
             .accessibilityHint(showDone ? "Chạm để thu gọn" : "Chạm để mở rộng")
 
             if showDone {
-                Divider()
-                    .padding(.horizontal, 16)
+                Rectangle()
+                    .fill(LedgerColors.separator)
+                    .frame(height: 0.5)
 
                 ForEach(Array(doneItems.enumerated()), id: \.element.id) { index, credit in
                     Button {
                         navigationPath.append(.detail(credit.id))
                     } label: {
                         HStack(spacing: 12) {
-                            Circle()
-                                .fill(LedgerColors.note(credit.colorIndex))
-                                .frame(width: 10, height: 10)
-                                .accessibilityHidden(true)
-
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(verbatim: credit.name)
-                                    .font(AppFont.strong)
+                                    .font(AppFont.rowTitle)
                                     .foregroundStyle(.primary)
                                     .fixedSize(horizontal: false, vertical: true)
                                 Text(credit.kind == .lent ? "Đã thu hết" : "Đã trả hết")
                                     .font(AppFont.label)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(LedgerColors.secondaryText)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
 
                             Image(systemName: "chevron.right")
+                                .symbolVariant(.none)
                                 .font(AppFont.caption)
                                 .foregroundStyle(.tertiary)
                                 .accessibilityHidden(true)
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                        .frame(minHeight: 48)
+                        .padding(.vertical, 10)
+                        .frame(minHeight: 44)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(credit.name), \(credit.kind == .lent ? "đã thu hết" : "đã trả hết").")
 
                     if index < doneItems.count - 1 {
-                        Divider()
-                            .padding(.leading, 38)
+                        Rectangle()
+                            .fill(LedgerColors.separator)
+                            .frame(height: 0.5)
                     }
                 }
             }
         }
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-        )
     }
+
+    private var toolsSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Công cụ")
+                .font(AppFont.sectionHeading)
+                .foregroundStyle(.primary)
+                .accessibilityAddTraits(.isHeader)
+
+            Button {
+                installmentPresentation = InstallmentPresentation(editingID: nil, demoPrefill: false)
+            } label: {
+                HStack(spacing: 12) {
+                    Text("Tính trả góp")
+                        .font(AppFont.rowTitle)
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Image(systemName: "chevron.right")
+                        .symbolVariant(.none)
+                        .font(AppFont.caption)
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
+                .padding(.vertical, 10)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    // MARK: - Loading
 
     @MainActor
     private func reload(animate: Bool) {
@@ -502,7 +589,7 @@ struct CreditsView: View {
             let loadedTotals = try CreditStore.totals(in: context)
             let shouldAnimate = animate && !reduceMotion && (loadedCredits != credits || loadedTotals != totals)
             if shouldAnimate {
-                withAnimation(.easeOut(duration: 0.3)) {
+                withAnimation(.easeOut(duration: 0.25)) {
                     credits = loadedCredits
                     totals = loadedTotals
                 }
@@ -582,414 +669,259 @@ struct CreditsView: View {
     #endif
 }
 
-private struct CreditsPocketCard: View {
+private struct CreditsSummaryHeader: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let totals: CreditTotals?
 
-    private var netAmount: Int64 { totals?.net ?? 0 }
     private var debtsAmount: Int64 { totals?.debts ?? 0 }
     private var lentAmount: Int64 { totals?.lent ?? 0 }
+    private var netAmount: Int64 { totals?.net ?? 0 }
 
     var body: some View {
-        PocketContainer(showsShadow: false, horizontalPadding: 20, verticalPadding: 22) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .top, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Tài sản sau nợ")
-                            .font(AppFont.labelMedium)
-                            .foregroundStyle(LedgerColors.pocketSecondary)
+        let debtsText = LedgerFormat.displayAmount(debtsAmount)
 
-                        AmountText(value: LedgerFormat.balanceAmount(netAmount))
-                            .font(AppFont.hero)
-                            .foregroundStyle(LedgerColors.onPocket)
-                            .contentTransition(reduceMotion ? .identity : .numericText())
-                            .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: netAmount)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(LedgerFormat.spoken("Tài sản sau nợ là \(LedgerFormat.balanceAmount(netAmount))."))
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                AmountText(value: debtsText, smallerCurrency: true)
+                    .font(AppFont.hero)
+                    .foregroundStyle(.primary)
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: debtsAmount)
 
-                    PrivacyEyeButton()
-                        .padding(.top, -8)
-                        .padding(.trailing, -10)
-                }
-
-                secondaryFigures
-                    .padding(.top, 18)
+                Text("tổng nợ")
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.secondaryText)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(LedgerFormat.spoken("Tổng nợ, \(debtsText)."))
+
+            secondaryFigures
         }
     }
 
     @ViewBuilder
     private var secondaryFigures: some View {
         if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 12) {
-                debtsColumn
+            VStack(alignment: .leading, spacing: 10) {
                 lentColumn
+                netColumn
             }
         } else {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 16) {
-                    debtsColumn
-                    Spacer(minLength: 12)
-                    lentColumn
-                }
-                VStack(alignment: .leading, spacing: 12) {
-                    debtsColumn
-                    lentColumn
-                }
+            HStack(alignment: .top, spacing: 24) {
+                lentColumn
+                netColumn
+                Spacer(minLength: 0)
             }
         }
-    }
-
-    private var debtsColumn: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Tổng nợ")
-                .font(AppFont.label)
-                .foregroundStyle(LedgerColors.pocketSecondary)
-            AmountText(value: LedgerFormat.displayAmount(debtsAmount))
-                .font(AppFont.strong)
-                .foregroundStyle(LedgerColors.pocketMoneyOut)
-                .contentTransition(reduceMotion ? .identity : .numericText())
-                .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: debtsAmount)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(LedgerFormat.spoken("Tổng nợ là \(LedgerFormat.displayAmount(debtsAmount))."))
     }
 
     private var lentColumn: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let text = LedgerFormat.displayPlainAmount(lentAmount)
+        return VStack(alignment: .leading, spacing: 3) {
             Text("Đang cho vay")
                 .font(AppFont.label)
-                .foregroundStyle(LedgerColors.pocketSecondary)
-            AmountText(value: LedgerFormat.displayAmount(lentAmount))
-                .font(AppFont.strong)
-                .foregroundStyle(LedgerColors.pocketMoneyIn)
+                .foregroundStyle(LedgerColors.secondaryText)
+            AmountText(value: text)
+                .font(AppFont.heading)
+                .foregroundStyle(lentAmount > 0 ? LedgerColors.moneyIn : LedgerColors.secondaryText)
                 .contentTransition(reduceMotion ? .identity : .numericText())
-                .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: lentAmount)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: lentAmount)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(LedgerFormat.spoken("Đang cho vay là \(LedgerFormat.displayAmount(lentAmount))."))
+        .accessibilityLabel(LedgerFormat.spoken("Đang cho vay, \(LedgerFormat.displayAmount(lentAmount))."))
+    }
+
+    private var netColumn: some View {
+        let text = LedgerFormat.netPlainAmount(netAmount)
+        return VStack(alignment: .leading, spacing: 3) {
+            Text("Tài sản sau nợ")
+                .font(AppFont.label)
+                .foregroundStyle(LedgerColors.secondaryText)
+            AmountText(value: text)
+                .font(AppFont.heading)
+                .foregroundStyle(netAmount < 0 ? LedgerColors.moneyOut : .primary)
+                .contentTransition(reduceMotion ? .identity : .numericText())
+                .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: netAmount)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(LedgerFormat.spoken("Tài sản sau nợ, \(LedgerFormat.balanceAmount(netAmount))."))
     }
 }
 
-private struct CreditNoteCard: View {
+private struct CreditListRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let credit: CreditSnapshot
     let calendar: Calendar
     let onOpen: () -> Void
     let onPay: () -> Void
 
-    @State private var barFilled = false
-
     private var stateDisplay: CreditFormat.StateDisplay {
         CreditFormat.stateDisplay(for: credit, calendar: calendar)
     }
 
-    private var dueAmount: Int64? {
-        if case .toPay(let amount, _) = credit.status.state {
-            return amount
-        }
-        return nil
+    private var isOverLimit: Bool {
+        guard credit.kind == .card, let limit = credit.limit, limit > 0 else { return false }
+        return credit.status.owed > limit
     }
 
-    private var mainAmountLabel: String {
-        if dueAmount != nil {
-            return CreditFormat.dueLabel(for: credit.kind)
+    private var subtitleText: String {
+        if stateDisplay.isOverdue {
+            return stateDisplay.text
         }
-        if case .open = credit.status.state {
-            return CreditFormat.dueLabel(for: credit.kind)
+        if let plan = credit.plan, plan.months > 0 {
+            let nextPeriod = min(plan.months, credit.paidPeriods + 1)
+            if let due = credit.status.due, case .toPay = credit.status.state {
+                let prefix = credit.kind == .lent ? "Hẹn" : "Hạn"
+                return "\(prefix) \(LedgerFormat.dayMonth(due, calendar: calendar)), kỳ \(nextPeriod)/\(plan.months)"
+            }
+            return "\(stateDisplay.text), \(credit.paidPeriods)/\(plan.months) kỳ"
         }
-        if credit.status.owed < 0 {
-            return "Dư có"
+        if isOverLimit, let limit = credit.limit {
+            return "\(stateDisplay.text), vượt hạn mức \(LedgerFormat.displayPlainAmount(credit.status.owed - limit))"
         }
-        return credit.kind == .lent ? "Còn phải thu" : "Tổng nợ"
+        return stateDisplay.text
     }
 
-    private var mainAmountText: String {
-        if let dueAmount {
-            return LedgerFormat.displayAmount(dueAmount)
+    private var subtitleColor: Color {
+        if stateDisplay.isOverdue || isOverLimit {
+            return LedgerColors.moneyOut
         }
-        if case .open = credit.status.state {
-            return CreditFormat.owedText(credit.status.owed)
-        }
-        if credit.status.owed < 0 {
-            return CreditFormat.magnitude(credit.status.owed)
-        }
-        return LedgerFormat.displayAmount(credit.status.owed)
+        return LedgerColors.secondaryText
     }
 
-    private var secondaryDebtText: String? {
-        guard let dueAmount else { return nil }
-        let owed = credit.status.owed
-        guard owed != dueAmount else { return nil }
-        if owed < 0 {
-            return "Dư có \(CreditFormat.magnitude(owed))"
+    private var amountText: String {
+        switch credit.status.state {
+        case .toPay(let amount, _):
+            return LedgerFormat.displayPlainAmount(amount)
+        case .open:
+            return CreditFormat.owedPlainText(credit.status.owed)
+        case .nothingDue, .settled, .notYet:
+            if credit.status.owed < 0 {
+                return CreditFormat.owedPlainText(credit.status.owed)
+            }
+            return LedgerFormat.displayPlainAmount(credit.status.owed)
         }
-        let prefix = credit.kind == .lent ? "Tổng còn lại" : "Tổng nợ"
-        return "\(prefix) \(LedgerFormat.displayAmount(owed))"
+    }
+
+    private var amountColor: Color {
+        switch credit.status.state {
+        case .toPay, .open:
+            return .primary
+        case .nothingDue, .settled, .notYet:
+            return LedgerColors.secondaryText
+        }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Button(action: onOpen) {
-                VStack(alignment: .leading, spacing: 10) {
-                    headerSection
-                    amountSection
-                    if credit.kind == .card, let limit = credit.limit, limit > 0 {
-                        limitBarSection(limit: limit)
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) {
+                    Button(action: onOpen) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(verbatim: credit.name)
+                                .font(AppFont.rowTitle)
+                                .foregroundStyle(.primary)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            Text(verbatim: subtitleText)
+                                .font(AppFont.label)
+                                .monospacedDigit()
+                                .foregroundStyle(subtitleColor)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            AmountText(value: amountText)
+                                .font(AppFont.strong)
+                                .foregroundStyle(amountColor)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                    if let plan = credit.plan, plan.months > 0 {
-                        planBarSection(plan: plan)
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityLabel(voiceOverLabel)
+                    .accessibilityHint("Chạm để xem chi tiết")
+
+                    if !credit.isDone {
+                        payActionButton
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 10)
+            } else {
+                HStack(alignment: .center, spacing: 12) {
+                    Button(action: onOpen) {
+                        HStack(alignment: .center, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(verbatim: credit.name)
+                                    .font(AppFont.rowTitle)
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+
+                                Text(verbatim: subtitleText)
+                                    .font(AppFont.label)
+                                    .monospacedDigit()
+                                    .foregroundStyle(subtitleColor)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                            AmountText(value: amountText)
+                                .font(AppFont.strong)
+                                .foregroundStyle(amountColor)
+                                .layoutPriority(1)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityLabel(voiceOverLabel)
+                    .accessibilityHint("Chạm để xem chi tiết")
+
+                    if !credit.isDone {
+                        payActionButton
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+        }
+    }
+
+    private var payActionButton: some View {
+        Button(action: onPay) {
+            Text(CreditFormat.actionVerb(for: credit.kind))
+                .font(AppFont.labelMedium)
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(
+                    LedgerColors.controlFill,
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .ignore)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityLabel(voiceOverSentence)
-            .accessibilityHint("Chạm để xem chi tiết")
-
-            if !credit.isDone {
-                HStack {
-                    Spacer(minLength: 0)
-                    Button(action: onPay) {
-                        Text(CreditFormat.actionVerb(for: credit.kind))
-                            .font(AppFont.labelStrong)
-                            .foregroundStyle(LedgerColors.onNote)
-                            .padding(.horizontal, 16)
-                            .frame(minWidth: 88, minHeight: 44)
-                            .background(
-                                Color.black.opacity(0.24),
-                                in: Capsule()
-                            )
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(TactilePressStyle(pressedScale: 0.96, pressedOpacity: 0.85))
-                    .accessibilityLabel("\(CreditFormat.actionVerb(for: credit.kind)) cho \(credit.name)")
-                }
-                .padding(.top, -4)
-            }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            ZStack {
-                LedgerColors.note(credit.colorIndex)
-                GuillochePattern(colorIndex: credit.colorIndex)
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .shadow(color: LedgerColors.noteShadow, radius: 4, x: 0, y: 2)
-        .onAppear {
-            guard !barFilled else { return }
-            if reduceMotion {
-                barFilled = true
-            } else {
-                withAnimation(.easeOut(duration: 0.32)) {
-                    barFilled = true
-                }
-            }
-        }
+        .buttonStyle(TactilePressStyle(pressedScale: 0.96, pressedOpacity: 0.85))
+        .accessibilityLabel("\(CreditFormat.actionVerb(for: credit.kind)) cho \(credit.name)")
     }
 
-    @ViewBuilder
-    private var headerSection: some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 6) {
-                titleRow
-                stateBadge
-            }
+    private var voiceOverLabel: String {
+        var parts = [credit.name, stateDisplay.spoken]
+        if let amount = CreditFormat.amountToPayNow(for: credit), amount > 0 {
+            parts.append("\(CreditFormat.dueLabel(for: credit.kind)) \(LedgerFormat.displayAmount(amount))")
         } else {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .center, spacing: 8) {
-                    titleRow
-                    Spacer(minLength: 8)
-                    Image(systemName: "chevron.right")
-                        .font(AppFont.caption)
-                        .foregroundStyle(LedgerColors.onNote.opacity(0.8))
-                        .accessibilityHidden(true)
-                }
-                stateBadge
-            }
-        }
-    }
-
-    private var titleRow: some View {
-        HStack(spacing: 6) {
-            Image(systemName: CreditFormat.kindSymbol(credit.kind))
-                .font(AppFont.labelStrong)
-                .foregroundStyle(LedgerColors.onNote)
-                .accessibilityHidden(true)
-            Text(verbatim: credit.name)
-                .font(AppFont.strong)
-                .foregroundStyle(LedgerColors.onNote)
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
-        }
-    }
-
-    @ViewBuilder
-    private var stateBadge: some View {
-        if stateDisplay.isUrgent {
-            HStack(spacing: 5) {
-                if let symbol = stateDisplay.symbol {
-                    Image(systemName: symbol)
-                        .font(AppFont.captionStrong)
-                        .accessibilityHidden(true)
-                }
-                Text(verbatim: stateDisplay.text)
-                    .font(AppFont.captionStrong)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .foregroundStyle(LedgerColors.attention)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(
-                LedgerColors.surface,
-                in: Capsule()
-            )
-        } else {
-            HStack(spacing: 5) {
-                if let symbol = stateDisplay.symbol {
-                    Image(systemName: symbol)
-                        .font(AppFont.caption)
-                        .accessibilityHidden(true)
-                }
-                Text(verbatim: stateDisplay.text)
-                    .font(AppFont.label)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .foregroundStyle(LedgerColors.onNote)
-        }
-    }
-
-    private var amountSection: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: mainAmountLabel)
-                .font(AppFont.caption)
-                .foregroundStyle(LedgerColors.onNote)
-
-            AmountText(value: mainAmountText)
-                .font(AppFont.subtotal)
-                .foregroundStyle(LedgerColors.onNote)
-                .contentTransition(reduceMotion ? .identity : .numericText())
-                .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: mainAmountText)
-
-            if let secondaryDebtText {
-                Text(verbatim: secondaryDebtText)
-                    .font(AppFont.label)
-                    .monospacedDigit()
-                    .foregroundStyle(LedgerColors.onNote)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private func limitBarSection(limit: Int64) -> some View {
-        let used = max(Int64(0), credit.status.owed)
-        let available = max(Int64(0), limit - used)
-        let ratio = min(1.0, max(0.0, CGFloat(used) / CGFloat(limit)))
-        let overLimit = used > limit
-
-        return VStack(alignment: .leading, spacing: 5) {
-            GeometryReader { proxy in
-                let targetWidth = barFilled ? proxy.size.width * ratio : 0
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(LedgerColors.onNote.opacity(0.28))
-                    Capsule()
-                        .fill(LedgerColors.onNote)
-                        .frame(width: min(proxy.size.width, max(ratio > 0 && barFilled ? 4 : 0, targetWidth)))
-                }
-            }
-            .frame(height: 5)
-            .accessibilityHidden(true)
-
-            HStack(spacing: 5) {
-                if overLimit {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(AppFont.caption)
-                        .accessibilityHidden(true)
-                    Text(verbatim: "Vượt hạn mức \(LedgerFormat.displayAmount(used - limit))")
-                        .font(AppFont.captionStrong)
-                        .monospacedDigit()
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text(verbatim: "Còn dùng được \(LedgerFormat.displayAmount(available))")
-                        .font(AppFont.caption)
-                        .monospacedDigit()
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .foregroundStyle(LedgerColors.onNote)
-        }
-    }
-
-    private func planBarSection(plan: InstallmentPlan) -> some View {
-        let totalMonths = max(1, plan.months)
-        let paid = min(totalMonths, max(0, credit.paidPeriods))
-
-        return VStack(alignment: .leading, spacing: 5) {
-            if totalMonths <= 24 {
-                HStack(spacing: 3) {
-                    ForEach(0..<totalMonths, id: \.self) { index in
-                        let isPaid = index < paid
-                        Capsule()
-                            .fill(isPaid && barFilled ? LedgerColors.onNote : LedgerColors.onNote.opacity(0.28))
-                            .frame(maxWidth: .infinity, minHeight: 5, maxHeight: 5)
-                    }
-                }
-                .accessibilityHidden(true)
-            } else {
-                let ratio = CGFloat(paid) / CGFloat(totalMonths)
-                GeometryReader { proxy in
-                    let targetWidth = barFilled ? proxy.size.width * ratio : 0
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(LedgerColors.onNote.opacity(0.28))
-                        Capsule()
-                            .fill(LedgerColors.onNote)
-                            .frame(width: min(proxy.size.width, max(ratio > 0 && barFilled ? 4 : 0, targetWidth)))
-                    }
-                }
-                .frame(height: 5)
-                .accessibilityHidden(true)
-            }
-
-            Text(verbatim: "\(paid)/\(totalMonths) kỳ")
-                .font(AppFont.captionStrong)
-                .monospacedDigit()
-                .foregroundStyle(LedgerColors.onNote)
-        }
-    }
-
-    private var voiceOverSentence: String {
-        var parts = [
-            "\(CreditFormat.kindShortTitle(credit.kind)) \(credit.name)",
-            stateDisplay.spoken,
-            "\(mainAmountLabel) \(mainAmountText)"
-        ]
-        if let secondaryDebtText {
-            parts.append(secondaryDebtText)
-        }
-        if credit.kind == .card, let limit = credit.limit, limit > 0 {
-            let used = max(Int64(0), credit.status.owed)
-            if used > limit {
-                parts.append("vượt hạn mức \(LedgerFormat.displayAmount(used - limit))")
-            } else {
-                parts.append("còn dùng được \(LedgerFormat.displayAmount(limit - used))")
-            }
+            parts.append(CreditFormat.owedText(credit.status.owed))
         }
         if let plan = credit.plan, plan.months > 0 {
             parts.append("đã trả \(credit.paidPeriods) trên \(plan.months) kỳ")
+        }
+        if isOverLimit, let limit = credit.limit {
+            parts.append("vượt hạn mức \(LedgerFormat.displayAmount(credit.status.owed - limit))")
         }
         return LedgerFormat.spoken(parts.joined(separator: ", ") + ".")
     }

@@ -184,8 +184,11 @@ struct CreditFormSheet: View {
                     }
                 }
             }
-            .confirmationDialog("Xác nhận lưu giao dịch", isPresented: $showingWarningsConfirm,
-                                titleVisibility: .visible) {
+            .confirmationDialog(
+                "Xác nhận lưu giao dịch",
+                isPresented: $showingWarningsConfirm,
+                titleVisibility: .visible
+            ) {
                 Button(CreditFormat.warningButton(pendingWarnings)) {
                     handleSave(accepting: pendingWarnings)
                 }
@@ -213,13 +216,13 @@ struct CreditFormSheet: View {
 
     private var kindChooserBody: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 0) {
                 Text("Chọn loại khoản bạn muốn theo dõi")
-                    .font(AppFont.labelMedium)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 4)
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.secondaryText)
+                    .padding(.bottom, 12)
 
-                kindChoiceCard(
+                kindChoiceRow(
                     title: "Thẻ tín dụng, ví trả sau",
                     subtitle: "Theo dõi dư nợ, hạn mức và ngày đến hạn hằng tháng.",
                     symbol: "creditcard"
@@ -227,7 +230,9 @@ struct CreditFormSheet: View {
                     selectNewKind(.card)
                 }
 
-                kindChoiceCard(
+                hairline
+
+                kindChoiceRow(
                     title: "Khoản vay",
                     subtitle: "Vay ngân hàng hoặc người thân, trả một lần hay hằng tháng.",
                     symbol: "banknote"
@@ -235,7 +240,9 @@ struct CreditFormSheet: View {
                     selectNewKind(.loan)
                 }
 
-                kindChoiceCard(
+                hairline
+
+                kindChoiceRow(
                     title: "Trả góp",
                     subtitle: "Tính tiền mỗi tháng, lãi thật rồi lưu thành khoản trả góp.",
                     symbol: "percent"
@@ -243,7 +250,9 @@ struct CreditFormSheet: View {
                     onOpenInstallment()
                 }
 
-                kindChoiceCard(
+                hairline
+
+                kindChoiceRow(
                     title: "Cho người khác vay",
                     subtitle: "Ghi số tiền đã cho vay và ngày hẹn trả lại.",
                     symbol: "person.2"
@@ -251,48 +260,45 @@ struct CreditFormSheet: View {
                     selectNewKind(.lent)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
             .padding(.bottom, 24)
         }
     }
 
-    private func kindChoiceCard(
+    private func kindChoiceRow(
         title: String,
         subtitle: String,
         symbol: String,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(alignment: .center, spacing: 14) {
-                IconTile(symbol: symbol, size: 40)
+            HStack(alignment: .center, spacing: 12) {
+                IconTile(symbol: symbol, size: 28)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: title)
-                        .font(AppFont.strong)
+                        .font(AppFont.rowTitle)
                         .foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(verbatim: subtitle)
                         .font(AppFont.label)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LedgerColors.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 Image(systemName: "chevron.right")
+                    .symbolVariant(.none)
                     .font(AppFont.caption)
                     .foregroundStyle(.tertiary)
                     .accessibilityHidden(true)
             }
-            .padding(16)
-            .frame(minHeight: 68)
-            .background(
-                LedgerColors.surface,
-                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .padding(.vertical, 14)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.92))
+        .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel("\(title). \(subtitle)")
@@ -303,16 +309,20 @@ struct CreditFormSheet: View {
     private func formBody(for kind: CreditKind) -> some View {
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    basicFieldsCard(for: kind)
+                VStack(alignment: .leading, spacing: 18) {
+                    basicFieldsGroup(for: kind)
 
-                    scheduleCard(for: kind)
+                    hairline
+
+                    scheduleGroup(for: kind)
 
                     if !isEditing && (kind == .loan || kind == .lent) {
-                        openingWalletCard(for: kind)
+                        hairline
+                        openingWalletGroup(for: kind)
                     }
 
                     if kind == .loan {
+                        hairline
                         LoanSpendingQuestionCard(
                             paymentsAreSpending: $paymentsAreSpending,
                             spendingCategoryID: $spendingCategoryID,
@@ -324,6 +334,8 @@ struct CreditFormSheet: View {
                         )
                     }
 
+                    hairline
+
                     CreditRemindersCard(
                         remindersOn: $remindersOn,
                         daysBefore: $daysBefore,
@@ -332,21 +344,23 @@ struct CreditFormSheet: View {
                         isScheduleNone: effectiveSchedule == .none
                     )
 
-                    noteCard
+                    hairline
+
+                    noteGroup
 
                     if let errorMessage {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Image(systemName: "exclamationmark.circle.fill")
+                            Image(systemName: "exclamationmark.circle")
+                                .symbolVariant(.none)
                                 .accessibilityHidden(true)
                             Text(verbatim: errorMessage)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .font(AppFont.labelMedium)
                         .foregroundStyle(LedgerColors.moneyOut)
-                        .padding(.horizontal, 4)
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 20)
                 .padding(.top, 12)
                 .padding(.bottom, 16)
             }
@@ -354,18 +368,18 @@ struct CreditFormSheet: View {
             .scrollDismissesKeyboard(.interactively)
 
             saveButton
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 20)
                 .padding(.top, 8)
-                .padding(.bottom, 14)
+                .padding(.bottom, 16)
         }
     }
 
-    private func basicFieldsCard(for kind: CreditKind) -> some View {
+    private func basicFieldsGroup(for kind: CreditKind) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(nameLabel(for: kind))
-                    .font(AppFont.labelStrong)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.secondaryText)
 
                 TextField(namePlaceholder(for: kind), text: $name)
                     .font(AppFont.body)
@@ -374,20 +388,20 @@ struct CreditFormSheet: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
                     .background(
-                        LedgerColors.canvas,
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        LedgerColors.controlFill,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                     )
                     .onChange(of: name) { _, _ in errorMessage = nil }
 
                 if kind == .card {
                     Text("Không nhập số thẻ.")
                         .font(AppFont.label)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LedgerColors.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
-            Divider()
+            hairline
 
             amountInputRow(
                 title: amountLabel(for: kind),
@@ -397,7 +411,7 @@ struct CreditFormSheet: View {
             )
 
             if kind == .card {
-                Divider()
+                hairline
                 amountInputRow(
                     title: "Hạn mức (không bắt buộc)",
                     placeholder: "Không đặt",
@@ -406,15 +420,24 @@ struct CreditFormSheet: View {
                 )
             }
         }
-        .padding(16)
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-        )
     }
 
     @ViewBuilder
-    private func scheduleCard(for kind: CreditKind) -> some View {
+    private func scheduleGroup(for kind: CreditKind) -> some View {
+        let modeOptions: [ScheduleMode] = kind == .lent
+            ? [.once, .monthly, .none]
+            : [.monthly, .once, .none]
+        let scheduleBinding = Binding<ScheduleMode>(
+            get: { scheduleMode },
+            set: { newMode in
+                focusedField = nil
+                scheduleMode = newMode
+                if newMode == .none {
+                    remindersOn = false
+                }
+            }
+        )
+
         VStack(alignment: .leading, spacing: 14) {
             if kind == .card {
                 compactDayPickerRow(
@@ -423,7 +446,7 @@ struct CreditFormSheet: View {
                     includeUnset: false
                 )
 
-                Divider()
+                hairline
 
                 compactDayPickerRow(
                     title: "Ngày sao kê",
@@ -432,22 +455,16 @@ struct CreditFormSheet: View {
                 )
             } else {
                 Text(kind == .lent ? "Ngày hẹn trả" : "Lịch trả")
-                    .font(AppFont.strong)
+                    .font(AppFont.sectionHeading)
                     .foregroundStyle(.primary)
 
-                WalletSegmentedControl(
-                    options: kind == .lent
-                        ? [ScheduleMode.once, .monthly, .none]
-                        : [ScheduleMode.monthly, .once, .none],
-                    selection: scheduleMode,
-                    title: \.title
-                ) { newMode in
-                    focusedField = nil
-                    scheduleMode = newMode
-                    if newMode == .none {
-                        remindersOn = false
+                Picker(kind == .lent ? "Ngày hẹn trả" : "Lịch trả", selection: scheduleBinding) {
+                    ForEach(modeOptions, id: \.self) { option in
+                        Text(option.title).tag(option)
                     }
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
 
                 switch scheduleMode {
                 case .monthly:
@@ -457,7 +474,7 @@ struct CreditFormSheet: View {
                         includeUnset: false
                     )
 
-                    Divider()
+                    hairline
 
                     amountInputRow(
                         title: kind == .lent ? "Thu mỗi tháng (không bắt buộc)" : "Trả mỗi tháng (không bắt buộc)",
@@ -470,8 +487,8 @@ struct CreditFormSheet: View {
                     if dynamicTypeSize.isAccessibilitySize {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Ngày hẹn")
-                                .font(AppFont.labelStrong)
-                                .foregroundStyle(.secondary)
+                                .font(AppFont.rowTitle)
+                                .foregroundStyle(.primary)
                             DatePicker("Ngày hẹn", selection: $onceDate, displayedComponents: .date)
                                 .datePickerStyle(.compact)
                                 .labelsHidden()
@@ -479,28 +496,24 @@ struct CreditFormSheet: View {
                     } else {
                         HStack(spacing: 12) {
                             Text("Ngày hẹn")
-                                .font(AppFont.labelStrong)
-                                .foregroundStyle(.secondary)
+                                .font(AppFont.rowTitle)
+                                .foregroundStyle(.primary)
                             Spacer(minLength: 8)
                             DatePicker("Ngày hẹn", selection: $onceDate, displayedComponents: .date)
                                 .datePickerStyle(.compact)
                                 .labelsHidden()
                         }
+                        .frame(minHeight: 44)
                     }
 
                 case .none:
                     Text("Có thể thêm ngày hẹn bất cứ lúc nào khi cần nhắc nhở.")
                         .font(AppFont.label)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LedgerColors.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
-        .padding(16)
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-        )
     }
 
     @ViewBuilder
@@ -523,16 +536,16 @@ struct CreditFormSheet: View {
         if dynamicTypeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 6) {
                 Text(verbatim: title)
-                    .font(AppFont.labelStrong)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.rowTitle)
+                    .foregroundStyle(.primary)
                 picker
                     .frame(minHeight: 44, alignment: .leading)
             }
         } else {
             HStack(spacing: 12) {
                 Text(verbatim: title)
-                    .font(AppFont.labelStrong)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.rowTitle)
+                    .foregroundStyle(.primary)
                 Spacer(minLength: 8)
                 picker
                     .frame(minHeight: 44)
@@ -540,11 +553,11 @@ struct CreditFormSheet: View {
         }
     }
 
-    private func openingWalletCard(for kind: CreditKind) -> some View {
+    private func openingWalletGroup(for kind: CreditKind) -> some View {
         let direction: Direction = kind == .loan ? .incoming : .outgoing
         let stripTitle = kind == .loan ? "Tiền vào" : "Tiền từ"
 
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 6) {
             WalletNotesStrip(
                 title: stripTitle,
                 cards: walletCards,
@@ -561,22 +574,17 @@ struct CreditFormSheet: View {
                      ? "Sẽ ghi ngay giao dịch tiền vào thẻ ví đã chọn."
                      : "Sẽ ghi ngay giao dịch tiền ra từ thẻ ví đã chọn.")
                     .font(AppFont.label)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(LedgerColors.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(16)
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-        )
     }
 
-    private var noteCard: some View {
+    private var noteGroup: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Ghi chú (không bắt buộc)")
-                .font(AppFont.labelStrong)
-                .foregroundStyle(.secondary)
+                .font(AppFont.label)
+                .foregroundStyle(LedgerColors.secondaryText)
             TextField("Thêm ghi chú…", text: $note, axis: .vertical)
                 .font(AppFont.body)
                 .lineLimit(1...4)
@@ -584,15 +592,10 @@ struct CreditFormSheet: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
                 .background(
-                    LedgerColors.canvas,
-                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    LedgerColors.controlFill,
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                 )
         }
-        .padding(16)
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-        )
     }
 
     @ViewBuilder
@@ -605,15 +608,15 @@ struct CreditFormSheet: View {
         if dynamicTypeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 6) {
                 Text(verbatim: title)
-                    .font(AppFont.labelStrong)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.rowTitle)
+                    .foregroundStyle(.primary)
                 amountTextField(placeholder: placeholder, text: text, field: field, alignment: .leading)
             }
         } else {
             HStack(spacing: 12) {
                 Text(verbatim: title)
-                    .font(AppFont.labelStrong)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.rowTitle)
+                    .foregroundStyle(.primary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 amountTextField(placeholder: placeholder, text: text, field: field, alignment: .trailing)
                     .frame(maxWidth: 170)
@@ -636,8 +639,8 @@ struct CreditFormSheet: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .background(
-                LedgerColors.canvas,
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                LedgerColors.controlFill,
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
             .onChange(of: text.wrappedValue) { _, _ in
                 errorMessage = nil
@@ -664,12 +667,18 @@ struct CreditFormSheet: View {
                 .foregroundStyle(LedgerColors.onAccent)
                 .frame(maxWidth: .infinity, minHeight: 50, maxHeight: 50)
                 .background(
-                    canSave ? LedgerColors.action : LedgerColors.action.opacity(0.45),
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    canSave ? LedgerColors.action : LedgerColors.action.opacity(0.4),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                 )
         }
         .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
         .disabled(!canSave)
+    }
+
+    private var hairline: some View {
+        Rectangle()
+            .fill(LedgerColors.separator)
+            .frame(height: 0.5)
     }
 
     // MARK: - Helpers & State
@@ -730,7 +739,7 @@ struct CreditFormSheet: View {
         if reduceMotion {
             apply()
         } else {
-            withAnimation(.easeInOut(duration: 0.22)) {
+            withAnimation(.easeInOut(duration: 0.2)) {
                 apply()
             }
         }

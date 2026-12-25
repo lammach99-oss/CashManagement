@@ -82,8 +82,13 @@ struct CreditPaySheet: View {
             VStack(spacing: 0) {
                 if let currentMove = move {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 0) {
                             amountHeader
+                                .padding(.vertical, 16)
+
+                            Rectangle()
+                                .fill(LedgerColors.separator)
+                                .frame(height: 0.5)
 
                             WalletNotesStrip(
                                 title: walletStripTitle,
@@ -95,19 +100,33 @@ struct CreditPaySheet: View {
                                     move?.card = choice
                                 }
                             )
+                            .padding(.vertical, 2)
+
+                            Rectangle()
+                                .fill(LedgerColors.separator)
+                                .frame(height: 0.5)
 
                             dateRow
+                                .padding(.vertical, 2)
+
+                            Rectangle()
+                                .fill(LedgerColors.separator)
+                                .frame(height: 0.5)
 
                             noteRow
+                                .padding(.vertical, 2)
+
+                            Rectangle()
+                                .fill(LedgerColors.separator)
+                                .frame(height: 0.5)
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
+                        .padding(.horizontal, 20)
                         .padding(.bottom, 10)
                     }
                     .scrollBounceBehavior(.basedOnSize)
                     .scrollDismissesKeyboard(.interactively)
 
-                    VStack(spacing: 8) {
+                    VStack(spacing: 10) {
                         if !isNoteFocused {
                             CalculatorKeypad(
                                 keyHeight: dynamicTypeSize.isAccessibilitySize ? 52 : 44,
@@ -121,9 +140,9 @@ struct CreditPaySheet: View {
 
                         saveButton
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 20)
                     .padding(.top, 6)
-                    .padding(.bottom, 10)
+                    .padding(.bottom, 12)
                 } else {
                     Spacer()
                 }
@@ -192,21 +211,21 @@ struct CreditPaySheet: View {
         }
         let heroColor: Color = (expression.problem == nil && (expression.value ?? 0) > 0)
             ? .primary
-            : Color.secondary.opacity(0.6)
+            : LedgerColors.secondaryText.opacity(0.6)
 
         return Button {
             isNoteFocused = false
         } label: {
-            VStack(spacing: 2) {
+            VStack(spacing: 4) {
                 if let problemText {
                     Text(verbatim: problemText)
-                        .font(AppFont.caption)
-                        .foregroundStyle(LedgerColors.attention)
+                        .font(AppFont.label)
+                        .foregroundStyle(LedgerColors.moneyOut)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                         .multilineTextAlignment(.center)
                 } else if expression.isCalculation {
                     Text(verbatim: expression.text(LedgerFormat.plainAmount))
-                        .font(AppFont.caption)
+                        .font(AppFont.label)
                         .monospacedDigit()
                         .foregroundStyle(LedgerColors.expressionText)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
@@ -214,14 +233,13 @@ struct CreditPaySheet: View {
                         .multilineTextAlignment(.center)
                 }
 
-                AmountText(value: displayValue)
+                AmountText(value: displayValue, smallerCurrency: true)
                     .font(AppFont.hero)
                     .foregroundStyle(heroColor)
                     .contentTransition(reduceMotion ? .identity : .numericText())
                     .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: displayValue)
             }
             .frame(maxWidth: .infinity, alignment: .center)
-            .padding(.vertical, 6)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -236,8 +254,8 @@ struct CreditPaySheet: View {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Ngày")
-                        .font(AppFont.labelStrong)
-                        .foregroundStyle(.secondary)
+                        .font(AppFont.body)
+                        .foregroundStyle(LedgerColors.secondaryText)
                     DatePicker(
                         "Ngày",
                         selection: dateBinding,
@@ -247,11 +265,13 @@ struct CreditPaySheet: View {
                     .datePickerStyle(.compact)
                     .labelsHidden()
                 }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(.vertical, 4)
             } else {
                 HStack(spacing: 8) {
                     Text("Ngày")
-                        .font(AppFont.labelStrong)
-                        .foregroundStyle(.secondary)
+                        .font(AppFont.body)
+                        .foregroundStyle(LedgerColors.secondaryText)
                     Spacer(minLength: 8)
                     DatePicker(
                         "Ngày",
@@ -262,14 +282,9 @@ struct CreditPaySheet: View {
                     .datePickerStyle(.compact)
                     .labelsHidden()
                 }
+                .frame(minHeight: 44)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-        )
     }
 
     private var noteRow: some View {
@@ -287,24 +302,20 @@ struct CreditPaySheet: View {
                 Button {
                     move?.note = ""
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
+                    Image(systemName: "xmark.circle")
+                        .symbolVariant(.none)
                         .font(AppFont.body)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LedgerColors.secondaryText)
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(.vertical, -6)
-                .padding(.trailing, -6)
+                .padding(.vertical, -8)
+                .padding(.trailing, -10)
                 .accessibilityLabel("Xóa ghi chú")
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-        )
+        .frame(minHeight: 44)
     }
 
     private var saveButton: some View {
@@ -314,10 +325,10 @@ struct CreditPaySheet: View {
             Text("Lưu")
                 .font(AppFont.strong)
                 .foregroundStyle(LedgerColors.onAccent)
-                .frame(maxWidth: .infinity, minHeight: 48, maxHeight: 48)
+                .frame(maxWidth: .infinity, minHeight: 50, maxHeight: 50)
                 .background(
-                    canSave ? LedgerColors.action : LedgerColors.action.opacity(0.45),
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    canSave ? LedgerColors.action : LedgerColors.action.opacity(0.4),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                 )
         }
         .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))

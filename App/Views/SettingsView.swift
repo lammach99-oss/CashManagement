@@ -37,6 +37,9 @@ struct SettingsView: View {
                             symbol: "tablecells"
                         )
                     }
+                    .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                    .listRowSeparatorTint(LedgerColors.separator)
+                    .listRowBackground(LedgerColors.canvas)
 
                     NavigationLink(value: SettingsRoute.backup) {
                         SettingsRowLabel(
@@ -46,8 +49,15 @@ struct SettingsView: View {
                             symbol: "externaldrive"
                         )
                     }
+                    .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                    .listRowSeparatorTint(LedgerColors.separator)
+                    .listRowBackground(LedgerColors.canvas)
+                } header: {
+                    Text("Dữ liệu")
+                        .font(AppFont.sectionHeading)
+                        .foregroundStyle(.primary)
+                        .textCase(nil)
                 }
-                .listRowBackground(LedgerColors.surface)
 
                 Section {
                     VStack(alignment: .leading, spacing: 8) {
@@ -55,7 +65,7 @@ struct SettingsView: View {
                             SettingsRowLabel(
                                 title: "Khóa bằng Face ID",
                                 state: effectiveLockEnabled ? "Đang bật" : "Đang tắt",
-                                stateColor: .secondary,
+                                stateColor: LedgerColors.secondaryText,
                                 symbol: "faceid"
                             )
                         }
@@ -63,54 +73,69 @@ struct SettingsView: View {
 
                         if let lockError {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                Image(systemName: "exclamationmark.triangle.fill")
+                                Image(systemName: "exclamationmark.circle")
+                                    .symbolVariant(.none)
                                     .accessibilityHidden(true)
                                 Text(verbatim: lockError)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             .font(AppFont.label)
-                            .foregroundStyle(LedgerColors.attention)
+                            .foregroundStyle(LedgerColors.moneyOut)
                             .accessibilityElement(children: .combine)
                         }
                     }
-                    .padding(.vertical, 2)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                    .listRowSeparatorTint(LedgerColors.separator)
+                    .listRowBackground(LedgerColors.canvas)
 
                     Toggle(isOn: hideAmountsToggleBinding) {
                         SettingsRowLabel(
                             title: "Che số tiền",
                             state: effectiveHidesAmounts ? "Đang bật" : "Đang tắt",
-                            stateColor: .secondary,
+                            stateColor: LedgerColors.secondaryText,
                             symbol: "eye.slash"
                         )
                     }
-                    .padding(.vertical, 2)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                    .listRowSeparatorTint(LedgerColors.separator)
+                    .listRowBackground(LedgerColors.canvas)
+                } header: {
+                    Text("Quyền riêng tư")
+                        .font(AppFont.sectionHeading)
+                        .foregroundStyle(.primary)
+                        .textCase(nil)
                 }
-                .listRowBackground(LedgerColors.surface)
 
                 Section {
                     NavigationLink(value: SettingsRoute.setupGuide) {
                         SettingsRowLabel(
                             title: "Hướng dẫn nhận thông báo",
                             state: "Phím tắt ngân hàng và nhập nhanh",
-                            stateColor: .secondary,
+                            stateColor: LedgerColors.secondaryText,
                             symbol: "bell.badge"
                         )
                     }
+                    .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                    .listRowSeparatorTint(LedgerColors.separator)
+                    .listRowBackground(LedgerColors.canvas)
+                } header: {
+                    Text("Hướng dẫn")
+                        .font(AppFont.sectionHeading)
+                        .foregroundStyle(.primary)
+                        .textCase(nil)
                 }
-                .listRowBackground(LedgerColors.surface)
 
-                Section {
-                    EmptyView()
-                } footer: {
-                    Text(verbatim: appVersionText)
-                        .font(AppFont.label)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 4)
-                }
+                Text(verbatim: appVersionText)
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.secondaryText)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 12)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 16, trailing: 20))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(LedgerColors.canvas)
             }
-            .listStyle(.insetGrouped)
+            .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(LedgerColors.canvas)
             .navigationTitle("Cài đặt")
@@ -166,13 +191,13 @@ struct SettingsView: View {
     private var googleSheetStateColor: Color {
         #if DEBUG
         if DemoScreen.current != nil {
-            return .secondary
+            return LedgerColors.secondaryText
         }
         #endif
         if case .failed = sheetSync.status {
-            return LedgerColors.attention
+            return LedgerColors.moneyOut
         }
-        return .secondary
+        return LedgerColors.secondaryText
     }
 
     private func backupStateText(calendar: Calendar) -> String {
@@ -204,14 +229,14 @@ struct SettingsView: View {
     private var backupStateColor: Color {
         #if DEBUG
         if DemoScreen.current != nil {
-            return .secondary
+            return LedgerColors.secondaryText
         }
         #endif
         let backup = BackupStore.shared
         if backup.restorePending || backup.lastError != nil {
-            return LedgerColors.attention
+            return LedgerColors.moneyOut
         }
-        return .secondary
+        return LedgerColors.secondaryText
     }
 
     private var effectiveLockEnabled: Bool {
@@ -272,9 +297,9 @@ struct SettingsView: View {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.4"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
         if let build, !build.isEmpty {
-            return "Sổ giao dịch · Phiên bản \(version) (\(build))"
+            return "Sổ giao dịch, phiên bản \(version) (\(build))"
         }
-        return "Sổ giao dịch · Phiên bản \(version)"
+        return "Sổ giao dịch, phiên bản \(version)"
     }
 
     private static func initialPath() -> [SettingsRoute] {
@@ -299,15 +324,15 @@ private struct SettingsRowLabel: View {
     let stateColor: Color
     let symbol: String
 
-    private let tileSize: CGFloat = 32
+    private let iconSize: CGFloat = 24
 
     var body: some View {
         HStack(alignment: dynamicTypeSize.isAccessibilitySize ? .top : .center, spacing: 12) {
-            IconTile(symbol: symbol, size: tileSize)
+            IconTile(symbol: symbol, size: iconSize)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: title)
-                    .font(AppFont.body)
+                    .font(AppFont.rowTitle)
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
 

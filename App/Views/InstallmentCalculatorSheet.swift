@@ -194,10 +194,11 @@ struct InstallmentCalculatorSheet: View {
 
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 20) {
                     if let loadError {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Image(systemName: "exclamationmark.circle.fill")
+                            Image(systemName: "exclamationmark.circle")
+                                .symbolVariant(.none)
                                 .accessibilityHidden(true)
                             Text(verbatim: loadError)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -206,34 +207,27 @@ struct InstallmentCalculatorSheet: View {
                         .foregroundStyle(LedgerColors.moneyOut)
                     }
 
-                    itemCard
+                    comparisonHero(evaluation: evaluation)
 
-                    installmentCard
+                    itemGroup
 
-                    if let errorText = evaluation.errorText {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Image(systemName: "exclamationmark.circle.fill")
-                                .accessibilityHidden(true)
-                            Text(verbatim: errorText)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .font(AppFont.labelMedium)
-                        .foregroundStyle(LedgerColors.moneyOut)
-                        .padding(.horizontal, 4)
-                    }
+                    hairline
+
+                    installmentGroup
 
                     if let valid = evaluation.validPair {
-                        comparisonSection(plan: valid.plan, result: valid.result)
+                        hairline
+                        scheduleGroup(result: valid.result)
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-                .padding(.bottom, 20)
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                stickyResultBar(evaluation: evaluation)
+                stickyBottomBar(evaluation: evaluation)
             }
             .background(LedgerColors.canvas.ignoresSafeArea())
             .navigationTitle(isEditing ? "Sửa khoản trả góp" : "Tính trả góp")
@@ -276,7 +270,7 @@ struct InstallmentCalculatorSheet: View {
                 if reduceMotion {
                     barFilled = true
                 } else {
-                    withAnimation(.easeOut(duration: 0.32)) {
+                    withAnimation(.easeOut(duration: 0.28)) {
                         barFilled = true
                     }
                 }
@@ -285,12 +279,259 @@ struct InstallmentCalculatorSheet: View {
         .presentationDetents([.large])
     }
 
-    // MARK: - Card 1: Món hàng
+    // MARK: - Hero Comparison
 
-    private var itemCard: some View {
+    @ViewBuilder
+    private func comparisonHero(evaluation: Evaluation) -> some View {
+        switch evaluation {
+        case .valid(let plan, let result):
+            validComparisonHero(plan: plan, result: result)
+
+        case .error(let message):
+            VStack(alignment: .leading, spacing: 6) {
+                AmountText(value: "\u{2013}")
+                    .font(AppFont.hero)
+                    .foregroundStyle(LedgerColors.secondaryText)
+
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "exclamationmark.circle")
+                        .symbolVariant(.none)
+                        .accessibilityHidden(true)
+                    Text(verbatim: message)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(AppFont.label)
+                .foregroundStyle(LedgerColors.moneyOut)
+
+                hairline
+                    .padding(.top, 8)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+        case .empty:
+            VStack(alignment: .leading, spacing: 4) {
+                AmountText(value: "\u{2013}")
+                    .font(AppFont.hero)
+                    .foregroundStyle(LedgerColors.secondaryText)
+
+                Text("Nhập giá mua để so sánh trả thẳng và trả góp.")
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                hairline
+                    .padding(.top, 10)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func validComparisonHero(plan: InstallmentPlan, result: InstallmentResult) -> some View {
+        let heroValue: String
+        let heroColor: Color
+        let comparisonCaption: String
+        if result.difference > 0 {
+            let pct = CreditFormat.decimalText(result.differencePercent, maxFractionDigits: 1)
+            heroValue = "+\(LedgerFormat.unsignedAmount(result.difference))"
+            heroColor = LedgerColors.moneyOut
+            comparisonCaption = "Trả góp đắt hơn trả thẳng \(pct)%"
+        } else if result.difference < 0 {
+            let pct = CreditFormat.decimalText(-result.differencePercent, maxFractionDigits: 1)
+            heroValue = LedgerFormat.unsignedAmount(-result.difference)
+            heroColor = LedgerColors.moneyIn
+            comparisonCaption = "Trả góp rẻ hơn trả thẳng \(pct)%"
+        } else {
+            heroValue = LedgerFormat.unsignedAmount(0)
+            heroColor = LedgerColors.moneyIn
+            comparisonCaption = "Bằng giá trả thẳng"
+        }
+
+        let costSum = result.totalInterest + result.totalFees
+        let interestShare: CGFloat = costSum > 0 ? CGFloat(result.totalInterest) / CGFloat(costSum) : 0
+
+        return VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                AmountText(value: heroValue, smallerCurrency: true)
+                    .font(AppFont.hero)
+                    .foregroundStyle(heroColor)
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: heroValue)
+
+                Text(verbatim: comparisonCaption)
+                    .font(AppFont.label)
+                    .monospacedDigit()
+                    .foregroundStyle(LedgerColors.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+
+            VStack(spacing: 0) {
+                hairline
+
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 12) {
+                        comparisonColumn(title: "Trả thẳng", amount: plan.cashPrice, color: .primary)
+                        hairline
+                        comparisonColumn(
+                            title: "Trả góp",
+                            amount: result.total,
+                            color: result.difference > 0 ? LedgerColors.moneyOut : LedgerColors.moneyIn
+                        )
+                    }
+                    .padding(.vertical, 10)
+                } else {
+                    HStack(alignment: .top, spacing: 0) {
+                        comparisonColumn(title: "Trả thẳng", amount: plan.cashPrice, color: .primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.trailing, 12)
+
+                        Rectangle()
+                            .fill(LedgerColors.separator)
+                            .frame(width: 0.5)
+
+                        comparisonColumn(
+                            title: "Trả góp",
+                            amount: result.total,
+                            color: result.difference > 0 ? LedgerColors.moneyOut : LedgerColors.moneyIn
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, 16)
+                    }
+                    .padding(.vertical, 10)
+                }
+
+                hairline
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                metricLine(
+                    label: "Mỗi tháng",
+                    value: LedgerFormat.plainAmount(result.monthlyPayment)
+                )
+
+                if let effectiveRate = result.effectiveMonthlyRate {
+                    let rateFormatted = CreditFormat.decimalText(effectiveRate, maxFractionDigits: 2)
+                    VStack(alignment: .leading, spacing: 3) {
+                        metricLine(
+                            label: "Lãi thật",
+                            value: "\(rateFormatted)%/tháng"
+                        )
+                        Text("Tính trên dư nợ giảm dần khi đã gộp cả lãi và mọi loại phí.")
+                            .font(AppFont.caption)
+                            .foregroundStyle(LedgerColors.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Lãi thật \(rateFormatted) phần trăm mỗi tháng. Tính trên dư nợ giảm dần khi đã gộp cả lãi và mọi loại phí.")
+                }
+
+                if costSum > 0 {
+                    VStack(alignment: .leading, spacing: 6) {
+                        GeometryReader { proxy in
+                            let totalWidth = barFilled ? proxy.size.width : 0
+                            let gap: CGFloat = (result.totalInterest > 0 && result.totalFees > 0) ? 3 : 0
+                            let usable = max(0, totalWidth - gap)
+                            let interestWidth = result.totalInterest > 0 ? max(4, usable * interestShare) : 0
+                            let feeWidth = result.totalFees > 0 ? max(4, usable - interestWidth) : 0
+
+                            HStack(spacing: gap) {
+                                if result.totalInterest > 0 {
+                                    Capsule()
+                                        .fill(LedgerColors.accent)
+                                        .frame(width: min(usable, interestWidth))
+                                }
+                                if result.totalFees > 0 {
+                                    Capsule()
+                                        .fill(LedgerColors.secondaryText)
+                                        .frame(width: min(usable, feeWidth))
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(height: 6)
+                        .accessibilityHidden(true)
+
+                        if dynamicTypeSize.isAccessibilitySize {
+                            VStack(alignment: .leading, spacing: 4) {
+                                costLegend(color: LedgerColors.accent, title: "Lãi", amount: result.totalInterest)
+                                costLegend(color: LedgerColors.secondaryText, title: "Phí", amount: result.totalFees)
+                            }
+                        } else {
+                            HStack(spacing: 16) {
+                                costLegend(color: LedgerColors.accent, title: "Lãi", amount: result.totalInterest)
+                                costLegend(color: LedgerColors.secondaryText, title: "Phí", amount: result.totalFees)
+                                Spacer(minLength: 0)
+                            }
+                        }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Trong đó lãi là \(LedgerFormat.unsignedAmount(result.totalInterest)) và phí là \(LedgerFormat.unsignedAmount(result.totalFees)).")
+                }
+            }
+
+            hairline
+        }
+    }
+
+    private func comparisonColumn(title: String, amount: Int64, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: title)
+                .font(AppFont.label)
+                .foregroundStyle(LedgerColors.secondaryText)
+            AmountText(value: LedgerFormat.plainAmount(amount))
+                .font(AppFont.heading)
+                .foregroundStyle(color)
+                .contentTransition(reduceMotion ? .identity : .numericText())
+                .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: amount)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title) tổng cộng \(LedgerFormat.unsignedAmount(amount)).")
+    }
+
+    @ViewBuilder
+    private func metricLine(label: String, value: String) -> some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: label)
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.secondaryText)
+                AmountText(value: value)
+                    .font(AppFont.strong)
+                    .foregroundStyle(.primary)
+            }
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(verbatim: label)
+                    .font(AppFont.body)
+                    .foregroundStyle(LedgerColors.secondaryText)
+                Spacer(minLength: 8)
+                AmountText(value: value)
+                    .font(AppFont.strong)
+                    .foregroundStyle(.primary)
+            }
+        }
+    }
+
+    private func costLegend(color: Color, title: String, amount: Int64) -> some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(color)
+                .frame(width: 7, height: 7)
+                .accessibilityHidden(true)
+            Text(verbatim: "\(title) \(LedgerFormat.plainAmount(amount))")
+                .font(AppFont.label)
+                .monospacedDigit()
+                .foregroundStyle(LedgerColors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    // MARK: - Group 1: Món hàng
+
+    private var itemGroup: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Món hàng")
-                .font(AppFont.strong)
+                .font(AppFont.sectionHeading)
                 .foregroundStyle(.primary)
                 .accessibilityAddTraits(.isHeader)
 
@@ -301,7 +542,7 @@ struct InstallmentCalculatorSheet: View {
                 field: .price
             )
 
-            Divider()
+            hairline
 
             amountRow(
                 title: "Giá khi trả thẳng",
@@ -310,7 +551,7 @@ struct InstallmentCalculatorSheet: View {
                 field: .cashPrice
             )
 
-            Divider()
+            hairline
 
             amountRow(
                 title: "Trả trước",
@@ -319,37 +560,32 @@ struct InstallmentCalculatorSheet: View {
                 field: .downPayment
             )
         }
-        .padding(16)
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-        )
     }
 
-    // MARK: - Card 2: Trả góp
+    // MARK: - Group 2: Trả góp
 
-    private var installmentCard: some View {
+    private var installmentGroup: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Trả góp")
-                .font(AppFont.strong)
+                .font(AppFont.sectionHeading)
                 .foregroundStyle(.primary)
                 .accessibilityAddTraits(.isHeader)
 
             monthsSection
 
-            Divider()
+            hairline
 
             rateRow
 
-            Divider()
+            hairline
 
             methodSection
 
-            Divider()
+            hairline
 
             upfrontFeeSection
 
-            Divider()
+            hairline
 
             amountRow(
                 title: "Phí mỗi tháng",
@@ -358,18 +594,13 @@ struct InstallmentCalculatorSheet: View {
                 field: .monthlyFee
             )
         }
-        .padding(16)
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-        )
     }
 
     private var monthsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Số tháng")
-                .font(AppFont.labelStrong)
-                .foregroundStyle(.secondary)
+                .font(AppFont.rowTitle)
+                .foregroundStyle(.primary)
 
             ChipFlowLayout(spacing: 8) {
                 ForEach(Self.monthPresets, id: \.self) { preset in
@@ -387,10 +618,10 @@ struct InstallmentCalculatorSheet: View {
                             .padding(.vertical, 8)
                             .frame(minHeight: 44)
                             .background(
-                                isSelected ? LedgerColors.accent : LedgerColors.canvas,
-                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                isSelected ? LedgerColors.accent : LedgerColors.controlFill,
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                             )
-                            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
                     .buttonStyle(TactilePressStyle(pressedScale: 0.96, pressedOpacity: 0.88))
                     .accessibilityLabel("\(preset) tháng")
@@ -411,10 +642,10 @@ struct InstallmentCalculatorSheet: View {
                         .padding(.vertical, 8)
                         .frame(minHeight: 44)
                         .background(
-                            isUsingCustomMonths ? LedgerColors.accent : LedgerColors.canvas,
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            isUsingCustomMonths ? LedgerColors.accent : LedgerColors.controlFill,
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                         )
-                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 .buttonStyle(TactilePressStyle(pressedScale: 0.96, pressedOpacity: 0.88))
                 .accessibilityLabel("Nhập số tháng khác")
@@ -425,7 +656,7 @@ struct InstallmentCalculatorSheet: View {
                 HStack(spacing: 10) {
                     Text("Nhập số tháng (1–120)")
                         .font(AppFont.label)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LedgerColors.secondaryText)
                     Spacer(minLength: 8)
                     TextField("12", text: $customMonthsText)
                         .keyboardType(.numberPad)
@@ -437,8 +668,8 @@ struct InstallmentCalculatorSheet: View {
                         .padding(.vertical, 8)
                         .frame(width: 92)
                         .background(
-                            LedgerColors.canvas,
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            LedgerColors.controlFill,
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                         )
                         .accessibilityLabel("Số tháng trả góp")
                 }
@@ -457,23 +688,23 @@ struct InstallmentCalculatorSheet: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .background(
-                LedgerColors.canvas,
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                LedgerColors.controlFill,
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
             .accessibilityLabel("Lãi suất mỗi tháng theo phần trăm")
 
         if dynamicTypeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Lãi suất mỗi tháng (%)")
-                    .font(AppFont.labelStrong)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.rowTitle)
+                    .foregroundStyle(.primary)
                 field
             }
         } else {
             HStack(spacing: 12) {
                 Text("Lãi suất mỗi tháng (%)")
-                    .font(AppFont.labelStrong)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.rowTitle)
+                    .foregroundStyle(.primary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 field
                     .frame(maxWidth: 110)
@@ -484,127 +715,70 @@ struct InstallmentCalculatorSheet: View {
     private var methodSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Cách tính lãi")
-                .font(AppFont.labelStrong)
-                .foregroundStyle(.secondary)
+                .font(AppFont.rowTitle)
+                .foregroundStyle(.primary)
 
-            methodRow(
-                option: .flat,
-                title: "Trên nợ gốc ban đầu",
-                explanation: "Tính lãi trên toàn bộ số tiền vay suốt các kỳ."
-            )
-
-            methodRow(
-                option: .reducing,
-                title: "Trên dư nợ giảm dần",
-                explanation: "Lãi giảm dần theo phần gốc còn lại mỗi tháng."
-            )
-        }
-    }
-
-    private func methodRow(
-        option: InterestMethod,
-        title: String,
-        explanation: String
-    ) -> some View {
-        let isSelected = method == option
-        return Button {
-            focusedField = nil
-            method = option
-        } label: {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(AppFont.body)
-                    .foregroundStyle(isSelected ? LedgerColors.accent : .secondary)
-                    .padding(.top, 2)
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: title)
-                        .font(AppFont.strong)
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(verbatim: explanation)
-                        .font(AppFont.label)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            Picker("Cách tính lãi", selection: $method) {
+                Text("Nợ gốc ban đầu").tag(InterestMethod.flat)
+                Text("Dư nợ giảm dần").tag(InterestMethod.reducing)
             }
-            .padding(12)
-            .frame(minHeight: 48)
-            .background(
-                isSelected ? LedgerColors.accent.opacity(0.10) : LedgerColors.canvas,
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-            )
-            .overlay {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(LedgerColors.accent, lineWidth: 1.5)
-                }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .onChange(of: method) { _, _ in
+                focusedField = nil
             }
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            Text(method == .flat
+                 ? "Tính lãi trên toàn bộ số tiền vay suốt các kỳ."
+                 : "Lãi giảm dần theo phần gốc còn lại mỗi tháng.")
+                .font(AppFont.label)
+                .foregroundStyle(LedgerColors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title). \(explanation)")
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 
     private var upfrontFeeSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let modeBinding = Binding<UpfrontFeeMode>(
+            get: { upfrontMode },
+            set: { newMode in
+                guard upfrontMode != newMode else { return }
+                upfrontMode = newMode
+                upfrontFeeText = ""
+            }
+        )
+
+        let modePicker = Picker("Đơn vị phí ban đầu", selection: modeBinding) {
+            ForEach(UpfrontFeeMode.allCases, id: \.self) { option in
+                Text(option.title).tag(option)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+
+        return VStack(alignment: .leading, spacing: 8) {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Phí ban đầu")
-                        .font(AppFont.labelStrong)
-                        .foregroundStyle(.secondary)
-                    upfrontModeToggle
+                        .font(AppFont.rowTitle)
+                        .foregroundStyle(.primary)
+                    modePicker
                     upfrontField(alignment: .leading)
                 }
             } else {
                 HStack(spacing: 10) {
                     Text("Phí ban đầu")
-                        .font(AppFont.labelStrong)
-                        .foregroundStyle(.secondary)
+                        .font(AppFont.rowTitle)
+                        .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, alignment: .leading)
 
-                    upfrontModeToggle
+                    modePicker
+                        .frame(width: 96)
 
                     upfrontField(alignment: .trailing)
                         .frame(maxWidth: 130)
                 }
             }
         }
-    }
-
-    private var upfrontModeToggle: some View {
-        HStack(spacing: 2) {
-            ForEach(UpfrontFeeMode.allCases, id: \.self) { mode in
-                let isSelected = upfrontMode == mode
-                Button {
-                    guard upfrontMode != mode else { return }
-                    upfrontMode = mode
-                    upfrontFeeText = ""
-                } label: {
-                    Text(mode.title)
-                        .font(AppFont.labelStrong)
-                        .foregroundStyle(isSelected ? LedgerColors.onAccent : .primary)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .background(
-                            isSelected ? LedgerColors.accent : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        )
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(mode == .amount ? "Phí ban đầu theo đồng" : "Phí ban đầu theo phần trăm")
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-            }
-        }
-        .padding(2)
-        .background(
-            LedgerColors.segmentTrack,
-            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-        )
     }
 
     private func upfrontField(alignment: TextAlignment) -> some View {
@@ -617,8 +791,8 @@ struct InstallmentCalculatorSheet: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .background(
-                LedgerColors.canvas,
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                LedgerColors.controlFill,
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
             .accessibilityLabel(upfrontMode == .percent ? "Phí ban đầu theo phần trăm" : "Phí ban đầu theo đồng")
             .onChange(of: focusedField) { oldValue, newValue in
@@ -651,8 +825,8 @@ struct InstallmentCalculatorSheet: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .background(
-                LedgerColors.canvas,
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                LedgerColors.controlFill,
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
             .onChange(of: focusedField) { oldValue, newValue in
                 if newValue == field {
@@ -669,15 +843,15 @@ struct InstallmentCalculatorSheet: View {
         if dynamicTypeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 6) {
                 Text(verbatim: title)
-                    .font(AppFont.labelStrong)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.rowTitle)
+                    .foregroundStyle(.primary)
                 input
             }
         } else {
             HStack(spacing: 12) {
                 Text(verbatim: title)
-                    .font(AppFont.labelStrong)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.rowTitle)
+                    .foregroundStyle(.primary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 input
                     .frame(maxWidth: 165)
@@ -685,235 +859,60 @@ struct InstallmentCalculatorSheet: View {
         }
     }
 
-    // MARK: - Comparison & Result Section
-
-    @ViewBuilder
-    private func comparisonSection(plan: InstallmentPlan, result: InstallmentResult) -> some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(spacing: 10) {
-                totalComparisonCard(
-                    title: "Trả thẳng",
-                    amount: plan.cashPrice,
-                    color: .primary
-                )
-                totalComparisonCard(
-                    title: "Trả góp",
-                    amount: result.total,
-                    color: result.difference > 0 ? LedgerColors.moneyOut : LedgerColors.moneyIn
-                )
-            }
-        } else {
-            HStack(spacing: 10) {
-                totalComparisonCard(
-                    title: "Trả thẳng",
-                    amount: plan.cashPrice,
-                    color: .primary
-                )
-                totalComparisonCard(
-                    title: "Trả góp",
-                    amount: result.total,
-                    color: result.difference > 0 ? LedgerColors.moneyOut : LedgerColors.moneyIn
-                )
-            }
-        }
-
-        breakdownCard(result: result)
-
-        scheduleCard(result: result)
-    }
-
-    private func totalComparisonCard(title: String, amount: Int64, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(verbatim: title)
-                .font(AppFont.labelMedium)
-                .foregroundStyle(.secondary)
-            AmountText(value: LedgerFormat.unsignedAmount(amount))
-                .font(AppFont.cardAmount)
-                .foregroundStyle(color)
-                .contentTransition(reduceMotion ? .identity : .numericText())
-                .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: amount)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-        )
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title) tổng cộng \(LedgerFormat.unsignedAmount(amount)).")
-    }
-
-    private func breakdownCard(result: InstallmentResult) -> some View {
-        let diffHeadline: String
-        let diffColor: Color
-        if result.difference > 0 {
-            let pct = CreditFormat.decimalText(result.differencePercent, maxFractionDigits: 1)
-            diffHeadline = "Trả thêm \(LedgerFormat.unsignedAmount(result.difference)) (\(pct)%)"
-            diffColor = LedgerColors.moneyOut
-        } else if result.difference < 0 {
-            let pct = CreditFormat.decimalText(-result.differencePercent, maxFractionDigits: 1)
-            diffHeadline = "Rẻ hơn \(LedgerFormat.unsignedAmount(-result.difference)) (\(pct)%)"
-            diffColor = LedgerColors.moneyIn
-        } else {
-            diffHeadline = "Bằng giá trả thẳng (0\u{00A0}₫)"
-            diffColor = LedgerColors.moneyIn
-        }
-
-        let costSum = result.totalInterest + result.totalFees
-        let interestShare: CGFloat = costSum > 0 ? CGFloat(result.totalInterest) / CGFloat(costSum) : 0
-        let feeShare: CGFloat = costSum > 0 ? CGFloat(result.totalFees) / CGFloat(costSum) : 0
-
-        return VStack(alignment: .leading, spacing: 12) {
-            Text(verbatim: diffHeadline)
-                .font(AppFont.strong)
-                .monospacedDigit()
-                .foregroundStyle(diffColor)
-                .fixedSize(horizontal: false, vertical: true)
-                .contentTransition(reduceMotion ? .identity : .numericText())
-                .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: diffHeadline)
-
-            if costSum > 0 {
-                VStack(alignment: .leading, spacing: 8) {
-                    GeometryReader { proxy in
-                        let totalWidth = barFilled ? proxy.size.width : 0
-                        let gap: CGFloat = (result.totalInterest > 0 && result.totalFees > 0) ? 3 : 0
-                        let usable = max(0, totalWidth - gap)
-                        let interestWidth = result.totalInterest > 0 ? max(4, usable * interestShare) : 0
-                        let feeWidth = result.totalFees > 0 ? max(4, usable - interestWidth) : 0
-
-                        HStack(spacing: gap) {
-                            if result.totalInterest > 0 {
-                                Capsule()
-                                    .fill(LedgerColors.categoryBar(1))
-                                    .frame(width: min(usable, interestWidth))
-                            }
-                            if result.totalFees > 0 {
-                                Capsule()
-                                    .fill(LedgerColors.categoryBar(2))
-                                    .frame(width: min(usable, feeWidth))
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .frame(height: 8)
-                    .accessibilityHidden(true)
-
-                    if dynamicTypeSize.isAccessibilitySize {
-                        VStack(alignment: .leading, spacing: 6) {
-                            costLegend(color: LedgerColors.categoryBar(1), title: "Lãi", amount: result.totalInterest)
-                            costLegend(color: LedgerColors.categoryBar(2), title: "Phí", amount: result.totalFees)
-                        }
-                    } else {
-                        HStack(spacing: 16) {
-                            costLegend(color: LedgerColors.categoryBar(1), title: "Lãi", amount: result.totalInterest)
-                            costLegend(color: LedgerColors.categoryBar(2), title: "Phí", amount: result.totalFees)
-                            Spacer(minLength: 0)
-                        }
+    private func scheduleGroup(result: InstallmentResult) -> some View {
+        DisclosureGroup(
+            "Lịch trả từng kỳ (\(result.periods.count) kỳ)",
+            isExpanded: $showSchedule
+        ) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(result.periods.enumerated()), id: \.element.number) { index, period in
+                    InstallmentPeriodRow(period: period, allowsMasking: false)
+                        .padding(.vertical, 6)
+                    if index < result.periods.count - 1 {
+                        hairline
                     }
                 }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Trong đó lãi là \(LedgerFormat.unsignedAmount(result.totalInterest)) và phí là \(LedgerFormat.unsignedAmount(result.totalFees)).")
             }
-
-            if let effectiveRate = result.effectiveMonthlyRate {
-                Divider()
-                let rateFormatted = CreditFormat.decimalText(effectiveRate, maxFractionDigits: 2)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: "Lãi thật \(rateFormatted)%/tháng")
-                        .font(AppFont.strong)
-                        .monospacedDigit()
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text("Đây là mức lãi thực tế tính trên dư nợ giảm dần khi đã gộp cả lãi và mọi loại phí.")
-                        .font(AppFont.label)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Lãi thật \(rateFormatted) phần trăm mỗi tháng. Đây là mức lãi thực tế tính trên dư nợ giảm dần khi đã gộp cả lãi và mọi loại phí.")
-            }
+            .padding(.top, 6)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-        )
+        .font(AppFont.sectionHeading)
+        .foregroundStyle(.primary)
     }
 
-    private func costLegend(color: Color, title: String, amount: Int64) -> some View {
-        HStack(spacing: 6) {
-            Circle()
-                .fill(color)
-                .frame(width: 8, height: 8)
-                .accessibilityHidden(true)
-            Text(verbatim: "\(title): \(LedgerFormat.unsignedAmount(amount))")
-                .font(AppFont.label)
-                .monospacedDigit()
-                .foregroundStyle(.primary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
+    // MARK: - Sticky Bottom Bar
 
-    private func scheduleCard(result: InstallmentResult) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            DisclosureGroup(
-                "Lịch trả từng kỳ (\(result.periods.count) kỳ)",
-                isExpanded: $showSchedule
-            ) {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(result.periods.enumerated()), id: \.element.number) { index, period in
-                        InstallmentPeriodRow(period: period, allowsMasking: false)
-                        if index < result.periods.count - 1 {
-                            Divider()
-                        }
-                    }
-                }
-                .padding(.top, 6)
-            }
-            .font(AppFont.strong)
-        }
-        .padding(16)
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-        )
-    }
-
-    // MARK: - Sticky Bottom Result Bar
-
-    private func stickyResultBar(evaluation: Evaluation) -> some View {
+    private func stickyBottomBar(evaluation: Evaluation) -> some View {
         let monthlyText = evaluation.validPair.map { LedgerFormat.unsignedAmount($0.result.monthlyPayment) } ?? "\u{2013}"
         let isValid = evaluation.validPair != nil
 
         return VStack(spacing: 0) {
-            Divider()
+            hairline
 
             VStack(alignment: .leading, spacing: 10) {
                 if dynamicTypeSize.isAccessibilitySize {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Mỗi tháng")
-                            .font(AppFont.labelMedium)
-                            .foregroundStyle(.secondary)
+                            .font(AppFont.label)
+                            .foregroundStyle(LedgerColors.secondaryText)
                         AmountText(value: monthlyText)
-                            .font(AppFont.hero)
-                            .foregroundStyle(isValid ? .primary : .secondary)
+                            .font(AppFont.heading)
+                            .foregroundStyle(isValid ? .primary : LedgerColors.secondaryText)
                             .contentTransition(reduceMotion ? .identity : .numericText())
-                            .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: monthlyText)
+                            .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: monthlyText)
                     }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Mỗi tháng trả \(monthlyText).")
                 } else {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Text("Mỗi tháng")
-                            .font(AppFont.strong)
-                            .foregroundStyle(.secondary)
+                            .font(AppFont.body)
+                            .foregroundStyle(LedgerColors.secondaryText)
                         Spacer(minLength: 8)
                         AmountText(value: monthlyText)
-                            .font(AppFont.hero)
-                            .foregroundStyle(isValid ? .primary : .secondary)
+                            .font(AppFont.heading)
+                            .foregroundStyle(isValid ? .primary : LedgerColors.secondaryText)
                             .contentTransition(reduceMotion ? .identity : .numericText())
-                            .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: monthlyText)
+                            .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: monthlyText)
                     }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Mỗi tháng trả \(monthlyText).")
@@ -926,20 +925,26 @@ struct InstallmentCalculatorSheet: View {
                         Text(isEditing ? "Lưu thay đổi" : "Lưu thành khoản trả góp")
                             .font(AppFont.strong)
                             .foregroundStyle(LedgerColors.onAccent)
-                            .frame(maxWidth: .infinity, minHeight: 48, maxHeight: 48)
+                            .frame(maxWidth: .infinity, minHeight: 50, maxHeight: 50)
                             .background(
-                                isValid ? LedgerColors.action : LedgerColors.action.opacity(0.45),
-                                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                isValid ? LedgerColors.action : LedgerColors.action.opacity(0.4),
+                                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                             )
                     }
                     .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
                     .disabled(!isValid)
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 20)
             .padding(.vertical, 12)
-            .background(LedgerColors.surface)
+            .background(LedgerColors.canvas)
         }
+    }
+
+    private var hairline: some View {
+        Rectangle()
+            .fill(LedgerColors.separator)
+            .frame(height: 0.5)
     }
 
     // MARK: - Initial Loading
@@ -1050,10 +1055,14 @@ private struct InstallmentSaveSheet: View {
         NavigationStack {
             VStack(spacing: 0) {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        summaryCard
+                    VStack(alignment: .leading, spacing: 18) {
+                        summaryHeader
 
-                        detailsCard
+                        hairline
+
+                        detailsGroup
+
+                        hairline
 
                         LoanSpendingQuestionCard(
                             paymentsAreSpending: $paymentsAreSpending,
@@ -1064,6 +1073,8 @@ private struct InstallmentSaveSheet: View {
                             }
                         )
 
+                        hairline
+
                         CreditRemindersCard(
                             remindersOn: $remindersOn,
                             daysBefore: $daysBefore,
@@ -1071,39 +1082,36 @@ private struct InstallmentSaveSheet: View {
                             minute: $reminderMinute
                         )
 
+                        hairline
+
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Ghi chú (không bắt buộc)")
-                                .font(AppFont.labelStrong)
-                                .foregroundStyle(.secondary)
+                                .font(AppFont.label)
+                                .foregroundStyle(LedgerColors.secondaryText)
                             TextField("Thêm ghi chú…", text: $note, axis: .vertical)
                                 .font(AppFont.body)
                                 .lineLimit(1...3)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 10)
                                 .background(
-                                    LedgerColors.canvas,
-                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    LedgerColors.controlFill,
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 )
                         }
-                        .padding(16)
-                        .background(
-                            LedgerColors.surface,
-                            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        )
 
                         if let errorMessage {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                Image(systemName: "exclamationmark.circle.fill")
+                                Image(systemName: "exclamationmark.circle")
+                                    .symbolVariant(.none)
                                     .accessibilityHidden(true)
                                 Text(verbatim: errorMessage)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             .font(AppFont.labelMedium)
                             .foregroundStyle(LedgerColors.moneyOut)
-                            .padding(.horizontal, 4)
                         }
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 20)
                     .padding(.top, 12)
                     .padding(.bottom, 16)
                 }
@@ -1118,15 +1126,15 @@ private struct InstallmentSaveSheet: View {
                         .foregroundStyle(LedgerColors.onAccent)
                         .frame(maxWidth: .infinity, minHeight: 50, maxHeight: 50)
                         .background(
-                            trimmedName.isEmpty ? LedgerColors.action.opacity(0.45) : LedgerColors.action,
-                            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            trimmedName.isEmpty ? LedgerColors.action.opacity(0.4) : LedgerColors.action,
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                         )
                 }
                 .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
                 .disabled(trimmedName.isEmpty)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 20)
                 .padding(.top, 8)
-                .padding(.bottom, 14)
+                .padding(.bottom, 16)
             }
             .background(LedgerColors.canvas.ignoresSafeArea())
             .navigationTitle(editingID == nil ? "Lưu thành khoản trả góp" : "Cập nhật khoản trả góp")
@@ -1154,54 +1162,48 @@ private struct InstallmentSaveSheet: View {
         .presentationDetents([.large])
     }
 
-    private var summaryCard: some View {
+    private var summaryHeader: some View {
         let amount = openAmount
         let remainingPeriods = plan.months - result.paidPeriods(owed: amount)
-        return VStack(alignment: .leading, spacing: 6) {
-            Text(verbatim: "Mỗi tháng \(LedgerFormat.unsignedAmount(result.monthlyPayment))")
-                .font(AppFont.strong)
-                .monospacedDigit()
+        return VStack(alignment: .leading, spacing: 4) {
+            AmountText(value: LedgerFormat.unsignedAmount(result.monthlyPayment), smallerCurrency: true)
+                .font(AppFont.hero)
                 .foregroundStyle(.primary)
-            Text(verbatim: "Còn lại \(LedgerFormat.unsignedAmount(amount)) (\(remainingPeriods)/\(plan.months) kỳ)")
+            Text(verbatim: "mỗi tháng, còn lại \(LedgerFormat.plainAmount(amount)) (\(remainingPeriods)/\(plan.months) kỳ)")
                 .font(AppFont.label)
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(LedgerColors.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-        )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Mỗi tháng \(LedgerFormat.unsignedAmount(result.monthlyPayment)), còn lại \(LedgerFormat.unsignedAmount(amount)), \(remainingPeriods) trên \(plan.months) kỳ.")
     }
 
-    private var detailsCard: some View {
+    private var detailsGroup: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Tên khoản trả góp")
-                    .font(AppFont.labelStrong)
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.secondaryText)
                 TextField("Ví dụ: Trả góp Laptop", text: $name)
                     .font(AppFont.body)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
                     .background(
-                        LedgerColors.canvas,
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        LedgerColors.controlFill,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                     )
                     .onChange(of: name) { _, _ in errorMessage = nil }
             }
 
-            Divider()
+            hairline
 
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Ngày trả kỳ đầu tiên")
-                        .font(AppFont.labelStrong)
-                        .foregroundStyle(.secondary)
+                        .font(AppFont.rowTitle)
+                        .foregroundStyle(.primary)
                     DatePicker("Ngày trả kỳ đầu tiên", selection: $firstDueDate, displayedComponents: .date)
                         .datePickerStyle(.compact)
                         .labelsHidden()
@@ -1209,23 +1211,24 @@ private struct InstallmentSaveSheet: View {
             } else {
                 HStack(spacing: 12) {
                     Text("Ngày trả kỳ đầu tiên")
-                        .font(AppFont.labelStrong)
-                        .foregroundStyle(.secondary)
+                        .font(AppFont.rowTitle)
+                        .foregroundStyle(.primary)
                     Spacer(minLength: 8)
                     DatePicker("Ngày trả kỳ đầu tiên", selection: $firstDueDate, displayedComponents: .date)
                         .datePickerStyle(.compact)
                         .labelsHidden()
                 }
+                .frame(minHeight: 44)
             }
 
-            Divider()
+            hairline
 
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(verbatim: "Số kỳ đã trả: \(clampedPaidPeriods)/\(plan.months)")
-                        .font(AppFont.labelStrong)
+                        .font(AppFont.rowTitle)
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.primary)
                     Stepper(
                         "Số kỳ đã trả",
                         value: $paidPeriods,
@@ -1236,8 +1239,8 @@ private struct InstallmentSaveSheet: View {
             } else {
                 HStack(spacing: 12) {
                     Text("Số kỳ đã trả")
-                        .font(AppFont.labelStrong)
-                        .foregroundStyle(.secondary)
+                        .font(AppFont.rowTitle)
+                        .foregroundStyle(.primary)
                     Spacer(minLength: 8)
                     Text(verbatim: "\(clampedPaidPeriods)/\(plan.months)")
                         .font(AppFont.strong)
@@ -1250,13 +1253,15 @@ private struct InstallmentSaveSheet: View {
                     )
                     .labelsHidden()
                 }
+                .frame(minHeight: 44)
             }
         }
-        .padding(16)
-        .background(
-            LedgerColors.surface,
-            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-        )
+    }
+
+    private var hairline: some View {
+        Rectangle()
+            .fill(LedgerColors.separator)
+            .frame(height: 0.5)
     }
 
     @MainActor
@@ -1278,8 +1283,11 @@ private struct InstallmentSaveSheet: View {
             if let date = existing.firstDue {
                 firstDueDate = date
             } else if case .monthly(let day, _) = existing.schedule {
-                firstDueDate = LedgerFormat.calendar.nextDate(after: Date(), matching: DateComponents(day: day),
-                                                             matchingPolicy: .strict) ?? Date()
+                firstDueDate = LedgerFormat.calendar.nextDate(
+                    after: Date(),
+                    matching: DateComponents(day: day),
+                    matchingPolicy: .strict
+                ) ?? Date()
             }
         } else {
             paymentsAreSpending = true // Default for a saved plan: "Chưa"

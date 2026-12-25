@@ -9,19 +9,10 @@ enum LedgerColors {
     static let moneyIn = Color("MoneyIn")
     static let moneyOut = Color("MoneyOut")
     static let attention = Color("Attention")
-    static let chartIn = Color("ChartIn")
-    static let chartOut = Color("ChartOut")
     static let goldBuy = Color("GoldBuy")
     static let goldSell = Color("GoldSell")
 
     static let canvas = Color("Canvas")
-    static let surface = Color("Surface")
-    static let pocket = Color("Pocket")
-    static let pocketStitch = Color("PocketStitch")
-    static let pocketSecondary = Color("PocketSecondary")
-    static let pocketMoneyIn = Color("PocketMoneyIn")
-    static let pocketMoneyOut = Color("PocketMoneyOut")
-    static let segmentTrack = Color("SegmentTrack")
     /// Main button: near black in light mode, white in dark mode. Pair with `onAccent`.
     static let action = Color("Action")
 
@@ -42,23 +33,16 @@ enum LedgerColors {
         dark: rgb(0x54, 0x54, 0x58)
     )
 
-    static let onPocket = Color("AccentColor")
     static let onNote = Color.white
     static let noteShadow = Color.black.opacity(0.20)
-    static let pocketShadow = Color.clear
     static let destructive = Color("MoneyOut")
     static let expressionText = secondaryText
-    static let categoryNeutralBar = secondaryText
 
     static let noteCount = 8
 
     static func note(_ index: Int) -> Color {
         let normalized = ((index % noteCount) + noteCount) % noteCount
         return Color("Note\(normalized)")
-    }
-
-    static func categoryBar(_ index: Int) -> Color {
-        index.isMultiple(of: 2) ? secondaryText : accent
     }
 
     private static func rgb(_ r: Int, _ g: Int, _ b: Int) -> UIColor {
@@ -72,12 +56,6 @@ enum LedgerColors {
     }
 }
 
-enum WalletTypography {
-    static func amount(_ style: Font.TextStyle) -> Font {
-        Font.system(style, design: .default).weight(.semibold)
-    }
-}
-
 /// Text styles in the app (points at the default setting; all follow Dynamic Type).
 enum AppFont {
     static let hero = Font.system(.largeTitle, design: .default).weight(.semibold)       // 34, one per screen
@@ -87,7 +65,6 @@ enum AppFont {
     static let key = Font.system(.title2, design: .default).weight(.regular)             // 22, number pad
     static let sectionHeading = Font.system(.headline, design: .default).weight(.semibold) // 17
     static let cardAmount = Font.system(.headline, design: .default).weight(.semibold)   // 17
-    static let segment = Font.system(.subheadline, design: .default).weight(.medium)     // 15
     static let strong = Font.system(.callout, design: .default).weight(.semibold)        // 16
     static let rowTitle = Font.system(.callout, design: .default).weight(.medium)        // 16
     static let body = Font.callout                                                       // 16

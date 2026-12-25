@@ -119,7 +119,7 @@ struct BackupView: View {
                 turnOffSection
             }
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
         .navigationTitle("Sao lưu")
@@ -194,16 +194,20 @@ struct BackupView: View {
                     ProgressView()
                     Text(verbatim: busyMessage)
                         .font(AppFont.body)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LedgerColors.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(minHeight: 44)
                 .accessibilityElement(children: .combine)
+                .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
             } else if let error = effectiveLastError {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(LedgerColors.attention)
+                        Image(systemName: "exclamationmark.circle")
+                            .symbolVariant(.none)
+                            .foregroundStyle(LedgerColors.moneyOut)
                             .accessibilityHidden(true)
                         Text(verbatim: error)
                             .font(AppFont.body)
@@ -218,7 +222,7 @@ struct BackupView: View {
                         } label: {
                             Text("Thử lại")
                                 .font(AppFont.strong)
-                                .foregroundStyle(LedgerColors.accent)
+                                .foregroundStyle(.primary)
                                 .frame(minHeight: 44, alignment: .leading)
                                 .contentShape(Rectangle())
                         }
@@ -227,9 +231,13 @@ struct BackupView: View {
                     }
                 }
                 .padding(.vertical, 2)
+                .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
             } else if effectiveIsOn {
                 HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: "checkmark.circle.fill")
+                    Image(systemName: "checkmark.circle")
+                        .symbolVariant(.none)
                         .font(AppFont.heading)
                         .foregroundStyle(LedgerColors.moneyIn)
                         .accessibilityHidden(true)
@@ -246,13 +254,16 @@ struct BackupView: View {
                                 .foregroundStyle(.primary)
                             Text("Đang chờ bản sao lưu đầu tiên.")
                                 .font(AppFont.label)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(LedgerColors.secondaryText)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, 4)
                 .accessibilityElement(children: .combine)
+                .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Chưa bật")
@@ -260,24 +271,29 @@ struct BackupView: View {
                         .foregroundStyle(.primary)
                     Text("Sao lưu mã hóa dữ liệu bằng mật khẩu riêng của bạn trước khi lưu vào Google Sheet hoặc xuất ra file.")
                         .font(AppFont.label)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LedgerColors.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, 4)
                 .accessibilityElement(children: .combine)
+                .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
             }
 
             if !effectiveIsOn {
                 Toggle(isOn: enableSwitchBinding) {
                     Text("Bật sao lưu")
-                        .font(AppFont.strong)
+                        .font(AppFont.rowTitle)
                         .foregroundStyle(.primary)
                 }
                 .frame(minHeight: 44)
                 .disabled(isBusy)
+                .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
             }
         }
-        .listRowBackground(LedgerColors.surface)
     }
 
     private var noSheetSection: some View {
@@ -285,13 +301,14 @@ struct BackupView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: "tablecells")
+                        .symbolVariant(.none)
                         .font(AppFont.body)
-                        .foregroundStyle(LedgerColors.accent)
+                        .foregroundStyle(LedgerColors.secondaryText)
                         .accessibilityHidden(true)
 
                     Text("Chưa kết nối Google Sheet. Bản sao lưu khi đó chỉ tồn tại dưới dạng file khi bạn xuất thủ công.")
                         .font(AppFont.label)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LedgerColors.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityElement(children: .combine)
@@ -301,7 +318,7 @@ struct BackupView: View {
                 } label: {
                     Text("Kết nối Google Sheet")
                         .font(AppFont.strong)
-                        .foregroundStyle(LedgerColors.accent)
+                        .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                 }
@@ -309,8 +326,10 @@ struct BackupView: View {
                 .disabled(isBusy)
             }
             .padding(.vertical, 2)
+            .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+            .listRowSeparatorTint(LedgerColors.separator)
+            .listRowBackground(LedgerColors.canvas)
         }
-        .listRowBackground(LedgerColors.surface)
     }
 
     private var actionsSection: some View {
@@ -319,61 +338,72 @@ struct BackupView: View {
                 handleBackUpNow()
             } label: {
                 HStack(spacing: 12) {
+                    IconTile(
+                        symbol: "arrow.triangle.2.circlepath",
+                        size: 24,
+                        tint: isSheetConnected && !isBusy ? .primary : LedgerColors.secondaryText
+                    )
                     Text("Sao lưu ngay")
-                        .font(AppFont.strong)
-                        .foregroundStyle(isSheetConnected && !isBusy ? LedgerColors.accent : .secondary)
+                        .font(AppFont.rowTitle)
+                        .foregroundStyle(isSheetConnected && !isBusy ? .primary : LedgerColors.secondaryText)
                     Spacer(minLength: 8)
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(AppFont.labelStrong)
-                        .foregroundStyle(isSheetConnected && !isBusy ? LedgerColors.accent : .secondary)
-                        .accessibilityHidden(true)
                 }
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(isBusy || !isSheetConnected || sheetSync.waitingForRestore)
+            .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+            .listRowSeparatorTint(LedgerColors.separator)
+            .listRowBackground(LedgerColors.canvas)
 
             Button {
                 handleExportFile()
             } label: {
                 HStack(spacing: 12) {
+                    IconTile(
+                        symbol: "square.and.arrow.up",
+                        size: 24,
+                        tint: isBusy ? LedgerColors.secondaryText : .primary
+                    )
                     Text("Xuất file")
-                        .font(AppFont.body)
-                        .foregroundStyle(isBusy ? .secondary : .primary)
+                        .font(AppFont.rowTitle)
+                        .foregroundStyle(isBusy ? LedgerColors.secondaryText : .primary)
                     Spacer(minLength: 8)
-                    Image(systemName: "square.and.arrow.up")
-                        .font(AppFont.labelStrong)
-                        .foregroundStyle(isBusy ? .secondary : LedgerColors.accent)
-                        .accessibilityHidden(true)
                 }
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(isBusy)
+            .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+            .listRowSeparatorTint(LedgerColors.separator)
+            .listRowBackground(LedgerColors.canvas)
 
             Button {
                 guard !isBusy, !isDemo else { return }
                 passwordSheetMode = .change
             } label: {
                 HStack(spacing: 12) {
+                    IconTile(
+                        symbol: "key",
+                        size: 24,
+                        tint: isBusy ? LedgerColors.secondaryText : .primary
+                    )
                     Text("Đổi mật khẩu")
-                        .font(AppFont.body)
-                        .foregroundStyle(isBusy ? .secondary : .primary)
+                        .font(AppFont.rowTitle)
+                        .foregroundStyle(isBusy ? LedgerColors.secondaryText : .primary)
                     Spacer(minLength: 8)
-                    Image(systemName: "key")
-                        .font(AppFont.labelStrong)
-                        .foregroundStyle(isBusy ? .secondary : LedgerColors.accent)
-                        .accessibilityHidden(true)
                 }
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(isBusy)
+            .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+            .listRowSeparatorTint(LedgerColors.separator)
+            .listRowBackground(LedgerColors.canvas)
         }
-        .listRowBackground(LedgerColors.surface)
     }
 
     private func restoreSection(calendar: Calendar) -> some View {
@@ -383,11 +413,17 @@ struct BackupView: View {
                 showingRestoreSheet = true
             } label: {
                 HStack(spacing: 12) {
+                    IconTile(
+                        symbol: "arrow.counterclockwise",
+                        size: 24,
+                        tint: isBusy ? LedgerColors.secondaryText : .primary
+                    )
                     Text("Khôi phục")
-                        .font(AppFont.body)
-                        .foregroundStyle(isBusy ? .secondary : .primary)
+                        .font(AppFont.rowTitle)
+                        .foregroundStyle(isBusy ? LedgerColors.secondaryText : .primary)
                     Spacer(minLength: 8)
                     Image(systemName: "chevron.right")
+                        .symbolVariant(.none)
                         .font(AppFont.caption)
                         .foregroundStyle(.tertiary)
                         .accessibilityHidden(true)
@@ -397,6 +433,9 @@ struct BackupView: View {
             }
             .buttonStyle(.plain)
             .disabled(isBusy)
+            .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+            .listRowSeparatorTint(LedgerColors.separator)
+            .listRowBackground(LedgerColors.canvas)
 
             if let previousDate = effectivePreviousDataDate {
                 Button {
@@ -405,12 +444,12 @@ struct BackupView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Quay về dữ liệu trước khi khôi phục")
-                            .font(AppFont.body)
-                            .foregroundStyle(isBusy ? .secondary : LedgerColors.accent)
+                            .font(AppFont.rowTitle)
+                            .foregroundStyle(isBusy ? LedgerColors.secondaryText : .primary)
                             .fixedSize(horizontal: false, vertical: true)
                         Text(verbatim: "Đã lưu \(LedgerFormat.backupStatusDate(previousDate, now: referenceNow, calendar: calendar))")
                             .font(AppFont.label)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(LedgerColors.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -419,9 +458,11 @@ struct BackupView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(isBusy)
+                .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
             }
         }
-        .listRowBackground(LedgerColors.surface)
     }
 
     private var turnOffSection: some View {
@@ -431,12 +472,15 @@ struct BackupView: View {
                 confirmingTurnOff = true
             } label: {
                 Text("Tắt sao lưu")
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .font(AppFont.rowTitle)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
             }
             .disabled(isBusy)
+            .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+            .listRowSeparatorTint(LedgerColors.separator)
+            .listRowBackground(LedgerColors.canvas)
         }
-        .listRowBackground(LedgerColors.surface)
     }
 
     // MARK: - Actions
@@ -579,33 +623,34 @@ private struct BackupPasswordSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "exclamationmark.triangle.fill")
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .symbolVariant(.none)
+                        .font(AppFont.body)
+                        .foregroundStyle(.primary)
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Quên mật khẩu thì không mở được bản sao lưu. Ứng dụng không lấy lại được mật khẩu.")
                             .font(AppFont.body)
-                            .foregroundStyle(LedgerColors.attention)
-                            .accessibilityHidden(true)
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
 
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Quên mật khẩu thì không mở được bản sao lưu. Ứng dụng không lấy lại được mật khẩu.")
-                                .font(AppFont.body)
-                                .foregroundStyle(.primary)
+                        if mode == .change {
+                            Text("Các bản sao lưu cũ vẫn mở bằng mật khẩu trước đó.")
+                                .font(AppFont.label)
+                                .foregroundStyle(LedgerColors.secondaryText)
                                 .fixedSize(horizontal: false, vertical: true)
-
-                            if mode == .change {
-                                Text("Các bản sao lưu cũ vẫn mở bằng mật khẩu trước đó.")
-                                    .font(AppFont.label)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
                         }
                     }
-                    .padding(.vertical, 2)
-                    .accessibilityElement(children: .combine)
                 }
-                .listRowBackground(LedgerColors.surface)
+                .padding(.vertical, 4)
+                .accessibilityElement(children: .combine)
+                .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
 
-                Section {
+                VStack(alignment: .leading, spacing: 12) {
                     SecureField("Mật khẩu (ít nhất 8 ký tự)", text: $password)
                         .textContentType(.newPassword)
                         .textInputAutocapitalization(.never)
@@ -613,7 +658,12 @@ private struct BackupPasswordSheet: View {
                         .submitLabel(.next)
                         .focused($focusedField, equals: .password)
                         .disabled(isSubmitting)
+                        .padding(.horizontal, 12)
                         .frame(minHeight: 44)
+                        .background(
+                            LedgerColors.controlFill,
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
                         .onSubmit {
                             focusedField = .confirm
                         }
@@ -628,7 +678,12 @@ private struct BackupPasswordSheet: View {
                         .submitLabel(.done)
                         .focused($focusedField, equals: .confirm)
                         .disabled(isSubmitting)
+                        .padding(.horizontal, 12)
                         .frame(minHeight: 44)
+                        .background(
+                            LedgerColors.controlFill,
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
                         .onSubmit {
                             handleSubmit()
                         }
@@ -638,43 +693,45 @@ private struct BackupPasswordSheet: View {
 
                     if let message = submitError ?? validationError {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Image(systemName: "exclamationmark.triangle.fill")
+                            Image(systemName: "exclamationmark.circle")
+                                .symbolVariant(.none)
                                 .accessibilityHidden(true)
                             Text(verbatim: message)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .font(AppFont.label)
-                        .foregroundStyle(LedgerColors.attention)
+                        .foregroundStyle(LedgerColors.moneyOut)
                     }
                 }
-                .listRowBackground(LedgerColors.surface)
+                .listRowInsets(EdgeInsets(top: 14, leading: 20, bottom: 10, trailing: 20))
+                .listRowSeparator(.hidden)
+                .listRowBackground(LedgerColors.canvas)
 
-                Section {
-                    Button {
-                        handleSubmit()
-                    } label: {
-                        HStack(spacing: 8) {
-                            if isSubmitting {
-                                ProgressView()
-                                    .tint(LedgerColors.onAccent)
-                            }
-                            Text(isSubmitting ? "Đang lưu…" : mode.actionTitle)
-                                .font(AppFont.strong)
+                Button {
+                    handleSubmit()
+                } label: {
+                    HStack(spacing: 8) {
+                        if isSubmitting {
+                            ProgressView()
+                                .tint(LedgerColors.onAccent)
                         }
-                        .foregroundStyle(LedgerColors.onAccent)
-                        .frame(maxWidth: .infinity, minHeight: 52)
-                        .background(
-                            canSubmit ? LedgerColors.action : LedgerColors.action.opacity(0.45),
-                            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        )
+                        Text(isSubmitting ? "Đang lưu…" : mode.actionTitle)
+                            .font(AppFont.strong)
                     }
-                    .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
-                    .disabled(!canSubmit)
+                    .foregroundStyle(LedgerColors.onAccent)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .background(
+                        canSubmit ? LedgerColors.action : LedgerColors.action.opacity(0.4),
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    )
                 }
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
+                .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
+                .disabled(!canSubmit)
+                .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 16, trailing: 20))
+                .listRowSeparator(.hidden)
+                .listRowBackground(LedgerColors.canvas)
             }
-            .listStyle(.insetGrouped)
+            .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(LedgerColors.canvas)
             .navigationTitle(mode.title)
@@ -780,14 +837,18 @@ struct BackupRestoreSheet: View {
                                 ProgressView()
                                 Text("Đang tải danh sách bản sao lưu…")
                                     .font(AppFont.body)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(LedgerColors.secondaryText)
                             }
                             .frame(minHeight: 44)
+                            .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                            .listRowSeparatorTint(LedgerColors.separator)
+                            .listRowBackground(LedgerColors.canvas)
                         } else if let loadError {
                             VStack(alignment: .leading, spacing: 10) {
                                 HStack(alignment: .top, spacing: 10) {
-                                    Image(systemName: "exclamationmark.triangle.fill")
-                                        .foregroundStyle(LedgerColors.attention)
+                                    Image(systemName: "exclamationmark.circle")
+                                        .symbolVariant(.none)
+                                        .foregroundStyle(LedgerColors.moneyOut)
                                         .accessibilityHidden(true)
                                     Text(verbatim: loadError)
                                         .font(AppFont.body)
@@ -799,17 +860,23 @@ struct BackupRestoreSheet: View {
                                 } label: {
                                     Text("Thử lại")
                                         .font(AppFont.strong)
-                                        .foregroundStyle(LedgerColors.accent)
+                                        .foregroundStyle(.primary)
                                         .frame(minHeight: 44, alignment: .leading)
                                 }
                                 .buttonStyle(.plain)
                             }
                             .padding(.vertical, 2)
+                            .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                            .listRowSeparatorTint(LedgerColors.separator)
+                            .listRowBackground(LedgerColors.canvas)
                         } else if copies.isEmpty {
                             Text("Chưa có bản sao lưu nào trong Google Sheet.")
                                 .font(AppFont.label)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(LedgerColors.secondaryText)
                                 .padding(.vertical, 4)
+                                .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(LedgerColors.canvas)
                         } else {
                             ForEach(copies) { item in
                                 Button {
@@ -818,20 +885,21 @@ struct BackupRestoreSheet: View {
                                     HStack(spacing: 12) {
                                         VStack(alignment: .leading, spacing: 3) {
                                             Text(verbatim: LedgerFormat.backupCopyDate(item.date, now: referenceNow, calendar: calendar))
-                                                .font(AppFont.strong)
+                                                .font(AppFont.rowTitle)
                                                 .foregroundStyle(.primary)
                                                 .monospacedDigit()
                                                 .fixedSize(horizontal: false, vertical: true)
 
                                             Text(verbatim: copyMetadata(item))
                                                 .font(AppFont.label)
-                                                .foregroundStyle(.secondary)
+                                                .foregroundStyle(LedgerColors.secondaryText)
                                                 .monospacedDigit()
                                                 .fixedSize(horizontal: false, vertical: true)
                                         }
                                         .frame(maxWidth: .infinity, alignment: .leading)
 
                                         Image(systemName: "chevron.right")
+                                            .symbolVariant(.none)
                                             .font(AppFont.caption)
                                             .foregroundStyle(.tertiary)
                                             .accessibilityHidden(true)
@@ -842,14 +910,17 @@ struct BackupRestoreSheet: View {
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityElement(children: .combine)
+                                .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                                .listRowSeparatorTint(LedgerColors.separator)
+                                .listRowBackground(LedgerColors.canvas)
                             }
                         }
                     } header: {
                         Text("Bản sao lưu trên Google Sheet")
-                            .font(AppFont.labelStrong)
+                            .font(AppFont.sectionHeading)
+                            .foregroundStyle(.primary)
                             .textCase(nil)
                     }
-                    .listRowBackground(LedgerColors.surface)
                 }
 
                 Section {
@@ -858,15 +929,13 @@ struct BackupRestoreSheet: View {
                         showingFileImporter = true
                     } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: "doc.badge.plus")
-                                .font(AppFont.body)
-                                .foregroundStyle(LedgerColors.accent)
-                                .accessibilityHidden(true)
+                            IconTile(symbol: "doc.badge.plus", size: 24)
                             Text("Chọn file")
-                                .font(AppFont.strong)
+                                .font(AppFont.rowTitle)
                                 .foregroundStyle(.primary)
                             Spacer(minLength: 8)
                             Image(systemName: "chevron.right")
+                                .symbolVariant(.none)
                                 .font(AppFont.caption)
                                 .foregroundStyle(.tertiary)
                                 .accessibilityHidden(true)
@@ -875,25 +944,32 @@ struct BackupRestoreSheet: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                    .listRowSeparatorTint(LedgerColors.separator)
+                    .listRowBackground(LedgerColors.canvas)
 
                     if let fileError {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Image(systemName: "exclamationmark.triangle.fill")
+                            Image(systemName: "exclamationmark.circle")
+                                .symbolVariant(.none)
                                 .accessibilityHidden(true)
                             Text(verbatim: fileError)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .font(AppFont.label)
-                        .foregroundStyle(LedgerColors.attention)
+                        .foregroundStyle(LedgerColors.moneyOut)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(LedgerColors.canvas)
                     }
                 } header: {
                     Text("Từ file sao lưu")
-                        .font(AppFont.labelStrong)
+                        .font(AppFont.sectionHeading)
+                        .foregroundStyle(.primary)
                         .textCase(nil)
                 }
-                .listRowBackground(LedgerColors.surface)
             }
-            .listStyle(.insetGrouped)
+            .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(LedgerColors.canvas)
             .navigationTitle("Khôi phục")
@@ -937,7 +1013,7 @@ struct BackupRestoreSheet: View {
     private func copyMetadata(_ item: RestoreCopyItem) -> String {
         let size = LedgerFormat.byteSize(item.bytes)
         if !item.appVersion.isEmpty {
-            return "\(size) · Phiên bản \(item.appVersion)"
+            return "\(size), phiên bản \(item.appVersion)"
         }
         return size
     }
@@ -1007,13 +1083,13 @@ private struct BackupRestoreConfirmView: View {
         let calendar = LedgerFormat.calendar
 
         List {
-            Section {
+            Group {
                 switch source {
                 case .sheetCopy(let item):
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Bản sao lưu trên Google Sheet")
                             .font(AppFont.label)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(LedgerColors.secondaryText)
                         Text(verbatim: LedgerFormat.backupCopyDate(item.date, now: referenceNow, calendar: calendar))
                             .font(AppFont.strong)
                             .foregroundStyle(.primary)
@@ -1021,7 +1097,7 @@ private struct BackupRestoreConfirmView: View {
                             .fixedSize(horizontal: false, vertical: true)
                         Text(verbatim: LedgerFormat.byteSize(item.bytes))
                             .font(AppFont.label)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(LedgerColors.secondaryText)
                             .monospacedDigit()
                     }
                     .padding(.vertical, 2)
@@ -1031,7 +1107,7 @@ private struct BackupRestoreConfirmView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("File sao lưu")
                             .font(AppFont.label)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(LedgerColors.secondaryText)
                         Text(verbatim: url.lastPathComponent)
                             .font(AppFont.strong)
                             .foregroundStyle(.primary)
@@ -1041,16 +1117,23 @@ private struct BackupRestoreConfirmView: View {
                     .accessibilityElement(children: .combine)
                 }
             }
-            .listRowBackground(LedgerColors.surface)
+            .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+            .listRowSeparatorTint(LedgerColors.separator)
+            .listRowBackground(LedgerColors.canvas)
 
-            Section {
+            VStack(alignment: .leading, spacing: 10) {
                 SecureField("Mật khẩu bản sao lưu", text: $password)
                     .textContentType(.password)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .submitLabel(.done)
                     .disabled(isBusy)
+                    .padding(.horizontal, 12)
                     .frame(minHeight: 44)
+                    .background(
+                        LedgerColors.controlFill,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
                     .onSubmit {
                         if canContinue {
                             confirmingRestore = true
@@ -1062,44 +1145,46 @@ private struct BackupRestoreConfirmView: View {
 
                 if let restoreError {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle.fill")
+                        Image(systemName: "exclamationmark.circle")
+                            .symbolVariant(.none)
                             .accessibilityHidden(true)
                         Text(verbatim: restoreError)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .font(AppFont.label)
-                    .foregroundStyle(LedgerColors.attention)
+                    .foregroundStyle(LedgerColors.moneyOut)
                 }
             }
-            .listRowBackground(LedgerColors.surface)
+            .listRowInsets(EdgeInsets(top: 14, leading: 20, bottom: 10, trailing: 20))
+            .listRowSeparator(.hidden)
+            .listRowBackground(LedgerColors.canvas)
 
-            Section {
-                Button {
-                    guard canContinue else { return }
-                    confirmingRestore = true
-                } label: {
-                    HStack(spacing: 8) {
-                        if isBusy {
-                            ProgressView()
-                                .tint(LedgerColors.onAccent)
-                        }
-                        Text(isBusy ? "Đang khôi phục…" : "Khôi phục")
-                            .font(AppFont.strong)
+            Button {
+                guard canContinue else { return }
+                confirmingRestore = true
+            } label: {
+                HStack(spacing: 8) {
+                    if isBusy {
+                        ProgressView()
+                            .tint(LedgerColors.onAccent)
                     }
-                    .foregroundStyle(LedgerColors.onAccent)
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .background(
-                        canContinue ? LedgerColors.action : LedgerColors.action.opacity(0.45),
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    )
+                    Text(isBusy ? "Đang khôi phục…" : "Khôi phục")
+                        .font(AppFont.strong)
                 }
-                .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
-                .disabled(!canContinue)
+                .foregroundStyle(LedgerColors.onAccent)
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .background(
+                    canContinue ? LedgerColors.action : LedgerColors.action.opacity(0.4),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                )
             }
-            .listRowInsets(EdgeInsets())
-            .listRowBackground(Color.clear)
+            .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
+            .disabled(!canContinue)
+            .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 16, trailing: 20))
+            .listRowSeparator(.hidden)
+            .listRowBackground(LedgerColors.canvas)
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
         .navigationTitle("Nhập mật khẩu")
@@ -1155,19 +1240,20 @@ struct RestorePendingView: View {
                     Spacer(minLength: 48)
 
                     Image(systemName: "arrow.clockwise.circle")
-                        .font(.system(size: 56, weight: .light))
-                        .foregroundStyle(LedgerColors.accent)
+                        .symbolVariant(.none)
+                        .font(.system(size: 48, weight: .light))
+                        .foregroundStyle(.primary)
                         .accessibilityHidden(true)
 
                     Text("Mở lại ứng dụng để hoàn tất")
-                        .font(AppFont.hero)
+                        .font(AppFont.screenTitle)
                         .foregroundStyle(.primary)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
 
                     Text("Dữ liệu khôi phục đã sẵn sàng. Hãy vuốt từ cạnh dưới lên để mở trình chuyển đổi ứng dụng, vuốt Sổ giao dịch lên để đóng hẳn, rồi mở lại ứng dụng.")
                         .font(AppFont.body)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LedgerColors.secondaryText)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
 
