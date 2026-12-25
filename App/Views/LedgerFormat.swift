@@ -314,17 +314,6 @@ enum LedgerFormat {
         }
     }
 
-    static func bucketAxisLabel(_ bucket: ReportBucket, period: ReportPeriod, calendar: Calendar) -> String {
-        switch period {
-        case .month:
-            let range = bucketDayRange(bucket, calendar: calendar)
-            return range.start == range.end ? "\(range.start)" : "\(range.start)\u{2013}\(range.end)"
-        case .quarter, .year:
-            let month = calendar.component(.month, from: bucket.start)
-            return "T\(month)"
-        }
-    }
-
     static func bucketRowName(_ bucket: ReportBucket, period: ReportPeriod, calendar: Calendar) -> String {
         switch period {
         case .month:
@@ -403,16 +392,6 @@ enum LedgerFormat {
             return "Giá \(time(date, calendar: calendar))"
         }
         return "Giá ngày \(dayMonth(date, calendar: calendar))"
-    }
-
-    static func priceDateSpoken(_ date: Date, now: Date, calendar: Calendar) -> String {
-        if isDayOnly(date) {
-            return "giá \(priceUpdated(date, now: now, calendar: calendar))"
-        }
-        if calendar.isDate(date, inSameDayAs: now) {
-            return "giá lúc \(time(date, calendar: calendar))"
-        }
-        return "giá ngày \(shortDate(date, calendar: calendar))"
     }
 
     static func signedPlainDelta(_ delta: Int64?) -> String {

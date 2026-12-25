@@ -99,7 +99,7 @@ struct NoticeSnapshot: Identifiable, Hashable {
     var rowTitle: String {
         if hidesUnrecognizedNotice { return trimmedTitle }
         if let transfer {
-            return creditName.map { "\(transfer.rawValue) · \($0)" } ?? transfer.rawValue
+            return creditName.map { "\(transfer.rawValue), \($0)" } ?? transfer.rawValue
         }
         if let direction, amount != nil {
             if let singleLineMemo {

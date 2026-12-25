@@ -42,20 +42,6 @@ struct GuillochePattern: View {
     }
 }
 
-struct PocketContainer<Content: View>: View {
-    var showsShadow: Bool = true
-    var horizontalPadding: CGFloat = 24
-    var verticalPadding: CGFloat = 22
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        content()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, min(horizontalPadding, 4))
-            .padding(.vertical, min(verticalPadding, 8))
-    }
-}
-
 struct TactilePressStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var pressedScale: CGFloat = 0.985
@@ -66,30 +52,6 @@ struct TactilePressStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed && !reduceMotion ? pressedScale : 1)
             .opacity(configuration.isPressed ? pressedOpacity : 1)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
-    }
-}
-
-struct WalletSegmentedControl<Option: Hashable>: View {
-    let options: [Option]
-    let selection: Option
-    let title: (Option) -> String
-    let onSelect: (Option) -> Void
-
-    private var binding: Binding<Option> {
-        Binding(
-            get: { selection },
-            set: { onSelect($0) }
-        )
-    }
-
-    var body: some View {
-        Picker("", selection: binding) {
-            ForEach(options, id: \.self) { option in
-                Text(title(option)).tag(option)
-            }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
     }
 }
 
@@ -370,28 +332,5 @@ struct SecondaryButtonPair: View {
             .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         }
         .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.88))
-    }
-}
-
-struct PrivacyEyeButton: View {
-    private var privacy: Privacy { Privacy.shared }
-
-    var body: some View {
-        let hides = LedgerFormat.hidesAmounts
-        Button {
-            #if DEBUG
-            if DemoScreen.current != nil { return }
-            #endif
-            privacy.hidesAmounts.toggle()
-        } label: {
-            Image(systemName: hides ? "eye.slash" : "eye")
-                .symbolVariant(.none)
-                .font(AppFont.body)
-                .foregroundStyle(.primary)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(TactilePressStyle(pressedScale: 0.92, pressedOpacity: 0.75))
-        .accessibilityLabel(hides ? "Hiện số tiền" : "Che số tiền")
     }
 }

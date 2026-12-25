@@ -104,7 +104,7 @@ enum EntryDemo {
         edit.amount = 300
         try EntryStore.save(edit, editing: payment, accepting: [], in: context)
         let manual = try EntryStore.record(payment, in: context)
-        guard manual.credit?.persistentModelID == card, NoticeSnapshot(manual).rowTitle == "Trả nợ · VIB",
+        guard manual.credit?.persistentModelID == card, NoticeSnapshot(manual).rowTitle == "Trả nợ, VIB",
               !NoticeSnapshot(manual).isCounted, try balance(wallet, in: context) == 11_200,
               try owed(card) == 500 else { fatalError("Payment edit lost its transfer") }
         let bank = try capture(.techcombank, title: "- VND 300", in: context)
