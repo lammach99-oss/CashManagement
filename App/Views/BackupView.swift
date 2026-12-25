@@ -131,6 +131,11 @@ struct BackupView: View {
         .scrollContentBackground(.hidden)
         .background(LedgerColors.canvas)
         .readableColumn()
+        .backgroundPreferenceValue(ExportAnchor.self) { anchor in
+            GeometryReader { proxy in
+                ShareSheetPresenter(item: $exportedFile, source: anchor.map { proxy[$0] })
+            }
+        }
         .navigationTitle("Sao lưu")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $passwordSheetMode) { mode in
@@ -355,7 +360,7 @@ struct BackupView: View {
             }
             .buttonStyle(.plain)
             .disabled(isBusy)
-            .background(ShareSheetAnchor(item: $exportedFile))
+            .anchorPreference(key: ExportAnchor.self, value: .bounds) { $0 }
             .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
             .listRowSeparatorTint(LedgerColors.separator)
             .listRowBackground(LedgerColors.canvas)
@@ -451,7 +456,11 @@ struct BackupView: View {
                     }
                     Button("Hủy", role: .cancel) {}
                 } message: {
-                    Text("Dữ liệu hiện có trên máy này sẽ được thay bằng dữ liệu lưu trước lần khôi phục gần nhất. Các giao dịch và lần mua bán vàng mới hơn cũng sẽ bị xóa khỏi Google Sheet. Sau đó bạn cần mở lại ứng dụng để hoàn tất.")
+                    if DeviceSync.shared.historyFound && !DeviceSync.shared.isOn {
+                        Text("Dữ liệu hiện có trên máy này sẽ được thay bằng dữ liệu lưu trước lần khôi phục gần nhất. Sau đó bạn cần mở lại ứng dụng để hoàn tất. Dữ liệu trên Google Sheet không thay đổi.")
+                    } else {
+                        Text("Dữ liệu hiện có trên máy này sẽ được thay bằng dữ liệu lưu trước lần khôi phục gần nhất. Các giao dịch và lần mua bán vàng mới hơn cũng sẽ bị xóa khỏi Google Sheet. Sau đó bạn cần mở lại ứng dụng để hoàn tất.")
+                    }
                 }
                 .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
                 .listRowSeparatorTint(LedgerColors.separator)
@@ -1209,7 +1218,11 @@ private struct BackupRestoreConfirmView: View {
                 }
                 Button("Hủy", role: .cancel) {}
             } message: {
-                Text("Toàn bộ dữ liệu trên máy này sẽ bị thay thế. Các giao dịch và lần mua bán vàng mới hơn cũng sẽ bị xóa khỏi Google Sheet. Dữ liệu hiện tại vẫn được giữ lại để bạn quay về nếu cần.")
+                if DeviceSync.shared.historyFound && !DeviceSync.shared.isOn {
+                    Text("Toàn bộ dữ liệu trên máy này sẽ bị thay thế. Dữ liệu hiện tại vẫn được giữ lại để bạn quay về nếu cần. Dữ liệu trên Google Sheet không thay đổi.")
+                } else {
+                    Text("Toàn bộ dữ liệu trên máy này sẽ bị thay thế. Các giao dịch và lần mua bán vàng mới hơn cũng sẽ bị xóa khỏi Google Sheet. Dữ liệu hiện tại vẫn được giữ lại để bạn quay về nếu cần.")
+                }
             }
             .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 16, trailing: 20))
             .listRowSeparator(.hidden)
@@ -1297,8 +1310,16 @@ private struct ExportedBackupFile: Identifiable {
     let url: URL
 }
 
-private struct ShareSheetAnchor: UIViewControllerRepresentable {
+private struct ExportAnchor: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
+private struct ShareSheetPresenter: UIViewControllerRepresentable {
     @Binding var item: ExportedBackupFile?
+    let source: CGRect?
 
     func makeUIViewController(context: Context) -> Controller {
         Controller()
@@ -1324,8 +1345,14 @@ private struct ShareSheetAnchor: UIViewControllerRepresentable {
         }
         if let popover = activity.popoverPresentationController {
             popover.sourceView = controller.view
-            popover.sourceRect = controller.view.bounds
-            popover.permittedArrowDirections = [.up, .down]
+            let bounds = controller.view.bounds
+            if let source, bounds.intersects(source) {
+                popover.sourceRect = bounds.intersection(source)
+                popover.permittedArrowDirections = [.up, .down]
+            } else {
+                popover.sourceRect = CGRect(x: bounds.midX, y: bounds.midY, width: 1, height: 1)
+                popover.permittedArrowDirections = []
+            }
         }
         controller.present(activity, animated: true)
     }

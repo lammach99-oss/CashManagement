@@ -273,6 +273,7 @@ struct InstallmentCalculatorSheet: View {
                 }
             }
         }
+        .holdsSync()
         .presentationDetents([.large])
     }
 
@@ -1160,6 +1161,7 @@ private struct InstallmentSaveSheet: View {
             outgoingCategories = (try? EntryStore.categories(.outgoing, in: context)) ?? outgoingCategories
             loadInitialState()
         }
+        .holdsSync()
         .presentationDetents([.large])
     }
 

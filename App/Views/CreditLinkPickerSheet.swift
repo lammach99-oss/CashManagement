@@ -158,6 +158,7 @@ struct CreditLinkPickerSheet: View {
             }
         }
         .onLedgerRefresh { loadChoices() }
+        .holdsSync()
         .presentationDetents([.medium, .large])
     }
 

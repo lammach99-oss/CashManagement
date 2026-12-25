@@ -80,6 +80,7 @@ struct WaitingSection: View {
             .font(AppFont.sectionHeading)
             .foregroundStyle(.primary)
             .textCase(nil)
+            .holdsSync(while: showingWarningsConfirm)
             .sheet(item: $recordingOccurrence) { occurrence in
                 RecordOccurrenceSheet(occurrence: occurrence)
             }

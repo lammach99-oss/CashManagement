@@ -79,6 +79,7 @@ struct GoldTradesView: View {
         } message: {
             Text(errorMessage ?? "")
         }
+        .holdsSync(while: pendingDeletion != nil)
         .onLedgerRefresh {
             reload()
             if autoOpenNewForm && !didAutoOpenForm {

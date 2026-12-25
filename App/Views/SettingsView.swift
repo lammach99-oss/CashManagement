@@ -302,6 +302,7 @@ struct SettingsView: View {
                     GoogleSheetView(
                         embedded: true,
                         onOpenDeviceSync: {
+                            guard navigationPath.last == .googleSheet else { return }
                             if navigationPath.dropLast().last == .deviceSync {
                                 navigationPath.removeLast()
                             } else {
@@ -313,6 +314,7 @@ struct SettingsView: View {
                     DeviceSyncView(
                         embedded: true,
                         onOpenGoogleSheet: {
+                            guard navigationPath.last == .deviceSync else { return }
                             if navigationPath.dropLast().last == .googleSheet {
                                 navigationPath.removeLast()
                             } else {
@@ -320,6 +322,7 @@ struct SettingsView: View {
                             }
                         },
                         onOpenBackup: {
+                            guard navigationPath.last == .deviceSync else { return }
                             navigationPath.append(.backup)
                         }
                     )
@@ -446,6 +449,8 @@ struct SettingsView: View {
             return "Cần tham gia lại"
         case .failed:
             return "Có lỗi"
+        case .needsUpdate where deviceSync.isOn:
+            return "Cần cập nhật"
         case .off, .needsUpdate, .notConnected, .available, .join:
             return "Đang tắt"
         }
@@ -608,7 +613,8 @@ struct SettingsView: View {
             return [.recurring]
         case .categoryRules:
             return [.categoryRules]
-        case .syncOff, .syncOn, .syncJoin, .syncAgain, .syncFailed:
+        case .syncOff, .syncOn, .syncJoin, .syncAgain, .syncFailed,
+              .syncUpdate, .syncDamaged, .syncTakeOver, .syncProgress:
             return [.deviceSync]
         default:
             return []

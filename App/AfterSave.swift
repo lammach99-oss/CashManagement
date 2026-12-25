@@ -114,7 +114,33 @@ private struct LedgerRefresh: ViewModifier {
     }
 }
 
+@MainActor
+private struct SyncHold: ViewModifier {
+    let active: Bool
+    @State private var token = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { SheetSync.shared.setSyncHold(token, active: active) }
+            .onChange(of: active) { _, value in SheetSync.shared.setSyncHold(token, active: value) }
+            .onDisappear { SheetSync.shared.setSyncHold(token, active: false) }
+    }
+}
+
 extension View {
+    @MainActor func holdsSync(while active: Bool = true) -> some View {
+        modifier(SyncHold(active: active))
+    }
+
+    @MainActor @ViewBuilder
+    func refreshableWithSync() -> some View {
+        if DeviceSync.shared.isOn {
+            refreshable { await SheetSync.shared.refreshIfActive() }
+        } else {
+            self
+        }
+    }
+
     @MainActor func onLedgerRefresh(_ reload: @escaping @MainActor () -> Void) -> some View {
         modifier(LedgerRefresh(reload: reload))
     }

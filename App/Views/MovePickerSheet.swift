@@ -73,6 +73,7 @@ struct MovePickerSheet: View {
             }
         }
         .onLedgerRefresh { load() }
+        .holdsSync()
         .presentationDetents([.medium, .large])
     }
 

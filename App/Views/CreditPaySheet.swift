@@ -173,6 +173,7 @@ struct CreditPaySheet: View {
         .onLedgerRefresh {
             if didLoad { reloadCards() } else { loadInitialState() }
         }
+        .holdsSync()
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
     }

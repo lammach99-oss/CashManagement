@@ -95,6 +95,7 @@ struct CreditDetailView: View {
             Text(errorMessage ?? "")
         }
         .sensoryFeedback(.success, trigger: settleFeedbackCount)
+        .holdsSync(while: confirmingDelete)
         .onLedgerRefresh { reload() }
     }
 
@@ -134,7 +135,7 @@ struct CreditDetailView: View {
                     }
                     Button("Hủy", role: .cancel) {}
                 } message: {
-                    Text("Các giao dịch đã ghi vẫn được giữ lại và tiếp tục không tính vào chi tiêu.")
+                    Text("Các giao dịch đã ghi vẫn được giữ lại và không còn liên kết với khoản tín dụng này.")
                 }
                 .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
                 .listRowSeparatorTint(LedgerColors.separator)

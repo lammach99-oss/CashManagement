@@ -65,6 +65,15 @@ enum SyncCheck {
             try expect(false, "wrong password accepted")
         } catch SheetSyncError.password {}
         try expect(script.writes == writes && !second.device.isOn, "no writes before join")
+        step = "retry a failed join"
+        script.duringPull = { throw SheetSyncError.network }
+        do {
+            try await second.device.join(password: password, replacingLocalData: false)
+            try expect(false, "join ignored network failure")
+        } catch SheetSyncError.network {}
+        try expect(second.device.state == .failed(SheetSyncError.network.localizedDescription), "join shows network error")
+        try await second.device.retry()
+        try expect(second.device.state == .join && script.writes == writes, "retry returns to join without writing")
         step = "join iPad"
         script.duringPull = {
             b.insert(StoredSummaryPreference())
@@ -128,6 +137,20 @@ enum SyncCheck {
         try expect(cardA.wallet(bank: nil).amount == 98_490 && cardB.wallet(bank: nil).amount == 98_490,
                    "both entries posted")
         let other = try notice("Vé tàu", in: b)
+        try await checkHolds(first, second, local: purchase, peer: other)
+        step = "hold between pull and merge"
+        let token = UUID()
+        let cursor = try StoredSyncState.read(in: a)?.cursor
+        let pulls = script.pulls
+        other.memo = "Vé mới"
+        try b.save()
+        try await second.device.syncNow()
+        script.duringPull = { first.setSyncHold(token, active: true) }
+        await first.sync()
+        try expect(try first.status == .idle && purchase.memo != other.memo &&
+                   StoredSyncState.read(in: a)?.cursor == cursor, "hold prevents merge without advancing cursor")
+        await first.setSyncHold(token, active: false)?.value
+        try expect(purchase.memo == other.memo && script.pulls == pulls + 3, "release pulls again after interrupted merge")
         purchase.memo = "Vé sáng"
         other.memo = "Vé chiều"
         try AssetStore.setAmount(103_000, id: cardA.persistentModelID, in: a)
@@ -453,6 +476,35 @@ enum SyncCheck {
         try expect(try contents(a) == kept && !first.device.isOn && a.fetchCount(FetchDescriptor<StoredSyncBase>()) == 0,
                    "leave forgets base only")
         try timeMerge()
+    }
+
+    private static func checkHolds(_ first: SheetSync, _ second: SheetSync,
+                                   local: StoredNotice, peer: StoredNotice) async throws {
+        step = "held draft preserves peer amount and local memo"
+        let a = try first.store(), b = try second.store()
+        let form = UUID(), nested = UUID()
+        var draft = try EntryStore.draft(for: local.persistentModelID, in: a)
+        first.setSyncHold(form, active: true)
+        first.setSyncHold(form, active: true)
+        first.setSyncHold(nested, active: true)
+        var edit = try EntryStore.draft(for: peer.persistentModelID, in: b)
+        edit.amount = 703
+        try EntryStore.save(edit, editing: peer.persistentModelID, accepting: [], in: b)
+        try await second.device.syncNow()
+        do {
+            try await first.device.syncNow()
+            try expect(false, "explicit sync accepted during a hold")
+        } catch SheetSyncError.busy {}
+        await first.sync()
+        try expect(local.amount == draft.amount && draft.amount == 701, "held draft still sees original amount")
+        draft.content = "Vé đã sửa"
+        try EntryStore.save(draft, editing: local.persistentModelID, accepting: [], in: a)
+        try expect(first.setSyncHold(nested, active: false) == nil &&
+                   first.setSyncHold(nested, active: false) == nil, "nested hold cannot release outer form")
+        await first.setSyncHold(form, active: false)?.value
+        try expect(local.amount == 703 && local.memo == draft.content, "release merges memo and amount")
+        try await second.device.syncNow()
+        try expect(peer.amount == 703 && peer.memo == draft.content, "peer received merged draft")
     }
 
     private static func timeMerge() throws {

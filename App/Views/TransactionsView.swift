@@ -145,6 +145,7 @@ struct TransactionsView: View {
                 Text(errorMessage ?? "")
             }
         }
+        .holdsSync(while: pendingDeletion != nil)
         .onLedgerRefresh {
             reload()
             #if DEBUG
@@ -162,7 +163,7 @@ struct TransactionsView: View {
     ) -> some View {
         if snapshots.isEmpty && !hasWaiting {
             if errorMessage == nil {
-                ContentUnavailableView {
+                let empty = ContentUnavailableView {
                     Label("Chưa có giao dịch", systemImage: "list.bullet.rectangle.portrait")
                 } description: {
                     Text("Kết nối thông báo ngân hàng một lần, các giao dịch sau đó sẽ tự xuất hiện ở đây.")
@@ -186,6 +187,14 @@ struct TransactionsView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(LedgerColors.canvas.ignoresSafeArea())
+                if DeviceSync.shared.isOn {
+                    ScrollView {
+                        empty.containerRelativeFrame(.vertical)
+                    }
+                    .refreshableWithSync()
+                } else {
+                    empty
+                }
             } else {
                 LedgerColors.canvas.ignoresSafeArea()
             }
@@ -384,9 +393,7 @@ struct TransactionsView: View {
         .background(LedgerColors.canvas)
         .readableColumn()
         .clearsBottomBar()
-        .refreshable {
-            await DeviceSyncView.syncIfActive()
-        }
+        .refreshableWithSync()
         .overlay {
             if isSearching && !hasActiveFilter && filteredSections.isEmpty {
                 ContentUnavailableView.search(text: query.text)
@@ -1048,6 +1055,7 @@ private struct MissingNoticeRow: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
+        .holdsSync(while: isConfirmingRecord)
         .confirmationDialog(
             "Ghi nhận giao dịch thiếu?",
             isPresented: $isConfirmingRecord,

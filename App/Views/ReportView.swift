@@ -201,9 +201,7 @@ struct ReportView: View {
                 }
                 .readableColumn()
                 .clearsBottomBar()
-                .refreshable {
-                    await DeviceSyncView.syncIfActive()
-                }
+                .refreshableWithSync()
                 .onAppear {
                     applyOpenCurrentMonthIfNeeded()
                     handleReminderRoutesIfNeeded()

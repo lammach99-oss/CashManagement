@@ -307,6 +307,7 @@ struct QuickEntrySheet: View {
             if focused { amountFocused = false }
         }
         .interactiveDismissDisabled(hasUnsavedChanges)
+        .holdsSync()
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
     }

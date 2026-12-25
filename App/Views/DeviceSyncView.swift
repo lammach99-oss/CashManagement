@@ -21,6 +21,9 @@ struct DeviceSyncView: View {
     @State private var showingGoogleSheet = false
     @State private var showingBackupSheet = false
     @State private var showingTakeOverSheet = false
+    @State private var pendingTakeOver: String?
+    @State private var confirmingTurnOn = false
+    @State private var creatingPassword: Bool?
     @State private var confirmingReplace = false
     @State private var confirmingLeave = false
     @State private var copiedConnectionCode = false
@@ -110,7 +113,9 @@ struct DeviceSyncView: View {
     private var syncListContent: some View {
         List {
             if let message = deviceSync.message, !message.isEmpty {
-                messageSection(message)
+                messageSection(LedgerFormat.hidesAmounts
+                    ? "Có thay đổi cần kiểm tra sau khi gộp dữ liệu hai máy. Hiện số tiền để xem chi tiết."
+                    : message)
             }
 
             stateContent
@@ -137,51 +142,42 @@ struct DeviceSyncView: View {
                     }
             }
         }
-        .sheet(isPresented: $showingTakeOverSheet) {
+        .sheet(isPresented: $showingTakeOverSheet, onDismiss: {
+            guard let chosen = pendingTakeOver else { return }
+            pendingTakeOver = nil
+            guard sheetSync.status != .disconnected else { return }
+            performTakeOver(password: chosen)
+        }) {
             TakeOverSyncSheet(
                 minimumPasswordLength: Self.minimumPasswordLength,
                 isDemo: isDemo
             ) { chosenPassword in
-                performTakeOver(password: chosenPassword)
+                pendingTakeOver = chosenPassword
             }
-        }
-        .confirmationDialog(
-            "Thay dữ liệu trên máy này?",
-            isPresented: $confirmingReplace,
-            titleVisibility: .visible
-        ) {
-            Button("Thay dữ liệu trên máy này", role: .destructive) {
-                performJoin(replacingLocalData: true)
-            }
-            Button("Xuất bản sao lưu trước") {
-                openBackup()
-            }
-            Button("Hủy", role: .cancel) {}
-        } message: {
-            Text("Toàn bộ dữ liệu trên máy này sẽ bị thay bằng dữ liệu từ Google Sheet. Dữ liệu hai máy sẽ không được gộp lại.")
-        }
-        .confirmationDialog(
-            "Tắt đồng bộ trên máy này?",
-            isPresented: $confirmingLeave,
-            titleVisibility: .visible
-        ) {
-            Button("Tắt trên máy này", role: .destructive) {
-                handleLeave()
-            }
-            Button("Hủy", role: .cancel) {}
-        } message: {
-            Text("Dữ liệu trên máy này vẫn được giữ nguyên nhưng sẽ không còn ghi được lên Google Sheet này. Dữ liệu trong Google Sheet được giữ nguyên và máy khác vẫn tiếp tục đồng bộ bình thường.")
         }
         .alert("Lỗi dữ liệu", isPresented: hasActionError) {
             Button("Đóng", role: .cancel) {}
         } message: {
             Text(actionError ?? "")
         }
+        #if DEBUG
         .onAppear {
-            referenceNow = Date()
-            startInitialCheckIfNeeded()
+            if DemoScreen.current == .syncTakeOver { showingTakeOverSheet = true }
         }
-        .onChange(of: deviceSync.state) { _, newState in
+        #endif
+        .onChange(of: deviceSync.historyEpoch) { _, _ in
+            cancelTakeOver()
+        }
+        .onChange(of: deviceSync.state, initial: true) { oldState, newState in
+            if newState == .notConnected || !deviceSync.historyFound ||
+                (newState == .joinAgain && oldState != .joinAgain) {
+                cancelTakeOver()
+            }
+            if newState == .available || newState == .join || newState == .joinAgain {
+                let creating = newState == .available
+                if creatingPassword != creating { clearPasswords() }
+                creatingPassword = creating
+            }
             referenceNow = Date()
             switch newState {
             case .off:
@@ -206,13 +202,6 @@ struct DeviceSyncView: View {
         .onLedgerRefresh {
             referenceNow = Date()
         }
-    }
-
-    @MainActor
-    static func syncIfActive() async {
-        let device = DeviceSync.shared
-        guard device.isOn, device.state != .joinAgain else { return }
-        try? await device.syncNow()
     }
 
     // MARK: - State Switch
@@ -243,6 +232,7 @@ struct DeviceSyncView: View {
                 workingSection(title: "Đang kiểm tra Google Sheet…", done: 0, total: 0)
             } else {
                 needsUpdateSection
+                if deviceSync.isOn { leaveSection }
             }
 
         case .available:
@@ -257,23 +247,23 @@ struct DeviceSyncView: View {
 
         case .on(let lastSuccess):
             if isActionBusy || sheetSync.status == .syncing {
-                workingSection(title: busyLabel, done: 0, total: 0)
+                workingSection(title: isActionBusy ? busyLabel : "Đang đồng bộ…", done: 0, total: 0)
             } else {
-                onSections(lastSuccess: lastSuccess)
+                onSections(lastSuccess: lastSuccess ?? sheetSync.lastSuccess)
             }
 
         case .failed(let message):
             if isActionBusy || (deviceSync.isOn && sheetSync.status == .syncing) {
-                workingSection(title: busyLabel, done: 0, total: 0)
-            } else if isDamagedHistory(message: message) {
+                workingSection(title: isActionBusy ? busyLabel : "Đang đồng bộ…", done: 0, total: 0)
+            } else if message == SheetSyncError.syncLayout.localizedDescription {
                 recoverySection(
                     title: "Trang Đồng bộ trên Google Sheet bị hỏng",
-                    detail: damagedDetailText(message: message)
+                    detail: "Trang ẩn lưu dữ liệu đồng bộ trên Google Sheet bị hỏng hoặc đã bị xóa. Hãy kiểm tra dữ liệu trên máy này rồi tạo lại phiên đồng bộ mới."
                 )
                 if deviceSync.isOn {
                     leaveSection
                 }
-            } else if isFullJournal(message: message) {
+            } else if message == SheetSyncError.syncFull.localizedDescription {
                 recoverySection(
                     title: "Nhật ký đồng bộ đã đầy",
                     detail: "Nhật ký đồng bộ trên Google Sheet đã đạt giới hạn lưu trữ. Hãy dùng dữ liệu của máy này để bắt đầu một phiên đồng bộ mới gọn hơn."
@@ -502,6 +492,7 @@ struct DeviceSyncView: View {
             Section {
                 VStack(alignment: .leading, spacing: 12) {
                     SecureField("Mật khẩu (ít nhất \(Self.minimumPasswordLength) ký tự)", text: $password)
+                        .disabled(isActionBusy)
                         .textContentType(.newPassword)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -521,6 +512,7 @@ struct DeviceSyncView: View {
                         }
 
                     SecureField("Nhập lại mật khẩu", text: $confirmPassword)
+                        .disabled(isActionBusy)
                         .textContentType(.newPassword)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -533,7 +525,7 @@ struct DeviceSyncView: View {
                             in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                         )
                         .onSubmit {
-                            handleTurnOn()
+                            if canTurnOn { confirmingTurnOn = true }
                         }
                         .onChange(of: confirmPassword) { _, _ in
                             passwordError = nil
@@ -552,7 +544,13 @@ struct DeviceSyncView: View {
                     isBusy: isActionBusy,
                     isEnabled: canTurnOn
                 ) {
-                    handleTurnOn()
+                    confirmingTurnOn = true
+                }
+                .confirmationDialog("Bật đồng bộ thiết bị?", isPresented: $confirmingTurnOn, titleVisibility: .visible) {
+                    Button("Bật đồng bộ") { handleTurnOn() }
+                    Button("Hủy", role: .cancel) {}
+                } message: {
+                    Text("Dữ liệu trên máy này sẽ được dùng làm bản chung. Giao dịch và giao dịch vàng trong Google Sheet không có trên máy này sẽ bị xóa khỏi Google Sheet, kể cả dòng bạn tự gõ thêm trong các trang của ứng dụng.")
                 }
             }
         }
@@ -583,14 +581,9 @@ struct DeviceSyncView: View {
                             }
                         }
                     } else {
-                        Text("File Google Sheet này đang đồng bộ với một máy khác.")
-                            .font(AppFont.strong)
+                        Text("Google Sheet này đã có dữ liệu đồng bộ. Nhập mật khẩu đồng bộ để tham gia.")
+                            .font(AppFont.body)
                             .foregroundStyle(.primary)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        Text("Nhập mật khẩu đồng bộ đã đặt trên máy kia để tham gia.")
-                            .font(AppFont.label)
-                            .foregroundStyle(LedgerColors.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -604,6 +597,7 @@ struct DeviceSyncView: View {
             Section {
                 VStack(alignment: .leading, spacing: 10) {
                     SecureField("Mật khẩu đồng bộ", text: $password)
+                        .disabled(isActionBusy)
                         .textContentType(.password)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -636,6 +630,25 @@ struct DeviceSyncView: View {
                     isEnabled: canJoin
                 ) {
                     handleJoinTapped()
+                }
+                .confirmationDialog(
+                    "Thay dữ liệu trên máy này?",
+                    isPresented: $confirmingReplace,
+                    titleVisibility: .visible
+                ) {
+                    Button("Thay dữ liệu trên máy này", role: .destructive) {
+                        performJoin(replacingLocalData: true)
+                    }
+                    Button("Xuất bản sao lưu trước") {
+                        openBackup()
+                    }
+                    Button("Hủy", role: .cancel) {}
+                } message: {
+                    Text("Toàn bộ dữ liệu trên máy này sẽ bị thay bằng dữ liệu từ Google Sheet. Dữ liệu hai máy sẽ không được gộp lại.")
+                }
+
+                if deviceSync.hasLocalData {
+                    takeOverRow("Quên mật khẩu? Dùng dữ liệu của máy này")
                 }
             }
         }
@@ -713,7 +726,7 @@ struct DeviceSyncView: View {
                         .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Đang đồng bộ")
+                        Text("Đã bật đồng bộ")
                             .font(AppFont.strong)
                             .foregroundStyle(.primary)
 
@@ -804,26 +817,30 @@ struct DeviceSyncView: View {
             }
 
             Section {
-                Button {
-                    guard !isDemo else { return }
-                    showingTakeOverSheet = true
-                } label: {
-                    Text("Dùng dữ liệu của máy này cho mọi máy")
-                        .font(AppFont.rowTitle)
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .padding(.vertical, 2)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
-                .listRowSeparatorTint(LedgerColors.separator)
-                .listRowBackground(LedgerColors.canvas)
-
+                takeOverRow("Dùng dữ liệu của máy này cho mọi máy")
                 leaveButtonRow
             }
         }
+    }
+
+    private func takeOverRow(_ title: String) -> some View {
+        Button {
+            guard !isDemo else { return }
+            showingTakeOverSheet = true
+        } label: {
+            Text(verbatim: title)
+                .font(AppFont.rowTitle)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isActionBusy)
+        .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+        .listRowSeparatorTint(LedgerColors.separator)
+        .listRowBackground(LedgerColors.canvas)
     }
 
     // MARK: - Recovery & Failed
@@ -898,7 +915,7 @@ struct DeviceSyncView: View {
                     isBusy: false,
                     isEnabled: true
                 ) {
-                    performSyncNow()
+                    performSyncNow(retry: true)
                 }
             }
         }
@@ -919,6 +936,18 @@ struct DeviceSyncView: View {
                 .font(AppFont.rowTitle)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
+        }
+        .confirmationDialog(
+            "Tắt đồng bộ trên máy này?",
+            isPresented: $confirmingLeave,
+            titleVisibility: .visible
+        ) {
+            Button("Tắt trên máy này", role: .destructive) {
+                handleLeave()
+            }
+            Button("Hủy", role: .cancel) {}
+        } message: {
+            Text("Dữ liệu trên máy này vẫn được giữ nguyên nhưng sẽ không còn ghi được lên Google Sheet này. Dữ liệu trong Google Sheet được giữ nguyên và máy khác vẫn tiếp tục đồng bộ bình thường.")
         }
         .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
         .listRowSeparatorTint(LedgerColors.separator)
@@ -975,20 +1004,9 @@ struct DeviceSyncView: View {
 
     // MARK: - Helpers
 
-    private func isDamagedHistory(message: String) -> Bool {
-        (!deviceSync.isOn && deviceSync.historyFound)
-            || message == SheetSyncError.syncLayout.localizedDescription
-    }
-
-    private func isFullJournal(message: String) -> Bool {
-        message == SheetSyncError.syncFull.localizedDescription
-    }
-
-    private func damagedDetailText(message: String) -> String {
-        if message == SheetSyncError.syncLayout.localizedDescription {
-            return "Trang ẩn lưu dữ liệu đồng bộ trên Google Sheet bị hỏng hoặc đã bị xóa. Hãy kiểm tra dữ liệu trên máy này rồi tạo lại phiên đồng bộ mới."
-        }
-        return message
+    private func cancelTakeOver() {
+        pendingTakeOver = nil
+        showingTakeOverSheet = false
     }
 
     private func clearPasswords() {
@@ -1128,7 +1146,7 @@ struct DeviceSyncView: View {
     }
 
     @MainActor
-    private func performSyncNow() {
+    private func performSyncNow(retry: Bool = false) {
         guard !isDemo, !isActionBusy else { return }
         let previousState = deviceSync.state
         isActionBusy = true
@@ -1137,7 +1155,8 @@ struct DeviceSyncView: View {
         Task { @MainActor in
             defer { isActionBusy = false }
             do {
-                try await deviceSync.syncNow()
+                if retry { try await deviceSync.retry() }
+                else { try await deviceSync.syncNow() }
                 referenceNow = Date()
             } catch {
                 handleUnhandledError(error, previousState: previousState)
@@ -1361,7 +1380,7 @@ private struct TakeOverSyncSheet: View {
                     }
                     Button("Hủy", role: .cancel) {}
                 } message: {
-                    Text("Dữ liệu trên máy này được giữ nguyên. Google Sheet sẽ được thay bằng phiên đồng bộ mới từ máy này. Máy khác sẽ ngừng đồng bộ cho tới khi tham gia lại bằng mật khẩu mới.")
+                    Text("Dữ liệu đồng bộ trên Google Sheet sẽ được thay bằng dữ liệu của máy này. Các máy khác cần nhập mật khẩu mới để tham gia lại.")
                 }
                 .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 16, trailing: 20))
                 .listRowSeparator(.hidden)

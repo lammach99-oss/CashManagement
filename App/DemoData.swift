@@ -4,6 +4,7 @@ import Foundation
 import SwiftData
 
 enum DemoScreen: String {
+    case syncUpdate, syncDamaged, syncTakeOver, syncProgress
     case syncOff, syncOn, syncJoin, syncAgain, syncFailed, syncCheck
     case list, detail, review, duplicate, empty, guide
     case budgets, budgetForm, categoryRule, categoryRules, missingNotice, recurring, recurringForm, waiting, netWorth

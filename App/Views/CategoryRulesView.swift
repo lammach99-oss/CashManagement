@@ -36,6 +36,7 @@ struct CategoryRulesView: View {
         } message: {
             Text(errorMessage ?? "")
         }
+        .holdsSync(while: pendingDeletion != nil)
         .onLedgerRefresh {
             reload()
         }

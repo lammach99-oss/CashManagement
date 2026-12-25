@@ -102,7 +102,7 @@ checks)
     launch syncCheck "" 240 || failed=1
     ;;
 light)
-    for screen in budgets budgetForm netWorth recurring recurringForm waiting categoryRule categoryRules missingNotice move categoryFilter wallet entry walletEmpty manyAssets cardOpen cardOpenGold goldEntry coinEntry goldHistory goldRing list detail review duplicate empty guide migrate report reportQuarter reportYear sheetOff sheetOn quickEntry quickCalc quickReview entrySaved detailManual reportCategory goldTrades goldTradeForm creditDebts creditLent creditForm creditDetail creditPay installment creditEmpty settings backup backupRestore syncOff syncOn syncJoin syncAgain syncFailed lock walletHidden transactionsHidden creditHidden; do capture "$screen" light; done
+    for screen in budgets budgetForm netWorth recurring recurringForm waiting categoryRule categoryRules missingNotice move categoryFilter wallet entry walletEmpty manyAssets cardOpen cardOpenGold goldEntry coinEntry goldHistory goldRing list detail review duplicate empty guide migrate report reportQuarter reportYear sheetOff sheetOn quickEntry quickCalc quickReview entrySaved detailManual reportCategory goldTrades goldTradeForm creditDebts creditLent creditForm creditDetail creditPay installment creditEmpty settings backup backupRestore syncOff syncOn syncJoin syncAgain syncFailed syncUpdate syncDamaged syncTakeOver syncProgress lock walletHidden transactionsHidden creditHidden; do capture "$screen" light; done
     for screen in walletEmpty manyAssets list detail report goldTrades creditDetail; do capture "$screen" light -demoEnd; done
     ;;
 variants)
@@ -114,7 +114,7 @@ variants)
     ;;
 ipad)
     prefix="ipad-"
-    for screen in wallet cardOpen list detail report creditDebts quickEntry settings syncOn; do capture "$screen" light; done
+    for screen in wallet cardOpen list detail report creditDebts quickEntry settings syncOn syncJoin; do capture "$screen" light; done
     xcrun simctl ui "$udid" appearance dark
     for screen in wallet list; do capture "$screen" dark; done
     ;;

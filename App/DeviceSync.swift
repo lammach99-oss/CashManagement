@@ -83,6 +83,7 @@ final class DeviceSync {
     private(set) var state: State = .off
     private(set) var isOn = false
     private(set) var historyFound = false
+    private(set) var historyEpoch: String?
     private(set) var message: String?
     private(set) var lastSuccess: Date?
     var hasLocalData: Bool {
@@ -103,16 +104,19 @@ final class DeviceSync {
         if let demo = DemoScreen.current, demo != .syncCheck {
             switch demo {
             case .syncOff: state = .available
-            case .syncOn:
+            case .syncOn, .syncTakeOver:
                 isOn = true
                 lastSuccess = Date()
                 state = .on(lastSuccess: lastSuccess)
             case .syncJoin: state = .join
+            case .syncUpdate: isOn = true; state = .needsUpdate
+            case .syncDamaged: isOn = true; state = .failed(SheetSyncError.syncLayout.localizedDescription)
+            case .syncProgress: state = .joining(done: 40, total: 120)
             case .syncAgain: isOn = true; state = .joinAgain
             case .syncFailed: isOn = true; state = .failed(SheetSyncError.network.localizedDescription)
             default: state = .notConnected
             }
-            historyFound = isOn || state == .join
+            historyFound = isOn || state == .join || demo == .syncProgress
             return
         }
         #endif
@@ -134,6 +138,18 @@ final class DeviceSync {
     func syncNow() async throws { try await sheet.perform(.sync) }
     func leave() throws { try sheet.leaveSync() }
 
+    func retry() async throws {
+        if case .failed = state, historyFound {
+            let context = try sheet.store()
+            if let stored = try StoredSyncState.read(in: context), !isOn || stored.again {
+                try save(context) { stored.failure = nil }
+                display(stored)
+                return
+            }
+        }
+        try await syncNow()
+    }
+
     func dismissMessage() {
         message = nil
         guard let context = try? sheet.store(), let stored = try? StoredSyncState.read(in: context) else { return }
@@ -143,12 +159,14 @@ final class DeviceSync {
     private func display(_ stored: StoredSyncState?) {
         isOn = stored?.epoch != nil || stored?.starting != nil
         historyFound = stored?.history == true
+        if !historyFound { historyEpoch = nil }
+        else if let epoch = stored?.epoch, stored?.again != true { historyEpoch = epoch }
         lastSuccess = stored?.lastSuccess
         message = stored?.message
         if sheet.status == .disconnected { state = .notConnected }
-        else if stored?.again == true { state = .joinAgain }
         else if (isOn || historyFound) && (stored?.version ?? 4) < 4 { state = .needsUpdate }
         else if let failure = stored?.failure { state = .failed(failure) }
+        else if stored?.again == true { state = .joinAgain }
         else if stored?.starting != nil { state = .failed(SheetSyncError.interrupted.localizedDescription) }
         else if isOn { state = .on(lastSuccess: lastSuccess) }
         else if historyFound { state = .join }
@@ -185,7 +203,8 @@ final class DeviceSync {
         try keys.remove()
     }
 
-    func discovered(version: Int, history: Bool, in context: ModelContext) throws {
+    func discovered(version: Int, epoch: String?, in context: ModelContext) throws {
+        let history = epoch != nil
         let stored = try StoredSyncState.read(in: context) ?? StoredSyncState()
         if stored.version != version || stored.history != history || stored.failure != nil {
             try save(context) {
@@ -195,6 +214,7 @@ final class DeviceSync {
                 stored.failure = nil
             }
         }
+        historyEpoch = epoch
         display(stored)
     }
 
@@ -211,6 +231,8 @@ final class DeviceSync {
                 row.failure = nil
             }
             historyFound = true
+            if case .epoch = error { historyEpoch = nil }
+            if isOn { historyEpoch = nil }
             state = isOn ? .joinAgain : .join
         case .outdated:
             if let stored {
@@ -243,9 +265,10 @@ final class DeviceSync {
 
     private func join(_ info: SyncInfo, password: String, replace: Bool, before: [SyncRecord], stored: StoredSyncState,
                       context: ModelContext, send: SheetSync.Transport) async throws {
-        guard info.damaged != true, info.format == 1, let check = info.check, let encoded = info.salt,
+        guard info.damaged != true else { throw SheetSyncError.syncLayout }
+        guard info.format == 1, let check = info.check, let encoded = info.salt,
               let head = info.head, let salt = Data(base64Encoded: encoded), salt.count == 16 else {
-            throw SheetSyncError.syncLayout
+            throw SheetSyncError.response
         }
         let key = try await Task.detached { try BackupKey.derive(password, salt: salt) }.value
         let cipher = SyncCipher(epoch: info.epoch, key: key)
@@ -256,9 +279,9 @@ final class DeviceSync {
         let page = try await pull(cipher, after: 0, total: head, send: send)
         let current = try await send(SyncRequest(action: "syncInfo")).sync
         guard current?.epoch == info.epoch else { throw SheetSyncError.epoch }
-        guard current?.damaged != true, page.cursor >= head, let latest = current?.head, latest >= page.cursor else {
-            throw SheetSyncError.syncLayout
-        }
+        guard current?.damaged != true else { throw SheetSyncError.syncLayout }
+        guard let latest = current?.head, page.cursor >= head, latest >= page.cursor else { throw SheetSyncError.response }
+        guard !sheet.syncHeld else { throw SheetSyncError.busy }
         try keys.save(cipher, keeping: stored.epoch)
         try save(context) {
             let records = try SyncRecords(context)
@@ -493,6 +516,9 @@ final class DeviceSync {
             return nil
         case .turnOn(let password), .takeOver(let password):
             let current = try await send(SyncRequest(action: "syncInfo")).sync
+            if case .takeOver = operation, let historyEpoch, current?.epoch != historyEpoch {
+                throw SheetSyncError.epoch
+            }
             if case .turnOn = operation {
                 guard current == nil, stored.epoch == nil else { throw SheetSyncError.syncOn }
             }
@@ -508,6 +534,10 @@ final class DeviceSync {
             do {
                 let page = try await pull(cipher, after: stored.cursor, ownIDs: Set(stored.uploadIDs), send: send)
                 if poll && attempt == 0 && page.cursor == stored.cursor && !stored.visiblePending { return nil }
+                if sheet.deferIfHeld() {
+                    display(stored)
+                    return nil
+                }
                 let changes = try merge(page, stored: stored, in: context)
                 // A save during upload belongs to the next cycle, including its visible values.
                 let snapshot = try SheetSync.snapshot(in: context, token: token, complete: true)

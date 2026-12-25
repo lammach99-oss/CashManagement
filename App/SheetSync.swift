@@ -89,6 +89,7 @@ enum SheetSyncError: LocalizedError {
     @ObservationIgnored private var debounce: Task<Void, Never>?
     @ObservationIgnored private var session: URLSession?
     @ObservationIgnored private var pending = false
+    @ObservationIgnored private var syncHolders = Set<UUID>()
     @ObservationIgnored private var lastPoll: ContinuousClock.Instant?
     @ObservationIgnored private var probing = false
     @ObservationIgnored private var demo = false
@@ -97,7 +98,8 @@ enum SheetSyncError: LocalizedError {
         #if DEBUG
         if let screen = DemoScreen.current {
             demo = true
-            if [DemoScreen.sheetOn, .syncOff, .syncOn, .syncJoin, .syncAgain, .syncFailed].contains(screen) {
+            if [DemoScreen.sheetOn, .syncOff, .syncOn, .syncJoin, .syncAgain, .syncFailed,
+                .syncUpdate, .syncDamaged, .syncTakeOver, .syncProgress].contains(screen) {
                 status = .idle
                 spreadsheetName = "Quản lý tài chính"
                 lastSuccess = Date()
@@ -164,6 +166,7 @@ enum SheetSyncError: LocalizedError {
         guard !demo, session == nil, !BackupStore.shared.isWorking,
               try !BackupStore.shared.captureBlocked else { throw SheetSyncError.busy }
         try device.forget(disconnecting: false)
+        pending = false
         debounce?.cancel()
         status = .idle
     }
@@ -186,8 +189,33 @@ enum SheetSyncError: LocalizedError {
         status = .disconnected
     }
 
+    var syncHeld: Bool { !syncHolders.isEmpty }
+
+    @discardableResult
+    func setSyncHold(_ token: UUID, active: Bool) -> Task<Void, Never>? {
+        if active {
+            syncHolders.insert(token)
+            return nil
+        }
+        guard syncHolders.remove(token) != nil, !syncHeld else { return nil }
+        return resumePending()
+    }
+
+    func deferIfHeld() -> Bool {
+        guard syncHeld && device.isOn else { return false }
+        pending = true
+        return true
+    }
+
+    @discardableResult
+    private func resumePending() -> Task<Void, Never>? {
+        guard pending, session == nil, !deferIfHeld() else { return nil }
+        pending = false
+        return Task { await self.sync() }
+    }
+
     func sync() async {
-        guard !demo else { return }
+        guard !demo, !deferIfHeld() else { return }
         if session != nil {
             pending = true
             return
@@ -203,10 +231,18 @@ enum SheetSyncError: LocalizedError {
     }
 
     func perform(_ operation: DeviceSync.Operation) async throws {
+        if case .poll = operation {
+            if deferIfHeld() { return }
+        } else if syncHeld { throw SheetSyncError.busy }
         guard !demo, let connection else { throw SheetSyncError.notConnected }
         guard !waitingForRestore else { throw SheetSyncError.waiting }
         guard !BackupStore.shared.isWorking else { throw SheetSyncError.busy }
         try await send(to: connection, operation: operation)
+    }
+
+    func refreshIfActive() async {
+        guard device.isOn, device.state != .joinAgain else { return }
+        await sync()
     }
 
     func poll() async {
@@ -272,10 +308,7 @@ enum SheetSyncError: LocalizedError {
         defer {
             client.finishTasksAndInvalidate()
             session = nil
-            if pending {
-                pending = false
-                Task { await self.sync() }
-            }
+            resumePending()
         }
         let code = target.url.absoluteString + "#" + target.token
         let same = connection?.url == target.url && connection?.token == target.token
@@ -323,6 +356,7 @@ enum SheetSyncError: LocalizedError {
             let stored = try StoredSyncState.read(in: context)
             let active = stored?.epoch != nil || stored?.starting != nil
             if active && !same { throw SheetSyncError.disconnectFirst }
+            if active && connecting && deferIfHeld() { throw SheetSyncError.busy }
             var ordinary = false
             if case .sync = operation { ordinary = true }
             if case .poll = operation, !active { status = .idle; return }
@@ -346,7 +380,7 @@ enum SheetSyncError: LocalizedError {
                     guard let backups = result.hasBackups, let data = result.hasData else { throw SheetSyncError.response }
                     if history {
                         try remember(name, date: same ? lastSuccess : nil)
-                        try device.discovered(version: version, history: true, in: context)
+                        try device.discovered(version: version, epoch: result.sync?.epoch, in: context)
                         if result.sync?.damaged == true { throw SheetSyncError.syncLayout }
                         if !connecting { throw SheetSyncError.syncOn }
                         return
@@ -354,11 +388,11 @@ enum SheetSyncError: LocalizedError {
                     if !known && SheetRestore.shouldWait(hasBackups: backups || result.copies?.hasEntries == true,
                                                          hasData: data) {
                         try remember(name, date: nil, waiting: UUID())
-                        try device.discovered(version: version, history: false, in: context)
+                        try device.discovered(version: version, epoch: nil, in: context)
                         return
                     }
                     if !known && transport == nil { try RestoreFiles.allowSheet(target.url) }
-                    if same { try device.discovered(version: version, history: false, in: context) }
+                    if same { try device.discovered(version: version, epoch: nil, in: context) }
                 }
             }
             if probeOnly {
@@ -377,11 +411,15 @@ enum SheetSyncError: LocalizedError {
             guard let name = reply.spreadsheetName else { throw SheetSyncError.response }
             try remember(name, date: Date())
             if !active && ordinary {
-                try device.discovered(version: reply.version ?? 0, history: false, in: context)
+                try device.discovered(version: reply.version ?? 0, epoch: nil, in: context)
             }
             if transport == nil && UIApplication.shared.applicationState == .active {
                 Task { await BackupStore.shared.backUpIfNeeded() }
             }
+        } catch SheetSyncError.busy where syncHeld {
+            status = .idle
+            device.reload()
+            throw SheetSyncError.busy
         } catch is CancellationError {
             status = connection == nil ? .disconnected : .idle
             device.reload()

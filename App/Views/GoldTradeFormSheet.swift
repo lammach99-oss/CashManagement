@@ -188,6 +188,7 @@ struct GoldTradeFormSheet: View {
         .onAppear {
             loadInitialState()
         }
+        .holdsSync()
         .presentationDetents([.large])
     }
 

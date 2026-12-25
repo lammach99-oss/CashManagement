@@ -126,7 +126,7 @@ struct GoogleSheetView: View {
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Text("Gửi đi: ngày giờ, nguồn, số tiền, danh mục, nội dung giao dịch, số tiền từng tài sản (gồm số dư Techcombank), các giao dịch mua bán vàng và các khoản tín dụng (tên, số tiền, hạn mức, hạn trả). Không gửi số tài khoản của bạn và thông báo gốc.")
+                Text("Gửi đi: ngày giờ, nguồn, số tiền, danh mục, nội dung giao dịch, số tiền từng tài sản (gồm số dư Techcombank), các giao dịch mua bán vàng và các khoản tín dụng (tên, số tiền, hạn mức, hạn trả). Các trang này không có số tài khoản và thông báo gốc. Khi bật Đồng bộ thiết bị, dữ liệu của ứng dụng gồm cả thông báo gốc được mã hóa rồi lưu trong một trang ẩn.")
                     .font(AppFont.label)
                     .foregroundStyle(LedgerColors.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -265,7 +265,7 @@ struct GoogleSheetView: View {
                         .foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    if let lastSuccess = sheetSync.lastSuccess {
+                    if let lastSuccess = deviceSync.lastSuccess ?? sheetSync.lastSuccess {
                         Text(verbatim: "Đồng bộ lần cuối \(LedgerFormat.lastSyncDateTime(lastSuccess, now: referenceNow, calendar: calendar))")
                             .font(AppFont.label)
                             .foregroundStyle(LedgerColors.secondaryText)

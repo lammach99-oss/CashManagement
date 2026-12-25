@@ -163,6 +163,7 @@ struct BudgetFormSheet: View {
             }
         }
         .interactiveDismissDisabled(hasUnsavedChanges)
+        .holdsSync()
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
     }

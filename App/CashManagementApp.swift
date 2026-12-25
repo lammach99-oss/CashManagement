@@ -205,7 +205,8 @@ private struct DemoScreenPresenter: ViewModifier {
         guard !didApply, let screen = DemoScreen.current else { return }
         didApply = true
         switch screen {
-        case .recurring, .categoryRules, .syncOff, .syncOn, .syncJoin, .syncAgain, .syncFailed:
+        case .recurring, .categoryRules, .syncOff, .syncOn, .syncJoin, .syncAgain, .syncFailed,
+              .syncUpdate, .syncDamaged, .syncTakeOver, .syncProgress:
             showDemoSettings = true
         case .recurringForm:
             showDemoRecurringForm = true

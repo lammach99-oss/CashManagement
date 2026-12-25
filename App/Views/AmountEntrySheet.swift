@@ -333,6 +333,7 @@ struct AmountEntrySheet: View {
         .task {
             if !asset.isAutomatic { await priceStore.refresh(force: false) }
         }
+        .holdsSync()
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
     }

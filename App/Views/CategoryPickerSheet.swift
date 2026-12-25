@@ -183,6 +183,7 @@ struct CategoryPickerSheet: View {
             }
         }
         .onLedgerRefresh { reload() }
+        .holdsSync()
         .presentationDetents([.medium, .large])
     }
 

@@ -166,6 +166,7 @@ struct TransactionDetailView: View {
                 calendar: calendar
             )
         }
+        .holdsSync(while: confirmingDelete)
         .onLedgerRefresh { refreshLocalSnapshot() }
         .sheet(item: $quickEntryTarget) { target in
             QuickEntrySheet(target: target)
@@ -231,10 +232,13 @@ struct TransactionDetailView: View {
 
     @MainActor
     private func refreshLocalSnapshot() {
-        // Keep the last copied snapshot if the record was deleted so the pop transition stays safe.
-        if let record = try? NoticeSnapshotQueries.fetchRecord(id: displaySnapshot.id, in: context) {
+        do {
+            guard let record = try NoticeSnapshotQueries.fetchRecord(id: displaySnapshot.id, in: context) else {
+                dismiss()
+                return
+            }
             displaySnapshot = NoticeSnapshot(record)
-        }
+        } catch { return }
     }
 }
 

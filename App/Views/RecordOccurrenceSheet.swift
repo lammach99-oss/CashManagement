@@ -163,6 +163,7 @@ struct RecordOccurrenceSheet: View {
             if didLoad { reloadChoices() } else { loadInitialState() }
         }
         .interactiveDismissDisabled(hasUnsavedChanges)
+        .holdsSync()
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
     }

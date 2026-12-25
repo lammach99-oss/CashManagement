@@ -192,6 +192,7 @@ struct RecurringFormSheet: View {
             if didLoad { reloadChoices() } else { loadInitialState() }
         }
         .interactiveDismissDisabled(hasUnsavedChanges)
+        .holdsSync()
         .presentationDetents([.large])
     }
 

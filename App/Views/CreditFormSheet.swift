@@ -200,6 +200,7 @@ struct CreditFormSheet: View {
             outgoingCategories = (try? EntryStore.categories(.outgoing, in: context)) ?? outgoingCategories
             loadInitialState()
         }
+        .holdsSync()
         .presentationDetents([.large])
     }
 
