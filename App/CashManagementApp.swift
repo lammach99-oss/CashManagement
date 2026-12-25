@@ -41,6 +41,7 @@ private struct StoreRoot: View {
                 RestorePendingView()
             } else if let container {
                 RootTabView()
+                    .applyDemoScreenPresentation()
                     .modelContainer(container)
                     .disabled(BackupStore.shared.restoreState.blocksWrites)
                     .task(id: lock.mayAnnounce) {
@@ -143,3 +144,63 @@ private struct SceneReader: UIViewRepresentable {
         }
     }
 }
+
+private extension View {
+    @ViewBuilder
+    func applyDemoScreenPresentation() -> some View {
+        #if DEBUG
+        modifier(DemoScreenPresenter())
+        #else
+        self
+        #endif
+    }
+}
+
+#if DEBUG
+private struct DemoScreenPresenter: ViewModifier {
+    @Environment(\.modelContext) private var context
+    @State private var showDemoSettings = false
+    @State private var showDemoRecurringForm = false
+    @State private var demoCategorySuggestion: CategorySuggestion?
+    @State private var didApply = false
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $showDemoSettings) {
+                SettingsView()
+            }
+            .sheet(isPresented: $showDemoRecurringForm) {
+                RecurringFormSheet()
+            }
+            .sheet(item: $demoCategorySuggestion) { suggestion in
+                CategorySuggestionSheet(suggestion: suggestion)
+            }
+            .onAppear {
+                applyIfNeeded()
+            }
+    }
+
+    @MainActor
+    private func applyIfNeeded() {
+        guard !didApply, let screen = DemoScreen.current else { return }
+        didApply = true
+        switch screen {
+        case .recurring, .waiting, .categoryRules:
+            showDemoSettings = true
+        case .recurringForm:
+            showDemoRecurringForm = true
+        case .categoryRule:
+            let query = FetchDescriptor<StoredNotice>(
+                sortBy: [SortDescriptor(\.receivedAt, order: .reverse)]
+            )
+            if let notices = try? context.fetch(query),
+               let categorized = notices.first(where: { $0.categoryID != nil }),
+               let suggestion = try? CategoryRuleStore.suggestion(for: categorized.persistentModelID, in: context) {
+                demoCategorySuggestion = suggestion
+            }
+        default:
+            break
+        }
+    }
+}
+#endif

@@ -14,6 +14,8 @@ struct TransactionDetailView: View {
     @State private var showRawNotice: Bool
     @State private var reprocessError: String?
     @State private var showingCategoryPicker = false
+    @State private var pendingCategorySuggestion: CategorySuggestion?
+    @State private var activeCategorySuggestion: CategorySuggestion?
     @State private var showingCreditLinkPicker = false
     @State private var quickEntryTarget: QuickEntryTarget?
     @State private var confirmingDelete = false
@@ -109,7 +111,12 @@ struct TransactionDetailView: View {
                 }
             }
         }
-        .sheet(isPresented: $showingCategoryPicker) {
+        .sheet(isPresented: $showingCategoryPicker, onDismiss: {
+            if let suggestion = pendingCategorySuggestion {
+                pendingCategorySuggestion = nil
+                activeCategorySuggestion = suggestion
+            }
+        }) {
             if let direction = displaySnapshot.direction {
                 CategoryPickerSheet(
                     direction: direction,
@@ -117,6 +124,9 @@ struct TransactionDetailView: View {
                     onSelect: handleSetCategory
                 )
             }
+        }
+        .sheet(item: $activeCategorySuggestion) { suggestion in
+            CategorySuggestionSheet(suggestion: suggestion)
         }
         .sheet(isPresented: $showingCreditLinkPicker) {
             CreditLinkPickerSheet(
@@ -170,6 +180,11 @@ struct TransactionDetailView: View {
     private func handleSetCategory(_ categoryID: String?) {
         do {
             try EntryStore.setCategory(categoryID, id: displaySnapshot.id, in: context)
+            if categoryID != nil && !displaySnapshot.isManual {
+                pendingCategorySuggestion = try CategoryRuleStore.suggestion(for: displaySnapshot.id, in: context)
+            } else {
+                pendingCategorySuggestion = nil
+            }
         } catch {
             actionError = error.localizedDescription
         }
