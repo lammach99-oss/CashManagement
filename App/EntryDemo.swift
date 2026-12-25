@@ -94,16 +94,23 @@ enum EntryDemo {
         let second = try AssetStore.add(name: "Ví hai", in: context)
         var draft = EntryDraft(amount: 100, categoryID: "di-lai", card: .asset(source.id), targetCardID: first)
         let row = try save(draft, in: context)
-        let snapshot = SavedEntrySnapshot(record: row)
+        let snapshot = NoticeSnapshot(row)
         let history = try CardHistory.load(first, limit: 10, now: Date(), calendar: LedgerFormat.calendar, in: context)
         guard history.entries.first === row, !history.month.hasCountedItems, row.categoryID == nil,
               row.transferKind == Transfer.betweenCards.rawValue, row.otherCard?.persistentModelID == first,
               try balance(source.id, in: context) == source.amount - 100, try balance(first, in: context) == 100
         else { fatalError("Wrong move or target history") }
+        let expense = EntryDraft(amount: 30, card: .asset(first))
+        guard try EntryStore.preview(expense, editing: nil, in: context) == .remaining(70)
+        else { fatalError("Xem trước thiếu tiền chuyển đến") }
         draft = try EntryStore.draft(for: row.persistentModelID, in: context)
+        let posting = row.postingRow
+        try EntryStore.save(draft, editing: row.persistentModelID, accepting: [], in: context)
+        guard NoticeSnapshot(row) == snapshot, row.postingRow == posting, !context.hasChanges
+        else { fatalError("Lưu lại làm thay đổi giao dịch chuyển thẻ") }
         draft.targetCardID = second
         try EntryStore.save(draft, editing: row.persistentModelID, accepting: [], in: context)
-        guard snapshot?.matches(row) == false, try balance(first, in: context) == 0,
+        guard !snapshot.isSameEntry(as: NoticeSnapshot(row)), try balance(first, in: context) == 0,
               try balance(second, in: context) == 100 else { fatalError("Stale move undo") }
         try NoticeStore.delete(row, in: context)
         guard try balance(source.id, in: context) == source.amount, try balance(second, in: context) == 0
@@ -134,7 +141,10 @@ enum EntryDemo {
         let purchase = EntryDraft(amount: 900, date: Date().addingTimeInterval(-86_400), card: .credit(card))
         guard try EntryStore.preview(purchase, editing: nil, in: context) == .owed(900) else { fatalError("Preview") }
         let buy = try save(purchase, in: context)
-        let refund = try save(EntryDraft(direction: .incoming, amount: 100, card: .credit(card)), in: context)
+        let refundDraft = EntryDraft(direction: .incoming, amount: 100, card: .credit(card))
+        guard try EntryStore.preview(refundDraft, editing: nil, in: context) == .owed(800)
+        else { fatalError("Xem trước thiếu giao dịch mua trước đó") }
+        let refund = try save(refundDraft, in: context)
         guard buy.card == nil, NoticeSnapshot(buy).isCounted, NoticeSnapshot(refund).isCounted,
               try owed(card) == 800, try balance(wallet, in: context) == 11_500 else { fatalError("Card posting") }
 
@@ -283,8 +293,9 @@ enum EntryDemo {
             guard replayed.count == 1, replayed.first?.processed == true, replayed.first?.syncID == id,
                   try SheetSync.hasLocalData(in: test) else { fatalError("Inbox replay lost or duplicated a notice") }
             let unknown = NoticeSnapshot(raw)
-            guard NoticePrivacy.text(unknown.title, hidden: true, typed: false, understood: !unknown.needsReview)
-                    == "Thông báo chưa đọc được" else { fatalError("Exposed bank title") }
+            guard unknown.rowTitle(hidingAmounts: true) == "Thông báo chưa đọc được",
+                  !LedgerQuery(text: "Đã nhận").matches(unknown, hidingAmounts: true)
+            else { fatalError("Exposed bank title") }
         }
     }
 
@@ -323,8 +334,9 @@ enum EntryDemo {
         let credit = try save(EntryDraft(direction: .incoming, amount: 100_000, card: .asset(bank.id)), in: context)
         let debit = try save(EntryDraft(amount: 80_000, card: .asset(bank.id)), in: context)
         try NoticeStore.delete(credit, in: context)
+        let saved = NoticeSnapshot(debit)
         let correction = try capture(.techcombank, title: "- VND 80,000", body: "Số dư: VND 500,000", in: context)
-        guard correction.matchesEntry, try balance(bank.id, in: context) == 500_000
+        guard saved.isSameEntry(as: NoticeSnapshot(debit)), correction.matchesEntry, try balance(bank.id, in: context) == 500_000
         else { fatalError("Matched bank balance ignored") }
         try NoticeStore.delete(correction, in: context)
         guard try balance(bank.id, in: context) == 0 else { fatalError("Lost fallback after bank deletion") }

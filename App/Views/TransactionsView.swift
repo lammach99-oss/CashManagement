@@ -15,8 +15,7 @@ struct TransactionsView: View {
     @State private var selectedMonth: Date?
     @State private var selectedDay: Date?
     @State private var showsFullMonth = false
-    @State private var selectedFilter: LedgerFilter = .all
-    @State private var searchText = ""
+    @State private var query = LedgerQuery()
     @State private var isSearchPresented = false
     @State private var showingGuide = false
     @State private var pendingDeletion: NoticeSnapshot?
@@ -82,7 +81,7 @@ struct TransactionsView: View {
                         Button {
                             isSearchPresented.toggle()
                             if !isSearchPresented {
-                                searchText = ""
+                                query.text = ""
                             }
                         } label: {
                             Image(systemName: "magnifyingglass")
@@ -93,11 +92,11 @@ struct TransactionsView: View {
 
                     Menu {
                         if !snapshots.isEmpty {
-                            Picker("Bộ lọc", selection: $selectedFilter) {
-                                Text("Tất cả").tag(LedgerFilter.all)
-                                Text("Tiền ra").tag(LedgerFilter.outgoing)
-                                Text("Tiền vào").tag(LedgerFilter.incoming)
-                                Text("Cần xem lại").tag(LedgerFilter.needsAttention)
+                            Picker("Bộ lọc", selection: $query.kind) {
+                                Text("Tất cả").tag(LedgerQuery.Kind.all)
+                                Text("Tiền ra").tag(LedgerQuery.Kind.outgoing)
+                                Text("Tiền vào").tag(LedgerQuery.Kind.incoming)
+                                Text("Cần xem lại").tag(LedgerQuery.Kind.needsAttention)
                             }
                             Divider()
                         }
@@ -108,12 +107,12 @@ struct TransactionsView: View {
                             Label("Cách kết nối ngân hàng", systemImage: "link")
                         }
                     } label: {
-                        Image(systemName: selectedFilter == .all
+                        Image(systemName: query.kind == .all
                               ? "line.3.horizontal.decrease"
                               : "line.3.horizontal.decrease.circle.fill")
                     }
                     .accessibilityLabel("Bộ lọc và tùy chọn")
-                    .accessibilityValue(selectedFilter == .all ? "" : filterMenuTitle(selectedFilter))
+                    .accessibilityValue(query.kind == .all ? "" : filterMenuTitle(query.kind))
                 }
             }
             .navigationDestination(for: NoticeSnapshot.self) { initial in
@@ -210,7 +209,7 @@ struct TransactionsView: View {
                 currentMonth: currentMonth
             )
             .searchable(
-                text: $searchText,
+                text: $query.text,
                 isPresented: $isSearchPresented,
                 placement: .navigationBarDrawer(displayMode: .automatic),
                 prompt: LedgerFormat.hidesAmounts ? "Tìm nội dung" : "Tìm nội dung hoặc số tiền"
@@ -224,10 +223,8 @@ struct TransactionsView: View {
         effectiveMonth: Date,
         currentMonth: Date
     ) -> some View {
-        let normalized = LedgerFormat.normalizeForSearch(searchText)
-        let isSearching = !normalized.isEmpty
-        let isFiltered = selectedFilter != .all
-        let showsCalendar = !isSearching && !isFiltered
+        let isSearching = query.isSearching
+        let showsCalendar = !query.isActive
 
         let monthSnapshots = snapshots.filter {
             Ledger.month(of: $0.receivedAt, calendar: calendar) == effectiveMonth
@@ -243,13 +240,10 @@ struct TransactionsView: View {
         let canSwipeNext = monthIndex.map { $0 > 0 } ?? false
 
         let visibleSnapshots: [NoticeSnapshot]
-        if isSearching {
-            let queryDigits = LedgerFormat.hidesAmounts ? nil : LedgerFormat.searchDigits(from: normalized)
-            visibleSnapshots = snapshots.filter {
-                $0.matches(normalizedQuery: normalized, queryDigits: queryDigits)
-            }
-        } else if isFiltered {
-            visibleSnapshots = monthSnapshots.filter { selectedFilter.includes($0) }
+        if query.isActive {
+            let hidden = LedgerFormat.hidesAmounts
+            let candidates = isSearching ? snapshots : monthSnapshots
+            visibleSnapshots = candidates.filter { query.matches($0, hidingAmounts: hidden) }
         } else if showsFullMonth {
             visibleSnapshots = monthSnapshots
         } else {
@@ -298,7 +292,7 @@ struct TransactionsView: View {
 
                 if summary.reviewCount > 0 {
                     Button {
-                        selectedFilter = .needsAttention
+                        query.kind = .needsAttention
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "exclamationmark.circle")
@@ -361,14 +355,14 @@ struct TransactionsView: View {
                     )
                 }
             } else {
-                if isFiltered && !isSearching {
+                if !isSearching {
                     HStack(spacing: 8) {
-                        Text(verbatim: filterMenuTitle(selectedFilter))
+                        Text(verbatim: filterMenuTitle(query.kind))
                             .font(AppFont.sectionHeading)
                             .foregroundStyle(.primary)
                         Spacer(minLength: 8)
                         Button("Bỏ lọc") {
-                            selectedFilter = .all
+                            query = LedgerQuery()
                         }
                         .font(AppFont.labelMedium)
                         .foregroundStyle(LedgerColors.secondaryText)
@@ -406,7 +400,7 @@ struct TransactionsView: View {
         .clearsBottomBar()
         .overlay {
             if isSearching && groupedDays.isEmpty {
-                ContentUnavailableView.search(text: searchText)
+                ContentUnavailableView.search(text: query.text)
             }
         }
     }
@@ -605,7 +599,7 @@ struct TransactionsView: View {
         return LedgerFormat.spoken(parts.joined(separator: ", "))
     }
 
-    private func filterMenuTitle(_ filter: LedgerFilter) -> String {
+    private func filterMenuTitle(_ filter: LedgerQuery.Kind) -> String {
         switch filter {
         case .all: return "Tất cả"
         case .outgoing: return "Tiền ra"
@@ -686,8 +680,7 @@ struct TransactionsView: View {
         selectedMonth = nil
         selectedDay = nil
         showsFullMonth = false
-        selectedFilter = .all
-        searchText = ""
+        query = LedgerQuery()
         isSearchPresented = false
     }
 
@@ -729,17 +722,9 @@ struct TransactionsView: View {
             QuickEntryRouter.shared.openDemoCalc()
         case .entrySaved:
             if let target = snapshots.first(where: { $0.isManual }) {
-                let snapshot = SavedEntrySnapshot(
-                    amount: target.amount ?? 85_000,
-                    direction: target.direction ?? .outgoing,
-                    categoryID: target.categoryID,
-                    content: target.memo ?? "",
-                    date: target.receivedAt,
-                    cardID: target.cardID
-                )
                 QuickEntryRouter.shared.showDemoSavedToast(
                     noticeID: target.id,
-                    snapshot: snapshot,
+                    snapshot: target,
                     categoryName: target.categoryName
                 )
             }

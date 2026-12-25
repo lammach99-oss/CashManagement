@@ -536,26 +536,7 @@ enum LedgerFormat {
     }
 
     static func normalizeForSearch(_ text: String) -> String {
-        // Unicode diacritic folding keeps Vietnamese 'đ', so fold it explicitly.
-        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: locale)
-            .replacingOccurrences(of: "đ", with: "d")
-            .split(whereSeparator: \.isWhitespace)
-            .joined(separator: " ")
-    }
-
-    static func searchDigits(from query: String) -> String? {
-        var digits = ""
-        for scalar in query.unicodeScalars {
-            if scalar.value >= 48 && scalar.value <= 57 {
-                digits.unicodeScalars.append(scalar)
-            } else if scalar == "." || scalar == "," || scalar == " " || scalar == "\u{00A0}"
-                || scalar == "₫" || scalar == "+" || scalar == "-" || scalar == "\u{2212}" {
-                continue
-            } else {
-                return nil
-            }
-        }
-        return digits.isEmpty ? nil : digits
+        LedgerQuery.normalizeForSearch(text)
     }
 
     private static func vietnameseWeekday(_ weekday: Int) -> String {

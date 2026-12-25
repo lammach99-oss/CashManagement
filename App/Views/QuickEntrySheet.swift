@@ -590,7 +590,7 @@ struct QuickEntrySheet: View {
                 case .asset(let id): (cardID, creditID) = (id, nil)
                 }
                 let savedRecord = try? NoticeSnapshotQueries.fetchRecord(id: savedID, in: context)
-                let snapshot = savedRecord.flatMap(SavedEntrySnapshot.init(record:)) ?? SavedEntrySnapshot(
+                let snapshot = savedRecord.map(NoticeSnapshot.init) ?? NoticeSnapshot(id: savedID,
                     amount: amount,
                     direction: draft.direction,
                     categoryID: draft.categoryID,
