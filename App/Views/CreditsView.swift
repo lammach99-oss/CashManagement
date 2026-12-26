@@ -647,6 +647,10 @@ struct CreditsView: View {
         case .creditForm:
             segment = .debts
             formPresentation = CreditFormPresentation(editingID: nil, initialKind: .card)
+        case .screenCard:
+            if let card = credits.first(where: { $0.kind == .card }) {
+                navigationPath = [.detail(card.id)]
+            }
         case .creditDetail:
             segment = .debts
             if let planCredit = credits.first(where: { $0.plan != nil }) ?? credits.first(where: { $0.kind != .lent }) {

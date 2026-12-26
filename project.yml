@@ -23,6 +23,7 @@ targets:
         GENERATE_INFOPLIST_FILE: "YES"
         # One window: the open-form guard and the bottom bar are shared by the whole app.
         INFOPLIST_FILE: Config/Info.plist
+        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Ứng dụng đọc ảnh chụp màn hình mới nhất để cập nhật dư nợ, chỉ trên iPhone này."
         INFOPLIST_KEY_NSFaceIDUsageDescription: "Mở khóa sổ giao dịch bằng Face ID."
         INFOPLIST_KEY_CFBundleDisplayName: Sổ giao dịch
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.finance

@@ -45,6 +45,103 @@ final class ScreenReadingTests: XCTestCase {
         }
     }
 
+    private func pixels(_ text: String, _ x: CGFloat, _ y: CGFloat, _ right: CGFloat, _ bottom: CGFloat,
+                        width: CGFloat = 921, height: CGFloat = 2000) -> Line {
+        Line(text: text, box: CGRect(x: x / width, y: y / height, width: (right - x) / width, height: (bottom - y) / height))
+    }
+
+    private func requireEach(_ indices: [Int], in lines: [Line], file: StaticString = #filePath, at: UInt = #line) {
+        for index in indices {
+            var missing = lines
+            missing.remove(at: index)
+            XCTAssertNil(ScreenReading.read(missing), "Missing line \(index)", file: file, line: at)
+        }
+    }
+
+    func testSummaryWithButtonsAndInfoIcon() {
+        var lines = [
+            pixels("SPAY PAGE", 366, 170, 556, 206),
+            pixels("Số dư khả dụng", 50, 280, 286, 312),
+            pixels("đ12.500.000", 46, 346, 474, 410),
+            pixels("Quét mã", 710, 364, 840, 396),
+            pixels("Tổng hạn mức 20.000.000 >", 50, 440, 482, 472),
+            pixels("Hóa đơn cần thanh toán", 60, 538, 372, 566),
+            pixels("đ1.250.000", 60, 588, 308, 630),
+            pixels("Thanh toán ngay", 566, 600, 820, 630),
+            pixels("ⓘ Ngày đến hạn 11 tháng 01 2027", 60, 660, 522, 690),
+            pixels("Còn 16 ngày nữa hóa đơn sẽ quá hạn", 122, 752, 690, 784),
+            pixels("Ghi chú về hóa đơn và ngày thanh toán", 122, 800, 836, 864),
+            pixels("Hóa đơn của tôi", 148, 970, 388, 1000),
+            pixels("Giao dịch", 604, 970, 746, 1000),
+            pixels("Hạn mức lên đến 100tr", 80, 1280, 524, 1310)
+        ]
+        let expected = ScreenReading.debt(owed: 7_500_000, limit: 20_000_000, toPay: 1_250_000, due: date(11, 1, 2027))
+        check(lines, expected)
+        requireEach([1, 2, 4, 5, 6, 8], in: lines)
+        lines[4] = pixels("Tổng hạn mức", 50, 440, 240, 472)
+        lines.append(pixels("20.000.000 >", 255, 440, 482, 472))
+        for icon in ["i", "©", "ⓘ", "O", "(i)"] {
+            lines[8] = pixels("\(icon) Ngày đến hạn 11 tháng 01 2027", 60, 660, 522, 690)
+            XCTAssertEqual(ScreenReading.read(lines), expected)
+        }
+        requireEach([4, lines.count - 1], in: lines)
+        for prefix in ["Trước", "i O", "123", "Quảng cáo"] {
+            lines[8] = pixels("\(prefix) Ngày đến hạn 11 tháng 01 2027", 60, 660, 522, 690)
+            XCTAssertNil(ScreenReading.read(lines))
+        }
+    }
+
+    func testCardCropWithNeighborAndAdverts() {
+        func box(_ text: String, _ x: CGFloat, _ y: CGFloat, _ right: CGFloat, _ bottom: CGFloat) -> Line {
+            pixels(text, x, y, right, bottom, width: 623, height: 1217)
+        }
+        let lines = [
+            box("Thẻ mẫu", 76, 212, 438, 242), box("•••• ••••", 76, 250, 276, 272),
+            box("Số dư hiện tại", 76, 322, 210, 340), box("VND 894,000", 76, 344, 200, 366),
+            box("Hạn mức khả dụng:", 76, 372, 216, 388), box("VND 35,000,000", 76, 392, 196, 408),
+            box("Thanh toán đến hạn", 306, 322, 462, 340), box("VND 0", 306, 344, 366, 366),
+            box("25 Dec 2026", 306, 372, 392, 388), box("5", 567, 344, 580, 366),
+            box("S", 567, 322, 578, 340), box("V", 567, 372, 582, 388),
+            box("Thanh toán", 142, 504, 224, 522), box("Thanh toán bằng Điểm Thưởng", 308, 504, 530, 522),
+            box("7.500.000 VND", 76, 606, 236, 624), box("700.000 VND", 306, 606, 450, 624)
+        ]
+        check(lines, .debt(owed: 894_000, limit: nil, toPay: 0, due: date(25, 12, 2026)))
+        requireEach(Array(2...8), in: lines)
+    }
+
+    func testReceiptWithShareActionAndIndentedBlocks() {
+        let bank = BankSource.techcombank.profile.name
+        let account = pixels("\(bank) - 1900000000000", 162, 962, 632, 990)
+        var lines = [
+            pixels("11:05", 108, 52, 205, 86),
+            pixels("Giao dịch thành công", 27, 272, 492, 312), pixels("Chia sẻ", 720, 280, 830, 306),
+            pixels("50.000", 30, 362, 366, 434), pixels("đ", 380, 388, 418, 430),
+            pixels("Không tính vào chi tiêu", 84, 492, 400, 520),
+            pixels("11:05 - 26/12/2026 - Mã giao dịch: #100000000001 >", 26, 558, 790, 588),
+            pixels("Từ", 62, 668, 96, 694), pixels("mo mo", 70, 730, 120, 772),
+            pixels("Nguyễn Văn A", 162, 722, 418, 752),
+            pixels("“NGUYEN VAN A chuyen tien qua MoMo”", 162, 778, 754, 806),
+            pixels("Tới", 62, 856, 100, 884), pixels("NGUYEN VAN A", 162, 910, 448, 940), account,
+            pixels("Lưu người nhận để tìm lại nhanh hơn", 80, 1080, 584, 1108), pixels("Lưu", 766, 1080, 824, 1108),
+            pixels("Kiểm tra thông tin trước khi chuyển tiền cho người nhận.", 42, 1196, 702, 1258),
+            pixels("Chuyển thêm", 126, 1330, 354, 1360), pixels("Chia tiền", 604, 1330, 756, 1360),
+            pixels("100.000 đ", 42, 1530, 244, 1570)
+        ]
+        check(lines, .payment(amount: 50_000, date: date(26, 12, 2026, 11, 5), reference: "100000000001",
+                              receiver: "NGUYEN VAN A", bank: bank))
+        requireEach([1, 3, 6, 7, 11, 12], in: lines)
+        XCTAssertNil(ScreenReading.read(lines + [pixels("1.000 đ", 54, 526, 210, 552)]))
+        var withoutReceiver = lines
+        withoutReceiver.removeSubrange(12...13)
+        XCTAssertNil(ScreenReading.read(withoutReceiver))
+        lines[10] = pixels(account.text, 162, 778, 754, 806)
+        lines.remove(at: 13)
+        lines.remove(at: 8)
+        XCTAssertNil(ScreenReading.read(lines))
+        lines[9] = pixels("\(bank) - ••••", 162, 778, 754, 806)
+        XCTAssertNil(ScreenReading.read(lines))
+    }
+
     func testAvailableAndLimit() {
         let expected = ScreenReading.debt(owed: 7_500_000, limit: 20_000_000, toPay: 1_250_000, due: date(11, 1, 2027))
         check(summary, expected)

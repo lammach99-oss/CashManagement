@@ -14,7 +14,19 @@ public enum ScreenReading: Equatable, Sendable {
             self.box = box
         }
 
-        fileprivate var key: String { text.screenKey }
+        fileprivate func tail(after label: String) -> String? {
+            let words = text.split(whereSeparator: \.isWhitespace)
+            func match(_ value: String) -> String? {
+                let key = value.screenKey
+                guard key == label || key.hasPrefix(label + ":") || key.hasPrefix(label + " ") else { return nil }
+                return String(value.dropFirst(label.count).drop { $0 == ":" || $0 == " " })
+            }
+            if let tail = match(words.joined(separator: " ")) { return tail }
+            // An info icon can be a single letter, a circled glyph or punctuation.
+            guard let icon = words.first, icon.count <= 3, !icon.contains(where: \.isNumber),
+                  icon.filter(\.isLetter).count <= 1 else { return nil }
+            return match(words.dropFirst().joined(separator: " "))
+        }
     }
 
     public static func read(_ lines: [Line], calendar: Calendar = Prices.calendar) -> Self? {
@@ -54,7 +66,7 @@ private struct Reader {
     let calendar: Calendar
 
     private func label(_ key: String) -> Line? {
-        let found = lines.filter { $0.key == key || $0.key.hasPrefix(key + ":") || $0.key.hasPrefix(key + " ") }
+        let found = lines.filter { $0.tail(after: key) != nil }
         return found.count == 1 ? found.first : nil
     }
 
@@ -82,7 +94,9 @@ private struct Reader {
               abs(current.box.midY - due.box.midY) < 0.06 else { return nil }
         let split = (current.box.midX + due.box.midX) / 2
         let left = Reader(lines: lines.filter { $0.box.midX >= 0.05 && $0.box.midX < split }, calendar: calendar)
-        let right = Reader(lines: lines.filter { $0.box.midX >= split && $0.box.midX <= 0.95 }, calendar: calendar)
+        let right = Reader(lines: lines.filter {
+            $0.box.midX >= split && $0.box.midX <= 0.95 && $0.box.minX <= due.box.maxX + 0.06
+        }, calendar: calendar)
         guard let available = left.label("han muc kha dung"), current.box.midY < available.box.midY,
               let owed = left.amount("so du hien tai", at: current, until: available),
               left.amount("han muc kha dung", at: available) != nil else { return nil }
@@ -108,20 +122,19 @@ private struct Reader {
         }
     }
 
-    private func field(_ key: String, at anchor: Line, until next: Line? = nil) -> [String] {
+    private func field(_ key: String, at anchor: Line, until next: Line? = nil, block: Bool = false) -> [String] {
         let box = anchor.box
-        let bottom = min(box.maxY + 0.16, next.map { $0.box.minY } ?? 1)
+        // The save-recipient action follows the name and bank. Never use it as the receiver.
+        let bottom = min(box.maxY + (key == "toi" ? 0.09 : 0.16), next.map { $0.box.minY } ?? 1)
         let near = lines.filter {
             let dy = $0.box.midY - box.midY
             guard $0.box.midY < bottom else { return false }
             if $0.box == box { return $0.text != anchor.text }
             if abs(dy) < min(box.height, $0.box.height) * 0.65 { return $0.box.midX > box.midX }
-            return dy > 0 && $0.box.maxX >= box.minX - 0.06 && $0.box.minX <= box.maxX + 0.06
+            return dy > 0 && (block || ($0.box.maxX >= box.minX - 0.06 && $0.box.minX <= box.maxX + 0.06))
         }
         var parts = near
-        let original = anchor.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        let tail = original.dropFirst(key.count).drop { $0 == ":" || $0 == " " }
-        if !tail.isEmpty { parts.append(Line(text: String(tail), box: box)) }
+        if let tail = anchor.tail(after: key), !tail.isEmpty { parts.append(Line(text: tail, box: box)) }
         return rows(parts)
     }
 
@@ -165,7 +178,15 @@ private struct Reader {
     private func receipt(_ success: Line) -> ScreenReading? {
         guard let from = label("tu"), let to = label("toi"),
               success.box.midY < from.box.midY, from.box.midY < to.box.midY else { return nil }
-        var header = field("giao dich thanh cong", at: success, until: from)
+        let sender = field("tu", at: from, until: to, block: true)
+        guard !sender.isEmpty, !sender.contains(where: {
+            $0.screenKey.contains("bank") || $0.screenKey.contains("ngan hang") ||
+                $0.matches(#"[-–—]\s*[0-9]"#) || $0.filter(\.isNumber).count >= 6
+        }) else { return nil }
+        // Buttons and explanatory captions share the header. Keep every numeric row so a second amount fails.
+        var header = field("giao dich thanh cong", at: success, until: from, block: true).filter {
+            $0.contains(where: \.isNumber) || ["d", "₫", "vnd"].contains($0.screenKey)
+        }
         guard let amount = takeMoney(&header), amount > 0 else { return nil }
         let details = header.joined(separator: " ").screenKey
         guard details.matches(#"^[0-9]{1,2}:[0-9]{2} *- *[0-9]{1,2}/[0-9]{1,2}/[0-9]{4} *- *ma giao dich: *# *[0-9]+ *>?$"#)
@@ -173,7 +194,7 @@ private struct Reader {
         let digits = details.split(whereSeparator: { !$0.isNumber })
         guard digits.count == 6, let hour = Int(digits[0]), let minute = Int(digits[1]),
               let time = date(digits[2...4].joined(separator: "/"), hour: hour, minute: minute) else { return nil }
-        let target = field("toi", at: to)
+        let target = field("toi", at: to, block: true)
         guard let receiver = target.first, receiver.contains(where: \.isLetter),
               receiver.filter(\.isNumber).count < 6, receiver.money == nil else { return nil }
         let bank = target.dropFirst().first.flatMap { text -> String? in

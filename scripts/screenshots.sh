@@ -105,7 +105,7 @@ checks)
     ;;
 light)
     for screen in budgets budgetForm netWorth recurring recurringForm waiting categoryRule categoryRules missingNotice move categoryFilter wallet entry walletEmpty manyAssets cardOpen cardOpenGold goldEntry coinEntry goldHistory goldRing list detail review duplicate empty guide migrate report reportQuarter reportYear sheetOff sheetOn quickEntry quickCalc quickReview entrySaved detailManual reportCategory goldTrades goldTradeForm creditDebts creditLent creditForm creditDetail creditPay installment creditEmpty settings backup backupRestore syncOff syncOn syncJoin syncAgain syncFailed syncUpdate syncDamaged syncTakeOver syncProgress lock walletHidden transactionsHidden creditHidden; do capture "$screen" light; done
-    for screen in screenA screenB screenUnknown; do capture "$screen" light; done
+    for screen in screenA screenB screenUnknown screenCard; do capture "$screen" light; done
     for screen in walletEmpty manyAssets list detail report goldTrades creditDetail; do capture "$screen" light -demoEnd; done
     ;;
 variants)

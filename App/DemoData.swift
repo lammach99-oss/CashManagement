@@ -5,7 +5,7 @@ import SwiftData
 import UIKit
 
 enum DemoScreen: String {
-    case screenA, screenB, screenUnknown, screenCheck
+    case screenA, screenB, screenUnknown, screenCheck, screenCard
     case syncUpdate, syncDamaged, syncTakeOver, syncProgress
     case syncOff, syncOn, syncJoin, syncAgain, syncFailed, syncCheck
     case list, detail, review, duplicate, empty, guide
@@ -45,24 +45,65 @@ enum DemoScreen: String {
 
     @MainActor
     private static func checkScreen(in context: ModelContext) async {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        let bounds = CGRect(x: 0, y: 0, width: 1200, height: 1800)
-        let data = UIGraphicsImageRenderer(bounds: bounds, format: format).pngData { canvas in
-            UIColor.white.setFill()
-            canvas.fill(bounds)
-            let lines = ["Số dư khả dụng", "VND 12.500.000", "Tổng hạn mức 20.000.000",
-                         "Hóa đơn cần thanh toán", "VND 1.250.000", "Ngày đến hạn 11 tháng 01 2027"]
-            for (index, text) in lines.enumerated() {
-                (text as NSString).draw(at: CGPoint(x: 90, y: CGFloat(160 + 140 * index)),
-                                         withAttributes: [.font: UIFont.systemFont(ofSize: 58),
-                                                          .foregroundColor: UIColor.black])
+        let now = Date()
+        guard ScreenCapture.isRecent(now, now: now),
+              ScreenCapture.isRecent(now.addingTimeInterval(-900), now: now),
+              !ScreenCapture.isRecent(now.addingTimeInterval(-901), now: now),
+              !ScreenCapture.isRecent(now.addingTimeInterval(1), now: now) else {
+            fatalError("screenCheck: screenshot age")
+        }
+        func picture(_ width: CGFloat, _ height: CGFloat, _ lines: [(String, CGFloat, CGFloat, CGFloat)]) -> Data {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 2
+            let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+            return UIGraphicsImageRenderer(bounds: bounds, format: format).pngData { canvas in
+                UIColor.white.setFill()
+                canvas.fill(bounds)
+                for (text, x, y, size) in lines {
+                    let font = UIFont.monospacedDigitSystemFont(ofSize: size, weight: .regular)
+                    (text as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: [.font: font, .foregroundColor: UIColor.black])
+                }
             }
         }
-        let capture = await ScreenCapture.recognize(data)
-        let due = Credit.date(forDay: 20270111, calendar: LedgerFormat.calendar)
-        guard capture.reading == .debt(owed: 7_500_000, limit: 20_000_000, toPay: 1_250_000, due: due) else {
-            fatalError("screenCheck: Vision")
+        let calendar = LedgerFormat.calendar
+        let summary = await ScreenCapture.recognize(picture(921, 2000, [
+            ("Số dư khả dụng", 50, 280, 32), ("đ12.500.000", 46, 346, 56), ("Quét mã", 710, 364, 30),
+            ("Tổng hạn mức 20.000.000 >", 50, 440, 30), ("Hóa đơn cần thanh toán", 60, 538, 28),
+            ("đ1.250.000", 60, 588, 41), ("Thanh toán ngay", 566, 600, 28),
+            ("ⓘ Ngày đến hạn 11 tháng 01 2027", 60, 660, 29),
+            ("Còn 16 ngày nữa hóa đơn sẽ quá hạn", 122, 752, 29), ("Hạn mức lên đến 100tr", 80, 1280, 32)
+        ]))
+        guard summary.reading == .debt(owed: 7_500_000, limit: 20_000_000, toPay: 1_250_000,
+                                       due: Credit.date(forDay: 20270111, calendar: calendar)) else {
+            fatalError("screenCheck: summary")
+        }
+        let columns = await ScreenCapture.recognize(picture(623, 1217, [
+            ("Thẻ mẫu", 76, 212, 25), ("•••• ••••", 76, 250, 19),
+            ("Số dư hiện tại", 76, 322, 17), ("VND 894,000", 76, 344, 18),
+            ("Hạn mức khả dụng:", 76, 372, 15), ("VND 35,000,000", 76, 392, 15),
+            ("Thanh toán đến hạn", 306, 322, 16), ("VND 0", 306, 344, 18), ("25 Dec 2026", 306, 372, 15),
+            ("S", 567, 322, 17), ("5", 567, 344, 18), ("V", 567, 372, 15),
+            ("Thanh toán", 142, 504, 16), ("Thanh toán bằng Điểm Thưởng", 308, 504, 15),
+            ("7.500.000 VND", 76, 606, 18), ("700.000 VND", 306, 606, 18)
+        ]))
+        guard columns.reading == .debt(owed: 894_000, limit: nil, toPay: 0,
+                                       due: Credit.date(forDay: 20261225, calendar: calendar)) else {
+            fatalError("screenCheck: columns")
+        }
+        let bank = BankSource.techcombank.profile.name
+        let receipt = await ScreenCapture.recognize(picture(921, 2000, [
+            ("11:05", 108, 52, 32), ("Giao dịch thành công", 27, 272, 40), ("Chia sẻ", 720, 280, 26),
+            ("50.000", 30, 362, 72), ("đ", 380, 388, 40), ("Không tính vào chi tiêu", 84, 492, 28),
+            ("11:05 - 26/12/2026 - Mã giao dịch: #100000000001 >", 26, 558, 28),
+            ("Từ", 62, 668, 26), ("mo mo", 70, 730, 18), ("Nguyễn Văn A", 162, 722, 30),
+            ("“NGUYEN VAN A chuyen tien qua MoMo”", 162, 778, 28),
+            ("Tới", 62, 856, 27), ("NGUYEN VAN A", 162, 910, 30), ("\(bank) - 1900000000000", 162, 962, 28),
+            ("Lưu người nhận để tìm lại nhanh hơn", 80, 1080, 28), ("Lưu", 766, 1080, 28)
+        ]))
+        let time = calendar.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 11, minute: 5))
+        guard let time, receipt.reading == .payment(amount: 50_000, date: time, reference: "100000000001",
+                                                   receiver: "NGUYEN VAN A", bank: bank) else {
+            fatalError("screenCheck: receipt layout")
         }
         do {
             let key = EntryStore.stableID("receipt\n100000000001")
@@ -101,10 +142,12 @@ enum DemoScreen: String {
             Task { await Self.checkScreen(in: context) }
             return container
         }
-        if [.screenA, .screenB, .screenUnknown].contains(self) {
+        if [.screenA, .screenB, .screenUnknown, .screenCard].contains(self) {
             let card = CreditDraft(kind: .card, name: "Thẻ chi tiêu", amount: 2_300_000,
-                                   schedule: .monthly(dueDay: 25, statementDay: nil), remindersOn: false)
+                                   schedule: .monthly(dueDay: 25, statementDay: nil),
+                                   limit: self == .screenA ? 18_000_000 : nil, remindersOn: false)
             try CreditStore.save(card, editing: nil, in: context)
+            if self == .screenCard { return container }
             let reading: ScreenReading?
             switch self {
             case .screenA:

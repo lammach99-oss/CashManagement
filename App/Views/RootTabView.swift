@@ -266,7 +266,7 @@ struct RootTabView: View {
              .settings, .backup, .backupRestore, .lock, .walletHidden:
             return .wallet
         case .creditDebts, .creditLent, .creditForm, .creditDetail, .creditPay, .installment, .creditEmpty,
-             .creditHidden, .screenA, .screenB, .screenUnknown:
+             .creditHidden, .screenA, .screenB, .screenUnknown, .screenCard:
             return .credits
         case .report, .reportQuarter, .reportYear, .reportCategory,
              .budgets, .budgetForm,

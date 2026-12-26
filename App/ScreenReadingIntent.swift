@@ -1,6 +1,7 @@
 import AppIntents
 import CashCore
 import Foundation
+import Photos
 import UniformTypeIdentifiers
 import Vision
 
@@ -20,19 +21,64 @@ struct ScreenReadingIntent: AppIntent {
     }
 }
 
-enum ScreenCaptureError: LocalizedError {
-    case pending
+enum ScreenCaptureError: LocalizedError, Sendable {
+    case pending, noAccess, noRecent, unavailable, receipt, notices, unreadable
 
-    var errorDescription: String? { "Hãy kiểm tra ảnh trước rồi thử lại." }
+    var errorDescription: String? {
+        switch self {
+        case .pending: return "Hãy kiểm tra ảnh trước rồi thử lại."
+        case .noAccess: return "Không có quyền đọc ảnh mới nhất. Hãy chọn ảnh dư nợ."
+        case .noRecent: return "Không tìm thấy ảnh chụp trong 15 phút qua. Hãy chọn ảnh dư nợ."
+        case .unavailable: return "Không mở được ảnh. Hãy chọn ảnh khác."
+        case .receipt: return "Đây là biên lai. Thẻ chưa thay đổi. Hãy chọn ảnh dư nợ."
+        case .notices: return "Đây là danh sách thông báo. Thẻ chưa thay đổi. Hãy chọn ảnh dư nợ."
+        case .unreadable: return "Không đọc được dư nợ. Thẻ chưa thay đổi. Hãy chọn ảnh khác."
+        }
+    }
 }
 
 struct ScreenCapture: Sendable {
     let reading: ScreenReading?
+    var cardIssue: ScreenCaptureError?
 
     @MainActor static func requireAvailable() throws {
         if try BackupStore.shared.captureBlocked {
             throw BackupStore.shared.writeError ?? NoticeError.restorePending
         }
+    }
+
+    static func isRecent(_ date: Date, now: Date) -> Bool {
+        let age = now.timeIntervalSince(date)
+        return age >= 0 && age <= 15 * 60
+    }
+
+    static func latestScreenshot() async throws -> Self {
+        var access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        if access == .notDetermined {
+            access = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        }
+        guard access == .authorized || access == .limited else { throw ScreenCaptureError.noAccess }
+        try Task.checkCancellation()
+        let albums = PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .smartAlbumScreenshots,
+                                                              options: nil)
+        guard let album = albums.firstObject else { throw ScreenCaptureError.noRecent }
+        let options = PHFetchOptions()
+        options.fetchLimit = 1
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        guard let asset = PHAsset.fetchAssets(in: album, options: options).firstObject,
+              let date = asset.creationDate, isRecent(date, now: Date()) else {
+            throw ScreenCaptureError.noRecent
+        }
+        let request = PHImageRequestOptions()
+        request.isNetworkAccessAllowed = false
+        let data: Data? = await withCheckedContinuation { continuation in
+            _ = PHImageManager.default().requestImageDataAndOrientation(for: asset, options: request) { data, _, _, _ in
+                continuation.resume(returning: data)
+            }
+        }
+        guard let data else { throw ScreenCaptureError.unavailable }
+        try Task.checkCancellation()
+        return await recognize(data)
     }
 
     static func recognize(_ data: Data) async -> Self {
@@ -51,7 +97,18 @@ struct ScreenCapture: Sendable {
                     return ScreenReading.Line(text: text, box: CGRect(x: box.minX, y: 1 - box.maxY,
                                                                        width: box.width, height: box.height))
                 }
-                return Self(reading: ScreenReading.read(lines, calendar: LedgerFormat.calendar))
+                let titles = lines.filter { $0.box.midY < 0.3 }.map {
+                    $0.text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                var result = Self(reading: ScreenReading.read(lines, calendar: LedgerFormat.calendar))
+                let noticeTitles = ["thong bao", "trung tam thong bao", "notifications", "notification center"]
+                if titles.contains(where: noticeTitles.contains) {
+                    result.cardIssue = .notices
+                } else if titles.contains(where: { $0.hasPrefix("giao dich thanh cong") }) {
+                    result.cardIssue = .receipt
+                }
+                return result
             } catch {
                 return Self(reading: nil)
             }

@@ -1,4 +1,5 @@
 import CashCore
+import PhotosUI
 import SwiftData
 import SwiftUI
 
@@ -44,6 +45,105 @@ struct ScreenReadingSheet: View {
     }
 }
 
+struct CardScreenshotSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let creditID: PersistentIdentifier
+    @State private var photo: PhotosPickerItem?
+    @State private var issue: ScreenCaptureError?
+    @State private var failure: String?
+    @State private var reading: ScreenReading?
+
+    var body: some View {
+        let covered = AppLock.shared.isLocked || AppLock.shared.isCovered
+        ZStack {
+            if case .debt(let owed, let limit, let toPay, let due)? = reading {
+                DebtConfirmation(owed: owed, limit: limit, toPay: toPay, due: due, initialCreditID: creditID)
+            } else {
+                NavigationStack {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if let failure {
+                            Text(failure).padding(20)
+                        } else if let issue {
+                            ViewThatFits(in: .vertical) {
+                                explanation(issue).fixedSize(horizontal: false, vertical: true)
+                                ScrollView { explanation(issue) }
+                            }
+                            .padding(.horizontal, 20)
+                            PhotosPicker(selection: $photo, matching: .images) {
+                                Text("Chọn ảnh dư nợ")
+                            }
+                            .photosPickerStyle(.inline)
+                            .frame(minHeight: 160)
+                        } else {
+                            ProgressView("Đang đọc ảnh…")
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    }
+                    .background(LedgerColors.canvas)
+                    .navigationTitle("Cập nhật từ ảnh chụp")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Đóng") { dismiss() }
+                        }
+                    }
+                }
+            }
+        }
+        // Keep the picker and draft alive while the system prompt or the lock covers this window.
+        .opacity(covered ? 0 : 1)
+        .accessibilityHidden(covered)
+        .disabled(covered)
+        .task(id: photo) {
+            if reading == nil, failure == nil, issue == nil || photo != nil {
+                await read(photo)
+            }
+        }
+    }
+
+    private func explanation(_ issue: ScreenCaptureError) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(issue.localizedDescription).font(AppFont.body)
+            if issue == .noRecent {
+                Text("Trong ứng dụng cho vay, nhấn cùng lúc nút sườn và nút tăng âm lượng để chụp màn hình. Quay lại thẻ và nhấn “Cập nhật từ ảnh chụp”.")
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.secondaryText)
+            }
+        }
+    }
+
+    private func read(_ item: PhotosPickerItem?) async {
+        issue = nil
+        do {
+            try ScreenCapture.requireAvailable()
+            let capture: ScreenCapture
+            if let item {
+                guard let data = try? await item.loadTransferable(type: Data.self) else {
+                    throw ScreenCaptureError.unavailable
+                }
+                capture = await ScreenCapture.recognize(data)
+            } else {
+                capture = try await ScreenCapture.latestScreenshot()
+            }
+            try Task.checkCancellation()
+            try ScreenCapture.requireAvailable()
+            if let problem = capture.cardIssue { throw problem }
+            switch capture.reading {
+            case .debt: reading = capture.reading
+            case .payment: throw ScreenCaptureError.receipt
+            case nil: throw ScreenCaptureError.unreadable
+            }
+        } catch let error as ScreenCaptureError {
+            issue = error
+        } catch is CancellationError {
+            return
+        } catch {
+            failure = error.localizedDescription
+        }
+        photo = nil
+    }
+}
+
 private struct DebtConfirmation: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
@@ -52,6 +152,7 @@ private struct DebtConfirmation: View {
     let limit: Int64?
     let toPay: Int64?
     let due: Date?
+    var initialCreditID: PersistentIdentifier?
 
     private enum Field: Hashable { case name, amount, limit, bill }
     @FocusState private var focus: Field?
@@ -121,6 +222,13 @@ private struct DebtConfirmation: View {
                         money("Dư nợ mới", $amount, .amount)
                         Divider()
                         money("Hạn mức", $ceiling, .limit)
+                        if let saved = selected?.limit, let limit, saved != limit {
+                            let old = LedgerFormat.displayAmount(saved)
+                            let message = "Hạn mức trên ảnh khác hạn mức đã lưu (\(old)). Hãy kiểm tra lại thẻ."
+                            Text(message)
+                                .font(AppFont.strong)
+                                .accessibilityLabel(LedgerFormat.spoken(message))
+                        }
                         Divider()
                         money("Cần trả kỳ này", $bill, .bill)
                         if bill.isEmpty {
@@ -207,11 +315,15 @@ private struct DebtConfirmation: View {
         do {
             try ScreenCapture.requireAvailable()
             cards = try EntryStore.creditCards(in: context)
-            selection = cards.first?.id
-            if owed != nil, !BackupEnvironment.demo, let last = UserDefaults.standard.string(forKey: preference) {
-                if let match = try cards.first(where: { try CreditStore.find($0.id, in: context).reminderID == last }) {
-                    selection = match.id
-                }
+            if let initialCreditID {
+                guard cards.contains(where: { $0.id == initialCreditID }) else { throw CreditError.missing }
+                selection = initialCreditID
+            } else if owed != nil, !BackupEnvironment.demo,
+                      let last = UserDefaults.standard.string(forKey: preference),
+                      let match = try cards.first(where: { try CreditStore.find($0.id, in: context).reminderID == last }) {
+                selection = match.id
+            } else {
+                selection = cards.first?.id
             }
             fill()
             loaded = true
