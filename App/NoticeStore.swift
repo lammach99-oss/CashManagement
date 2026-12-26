@@ -31,7 +31,7 @@ private enum MoMoSenders {
         kSecAttrAccount as String: "confirmedSenders"
     ]
 
-    static func hash(_ phone: String) -> Data { Data(SHA256.hash(data: Data(phone.utf8))) }
+    nonisolated static func hash(_ phone: String) -> Data { Data(SHA256.hash(data: Data(phone.utf8))) }
 
     static func read() throws -> Set<Data> {
         guard !BackupEnvironment.demo else { return [] }
@@ -77,6 +77,11 @@ struct ScreenNotice: Identifiable, Equatable {
 @MainActor
 enum NoticeStore {
     private static var cached: ModelContainer?
+
+    static func senderLookup() -> (String) -> Bool {
+        let hashes = (try? MoMoSenders.read()) ?? []
+        return { !hashes.isEmpty && hashes.contains(MoMoSenders.hash($0)) }
+    }
 
     static func container() throws -> ModelContainer {
         if let cached {
@@ -187,11 +192,13 @@ enum NoticeStore {
             guard try context.fetchCount(deleted) == 0 else { return }
             let query = FetchDescriptor<StoredNotice>(predicate: #Predicate { $0.syncID == id })
             if let saved = try context.fetch(query).first {
-                try process(saved, in: context)
+                try? process(saved, in: context)
                 return
             }
         }
-        try insert(input, id: id ?? UUID().uuidString, in: context)
+        // Only a durable raw notice can leave the restore inbox. Parsing can retry on launch.
+        do { try insert(input, id: id ?? UUID().uuidString, in: context) }
+        catch NoticeError.resultSave where id != nil { return }
     }
 
     // Start with a clean context. The first save isolates the raw text from a later parse rollback.
@@ -225,7 +232,13 @@ enum NoticeStore {
                 let missing = row.missingTemplate || (row.templateVersion == nil && row.reviewReason == profile.noTemplateMessage)
                 return !row.processed || profile.shouldRetry(version: row.templateVersion, missingTemplate: missing)
             }
-            if !batch.isEmpty { try? parse(batch, in: context) }
+            guard !batch.isEmpty else { continue }
+            do { try parse(batch, in: context) }
+            catch {
+                for row in batch where !row.isDeleted && row.modelContext != nil {
+                    try? parse([row], in: context)
+                }
+            }
         }
     }
 
@@ -300,8 +313,10 @@ enum NoticeStore {
                               in context: ModelContext) throws {
         try AfterSave.begin(in: context, including: records.first)
         try AfterSave.attempt(in: context, failure: expected == nil ? NoticeError.resultSave : nil) {
+            if try context.fetchCount(FetchDescriptor<StoredAsset>()) == 0 {
+                for card in AssetStore.initialCards() { context.insert(card) }
+            }
             var parsed: [(StoredNotice, Money.Row)] = []
-            var senders = Set<String>()
             for record in records {
                 guard let input = record.input else { throw NoticeError.resultSave }
                 let profile = input.source.profile
@@ -316,7 +331,6 @@ enum NoticeStore {
                     }
                 case .parsed(let transaction):
                     let value = row(record, input: input, transaction: transaction)
-                    if input.source == .techcombank, let phone = transaction.momoSenderPhone { senders.insert(phone) }
                     parsed.append((record, value))
                     record.memo = transaction.description
                     record.missingTemplate = false
@@ -324,15 +338,7 @@ enum NoticeStore {
                 record.templateVersion = profile.templateVersion
             }
             if !parsed.isEmpty {
-                if parsed.contains(where: { $0.1.notice?.source == .momo }),
-                   try context.fetchCount(FetchDescriptor<StoredAsset>()) == 0 {
-                    for card in AssetStore.initialCards() { context.insert(card) }
-                }
-                if !senders.isEmpty {
-                    let known = try MoMoSenders.read()
-                    senders = senders.filter { known.contains(MoMoSenders.hash($0)) }
-                }
-                var session = try PostingSession(in: context, confirmedSenders: senders)
+                var session = try PostingSession(in: context)
                 let notices = parsed.map { $0.0 }
                 try session.propose(.notices(parsed.map { $0.1 }), including: notices)
                 if let expected {
@@ -376,7 +382,7 @@ enum NoticeStore {
         if let prior, prior != sender { try MoMoSenders.set(prior, confirmed: false) }
         session.apply(in: context)
         try AfterSave.commit(in: context)
-        if let sender { try MoMoSenders.set(sender, confirmed: true) }
+        if let sender { try? MoMoSenders.set(sender, confirmed: true) }
     }
 
     static func delete(_ record: StoredNotice, in context: ModelContext) throws {

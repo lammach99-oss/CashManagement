@@ -64,8 +64,8 @@ public struct Transaction {
     public let balance: Int64?
     public let accountLast4: String?
     public let description: String
-    enum WalletEvent {
-        case bankTopUp, momoTopUp, sentToBank
+    enum WalletEvent: Equatable {
+        case bankTopUp, momoTopUp, sentToBank(String?)
     }
     let walletEvent: WalletEvent?
 
@@ -161,7 +161,7 @@ public enum BankParser {
         func payment(_ direction: Direction, _ digits: Substring, _ memo: String,
                      _ event: Transaction.WalletEvent? = nil) -> ParseResult {
             guard let amount = grouped(digits, separator: "."), amount > 0 else { return .needsReview(.noTemplate) }
-            let safeMemo = memo.replacing(#/[0-9](?:[\s./\p{Pd}−]*[0-9]){8,}/#) { match in
+            let safeMemo = memo.replacing(#/[0-9](?:[\s./\p{Pd}−()+]*[0-9]){8,}/#) { match in
                 "••••" + String(match.output.filter(\.isNumber).suffix(4))
             }
             return .parsed(Transaction(direction: direction, amount: amount, balance: nil,
@@ -170,13 +170,14 @@ public enum BankParser {
 
         if title == "Chuyển tiền thành công",
            let transfer = body.wholeMatch(of:
-               #/Bạn đã chuyển thành công số tiền ([0-9.]+) ?(?:đ|₫|VND) đến ([\p{L}0-9 &.,/'-]+) ?\(([\p{L}0-9 &.,/'-]+)\) ?, ?số tài khoản (?:\*{3} ?[0-9]{4}|[0-9]{4,}) ?\./#) {
+               #/Bạn đã chuyển thành công số tiền ([0-9.]+) ?(?:đ|₫|VND) đến ([\p{L}0-9 &.,/'-]+) ?\(([\p{L}0-9 &.,/'-]+)\) ?, ?số tài khoản (\*{3} ?[0-9]{4}|[0-9]{4,}) ?\./#) {
             let receiver = transfer.2.trimmingCharacters(in: .whitespaces)
             let bank = transfer.3.trimmingCharacters(in: .whitespaces)
             guard !receiver.isEmpty, !bank.isEmpty,
                   ![receiver, bank].contains(where: { $0.firstMatch(of: #/[0-9] ?(?:đ|VND)\b/#) != nil })
             else { return .needsReview(.noTemplate) }
-            return payment(.outgoing, transfer.1, receiver, bank == "Techcombank" ? .sentToBank : nil)
+            let destination = String(transfer.4.suffix(4))
+            return payment(.outgoing, transfer.1, receiver, bank == "Techcombank" ? .sentToBank(destination) : nil)
         }
         if title == "Nạp tiền thành công",
            let deposit = body.wholeMatch(of:

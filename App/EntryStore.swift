@@ -71,7 +71,7 @@ struct PostingSession {
     private(set) var result: Money
 
     init(in context: ModelContext, including record: StoredNotice? = nil, previewing draft: EntryDraft? = nil,
-         removedCredits: [String: Money.Link] = [:], confirmedSenders: Set<String> = []) throws {
+         removedCredits: [String: Money.Link] = [:]) throws {
         let cards = try context.fetch(FetchDescriptor<StoredAsset>())
         let loans = try context.fetch(FetchDescriptor<StoredCredit>())
         assets = Dictionary(uniqueKeysWithValues: cards.map { ($0.persistentModelID, $0) })
@@ -117,7 +117,7 @@ struct PostingSession {
         }
         original = Money(rows: rows, cards: cards.map(\.postingCard),
                          creditBalances: credits.mapValues { (typed: $0.typed, date: $0.typedAt) },
-                         confirmedSenders: confirmedSenders)
+                         confirmedSender: NoticeStore.senderLookup())
         result = original
         if let record { records[record.persistentModelID] = record }
     }
