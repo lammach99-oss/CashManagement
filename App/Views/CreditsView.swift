@@ -200,7 +200,7 @@ struct CreditsView: View {
             .refreshableWithSync()
             .background(LedgerColors.canvas.ignoresSafeArea())
             .navigationTitle("Tín dụng")
-            .navigationBarTitleDisplayMode(.large)
+            .largeTitleOnPhone()
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {

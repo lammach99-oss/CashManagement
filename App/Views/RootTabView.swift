@@ -330,6 +330,19 @@ private struct ReadableColumnModifier: ViewModifier {
     }
 }
 
+/// A large title sits at the screen edge, away from the centred column of a wide window.
+private struct LargeTitleOnPhone: ViewModifier {
+    @Environment(\.horizontalSizeClass) private var widthClass
+
+    func body(content: Content) -> some View {
+        content.navigationBarTitleDisplayMode(widthClass == .regular ? .inline : .large)
+    }
+}
+
+extension View {
+    func largeTitleOnPhone() -> some View { modifier(LargeTitleOnPhone()) }
+}
+
 private struct BottomBarClearance: ViewModifier {
     @Environment(\.bottomBarRoom) private var room
 

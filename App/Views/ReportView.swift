@@ -212,7 +212,7 @@ struct ReportView: View {
             }
             .background(LedgerColors.canvas.ignoresSafeArea())
             .navigationTitle("Báo cáo")
-            .navigationBarTitleDisplayMode(.large)
+            .largeTitleOnPhone()
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     reportMenuButton

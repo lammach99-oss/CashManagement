@@ -103,7 +103,7 @@ struct WalletView: View {
             walletContent
                 .background(LedgerColors.canvas.ignoresSafeArea())
                 .navigationTitle("Tài sản")
-                .navigationBarTitleDisplayMode(.large)
+                .largeTitleOnPhone()
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         if isCardOpen {
