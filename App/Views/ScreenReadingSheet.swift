@@ -38,11 +38,10 @@ struct ScreenReadingSheet: View {
                         Label("Không đọc được ảnh", systemImage: "text.viewfinder")
                     } description: {
                         Text("Không xác định được giao dịch hoặc dư nợ. Bạn có thể nhập tay.")
+                            .foregroundStyle(LedgerColors.secondaryText)
                     } actions: {
-                        Button("Nhập giao dịch") { manualEntry = true }
-                            .frame(minHeight: 44)
-                        Button("Nhập dư nợ") { manualCredit = true }
-                            .frame(minHeight: 44)
+                        Button { manualEntry = true } label: { Text("Nhập giao dịch").tapArea() }
+                        Button { manualCredit = true } label: { Text("Nhập dư nợ").tapArea() }
                     }
                     .background(LedgerColors.canvas)
                     .toolbar {
@@ -54,6 +53,10 @@ struct ScreenReadingSheet: View {
             }
         }
     }
+}
+
+private extension Text {
+    func tapArea() -> some View { frame(minHeight: 44).contentShape(Rectangle()) }
 }
 
 struct CardScreenshotSheet: View {
@@ -258,7 +261,7 @@ private struct DebtConfirmation: View {
                                 .foregroundStyle(LedgerColors.secondaryText)
                         }
                         if let chooseAnother {
-                            Button("Chọn ảnh khác", action: chooseAnother).frame(minHeight: 44)
+                            Button(action: chooseAnother) { Text("Chọn ảnh khác").tapArea() }
                         }
                         let stacked = size.isAccessibilitySize
                         let row = stacked ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
@@ -314,13 +317,16 @@ private struct DebtConfirmation: View {
                                 .foregroundStyle(LedgerColors.secondaryText)
                         }
                         Divider()
-                        DatePicker("Ngày đến hạn", selection: Binding(get: { date }, set: {
-                            date = $0
-                            editedDate = true
-                        }), displayedComponents: .date)
-                            .disabled(!selection.canSave)
-                            .font(AppFont.rowTitle)
-                            .frame(minHeight: 44)
+                        row {
+                            Text("Ngày đến hạn").font(AppFont.rowTitle).accessibilityHidden(true)
+                            if !stacked { Spacer() }
+                            DatePicker("Ngày đến hạn", selection: Binding(get: { date }, set: {
+                                date = $0
+                                editedDate = true
+                            }), displayedComponents: .date)
+                                .labelsHidden()
+                        }
+                        .frame(minHeight: 44)
                         if let selected, selected.schedule != schedule {
                             Text("Lịch cũ: \(CreditFormat.scheduleSummary(selected.schedule, calendar: calendar))")
                                 .font(AppFont.label)
@@ -380,7 +386,6 @@ private struct DebtConfirmation: View {
         return layout {
             Text(title).font(AppFont.rowTitle).fixedSize(horizontal: !stacked, vertical: true)
             TextField("Nhập số tiền", text: displayed)
-                .disabled(!selection.canSave)
                 .focused($focus, equals: field)
                 .keyboardType(.numberPad)
                 .multilineTextAlignment(stacked ? .leading : .trailing)

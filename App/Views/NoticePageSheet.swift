@@ -22,10 +22,13 @@ struct NoticePageSheet: View {
                 if notices.isEmpty {
                     Text("Không đọc được giao dịch nào. Hãy chọn ảnh có đủ thời gian và nội dung thông báo.")
                         .font(AppFont.body)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(LedgerColors.canvas)
                 } else {
                     Text("Đã chọn \(count) giao dịch")
                         .font(AppFont.sectionHeading)
                         .listRowSeparator(.hidden)
+                        .listRowBackground(LedgerColors.canvas)
                     ForEach(page) { item in
                         if item.selectable {
                             Button {
@@ -40,10 +43,14 @@ struct NoticePageSheet: View {
                         }
                     }
                     .listRowSeparatorTint(LedgerColors.separator)
+                    .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                    .listRowBackground(LedgerColors.canvas)
                     if hasBankRows {
                         Text("Thông báo đã tính theo Techcombank sẽ được lưu cùng lúc, không cộng hoặc trừ tiền lần nữa.")
                             .font(AppFont.label)
                             .foregroundStyle(LedgerColors.secondaryText)
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(LedgerColors.canvas)
                     }
                 }
             }
@@ -53,12 +60,18 @@ struct NoticePageSheet: View {
             .readableColumn()
             .safeAreaInset(edge: .bottom) {
                 if !page.isEmpty {
-                    Button(count == 0 && hasBankRows ? "Lưu thông báo" : "Thêm \(count) giao dịch") {
-                        save()
+                    Button { save() } label: {
+                        Text(count == 0 && hasBankRows ? "Lưu thông báo" : "Thêm \(count) giao dịch")
+                            .font(AppFont.strong)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
-                    .font(AppFont.strong)
-                    .frame(minHeight: 44)
                     .disabled(selected.isEmpty && !hasBankRows)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 8)
+                    // Rows scroll under the bar.
+                    .background(LedgerColors.canvas)
+                    .overlay(alignment: .top) { LedgerColors.separator.frame(height: 0.5) }
                 }
             }
             .navigationTitle("Thông báo MoMo")
@@ -82,11 +95,11 @@ struct NoticePageSheet: View {
     }
 
     private func row(_ item: ScreenNotice) -> some View {
-        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
         let date = item.notice.date.map { LedgerFormat.detailDateTime($0, calendar: LedgerFormat.calendar) }
         return HStack(alignment: .top, spacing: 12) {
-            Image(systemName: selected.contains(item.id) ? "checkmark.circle" : "circle")
-                .foregroundStyle(item.selectable ? Color.primary : LedgerColors.secondaryText)
+            Image(systemName: icon(item))
+                .frame(width: 22)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
                 layout {
@@ -98,10 +111,11 @@ struct NoticePageSheet: View {
                         let value = LedgerFormat.signedAmount(amount, direction: direction, masked: false)
                         let label = direction == .incoming ? "Tiền vào" : "Tiền ra"
                         Text(value).font(AppFont.strong).monospacedDigit()
+                            .fixedSize(horizontal: !size.isAccessibilitySize, vertical: false)
                             .accessibilityLabel("\(label), \(LedgerFormat.spoken(value))")
                     }
                 }
-                Text(date ?? "Không rõ ngày chụp").font(AppFont.label).foregroundStyle(LedgerColors.secondaryText)
+                Text(date ?? "Không rõ thời gian").font(AppFont.label).foregroundStyle(LedgerColors.secondaryText)
                 if item.held { Text("Đã tính theo Techcombank").font(AppFont.labelStrong) }
                 switch item.state {
                 case .existing: Text("Đã có").font(AppFont.labelStrong)
@@ -111,9 +125,20 @@ struct NoticePageSheet: View {
                 }
             }
         }
+        .foregroundStyle(item.selectable ? Color.primary : LedgerColors.secondaryText)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+
+    /// Only a row that can be tapped shows a circle to tick.
+    private func icon(_ item: ScreenNotice) -> String {
+        switch item.state {
+        case .add, .possible: return selected.contains(item.id) ? "checkmark.circle" : "circle"
+        case .existing: return "checkmark"
+        case .bank: return "arrow.left.arrow.right"
+        case .unreadable: return "exclamationmark.circle"
+        }
     }
 
     private func load() {

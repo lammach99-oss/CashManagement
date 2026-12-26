@@ -110,10 +110,10 @@ light)
     ;;
 variants)
     xcrun simctl ui "$udid" appearance dark
-    for screen in budgets netWorth waiting missingNotice move wallet entry walletEmpty cardOpen goldEntry goldHistory list detail report sheetOn quickEntry quickCalc reportCategory goldTrades creditDebts creditDetail installment settings syncOn syncJoin lock walletHidden; do capture "$screen" dark; done
+    for screen in budgets netWorth waiting missingNotice move wallet entry walletEmpty cardOpen goldEntry goldHistory list detail report sheetOn quickEntry quickCalc reportCategory goldTrades creditDebts creditDetail installment settings syncOn syncJoin lock walletHidden screenA screenNotices; do capture "$screen" dark; done
     xcrun simctl ui "$udid" appearance light
     xcrun simctl ui "$udid" content_size accessibility-large
-    for screen in budgets netWorth waiting recurringForm missingNotice move wallet entry cardOpen goldHistory list detail report quickEntry quickCalc goldTradeForm creditDebts creditForm screenA installment settings backup syncOn syncJoin; do capture "$screen" light-accessibility-large; done
+    for screen in budgets netWorth waiting recurringForm missingNotice move wallet entry cardOpen goldHistory list detail report quickEntry quickCalc goldTradeForm creditDebts creditForm screenA screenNotices installment settings backup syncOn syncJoin; do capture "$screen" light-accessibility-large; done
     ;;
 ipad)
     prefix="ipad-"
