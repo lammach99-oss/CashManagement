@@ -1,19 +1,62 @@
 import CashCore
+import CryptoKit
 import Foundation
+import Security
 import SwiftData
 
 enum NoticeError: LocalizedError {
-    case openStore, rawSave, resultSave, deletion, restorePending, restoring
+    case openStore, rawSave, resultSave, deletion, restorePending, restoring, sender
 
     var errorDescription: String? {
         switch self {
         case .openStore: return "Không mở được kho dữ liệu trên iPhone. Hãy mở khóa máy rồi thử lại."
         case .rawSave: return "Không lưu được thông báo gốc. Hãy kiểm tra dung lượng rồi chạy lại tác vụ."
         case .resultSave: return "Đã lưu thông báo gốc. Hãy mở chi tiết trong ứng dụng và chọn Phân tích lại."
+        case .sender: return "Không cập nhật được thông tin ví MoMo trên máy này. Hãy mở khóa máy rồi thử lại."
         case .deletion: return "Không xóa được thông báo. Hãy thử lại."
         case .restoring: return "Đang khôi phục dữ liệu. Hãy đợi khôi phục xong rồi thử lại."
         case .restorePending: return "Hãy đóng hẳn và mở lại ứng dụng để khôi phục dữ liệu rồi chạy lại tác vụ."
         }
+    }
+}
+
+@MainActor
+private enum MoMoSenders {
+    private static let query: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: "CashManagement.MoMo",
+        kSecAttrAccount as String: "confirmedSenders"
+    ]
+
+    static func hash(_ phone: String) -> Data { Data(SHA256.hash(data: Data(phone.utf8))) }
+
+    static func read() throws -> Set<Data> {
+        guard !BackupEnvironment.demo else { return [] }
+        var search = query
+        search[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(search as CFDictionary, &result)
+        if status == errSecItemNotFound { return [] }
+        guard status == errSecSuccess, let data = result as? Data,
+              let hashes = try? JSONDecoder().decode(Set<Data>.self, from: data) else { throw NoticeError.sender }
+        return hashes
+    }
+
+    static func set(_ phone: String, confirmed: Bool) throws {
+        guard !BackupEnvironment.demo else { return }
+        var hashes = try read()
+        let digest = hash(phone)
+        guard hashes.contains(digest) != confirmed else { return }
+        if confirmed { hashes.insert(digest) } else { hashes.remove(digest) }
+        let values: [String: Any] = [
+            kSecValueData as String: try JSONEncoder().encode(hashes),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        var status = SecItemUpdate(query as CFDictionary, values as CFDictionary)
+        if status == errSecItemNotFound {
+            status = SecItemAdd(query.merging(values) { _, new in new } as CFDictionary, nil)
+        }
+        guard status == errSecSuccess else { throw NoticeError.sender }
     }
 }
 
@@ -160,54 +203,69 @@ enum NoticeStore {
             !$0.isManual && (!$0.processed || $0.reviewReason != nil)
         })
         guard let rows = try? context.fetch(query) else { return }
-        for row in rows {
+        for start in stride(from: 0, to: rows.count, by: 100) {
             await Task.yield()
-            guard !row.isDeleted, row.modelContext != nil, !row.isManual,
-                  let profile = BankSource(rawValue: row.source)?.profile else { continue }
-            if !row.processed {
-                try? process(row, in: context)
-                continue
+            let batch = rows[start..<min(start + 100, rows.count)].filter { row in
+                guard !row.isDeleted, row.modelContext != nil, !row.isManual,
+                      let profile = BankSource(rawValue: row.source)?.profile else { return false }
+                let missing = row.missingTemplate || (row.templateVersion == nil && row.reviewReason == profile.noTemplateMessage)
+                return !row.processed || profile.shouldRetry(version: row.templateVersion, missingTemplate: missing)
             }
-            let missing = row.missingTemplate || (row.templateVersion == nil && row.reviewReason == profile.noTemplateMessage)
-            if profile.shouldRetry(version: row.templateVersion, missingTemplate: missing) {
-                try? parse(row, in: context)
-            }
+            if !batch.isEmpty { try? parse(batch, in: context) }
         }
     }
 
     static func process(_ record: StoredNotice, in context: ModelContext) throws {
         guard !record.processed, !record.isManual else { return }
-        try parse(record, in: context)
+        try parse([record], in: context)
     }
 
-    private static func parse(_ record: StoredNotice, in context: ModelContext) throws {
-        try AfterSave.begin(in: context, including: record)
+    private static func parse(_ records: [StoredNotice], in context: ModelContext) throws {
+        try AfterSave.begin(in: context, including: records.first)
         try AfterSave.attempt(in: context, failure: NoticeError.resultSave) {
-            guard let input = record.input else { throw NoticeError.resultSave }
-            let profile = input.source.profile
-            switch BankParser.parse(input) {
-            case .needsReview(let reason):
-                record.processed = true
-                record.missingTemplate = reason == .noTemplate
-                switch reason {
-                case .noTemplate: record.reviewReason = profile.noTemplateMessage
-                case .invalidTitle: record.reviewReason = "Tiêu đề không khớp mẫu số tiền có dấu của \(profile.name)."
+            var parsed: [(StoredNotice, Money.Row)] = []
+            var senders = Set<String>()
+            for record in records {
+                guard let input = record.input else { throw NoticeError.resultSave }
+                let profile = input.source.profile
+                switch BankParser.parse(input) {
+                case .needsReview(let reason):
+                    record.processed = true
+                    record.missingTemplate = reason == .noTemplate
+                    switch reason {
+                    case .noTemplate: record.reviewReason = profile.noTemplateMessage
+                    case .invalidTitle: record.reviewReason = "Tiêu đề không khớp mẫu số tiền có dấu của \(profile.name)."
+                    }
+                case .parsed(let transaction):
+                    var value = Money.Row(id: record.persistentModelID, date: record.receivedAt,
+                                          amount: transaction.amount, direction: transaction.direction)
+                    value.syncID = record.syncID
+                    value.notice = input
+                    value.arrivedAt = record.arrivedAt
+                    value.balance = transaction.balance
+                    value.account = transaction.accountLast4
+                    if input.source == .techcombank, let phone = transaction.momoSenderPhone { senders.insert(phone) }
+                    parsed.append((record, value))
+                    record.memo = transaction.description
+                    record.missingTemplate = false
                 }
-            case .parsed(let transaction):
-                if !profile.carriesBalance { _ = try AssetStore.load(in: context) }
-                var value = Money.Row(id: record.persistentModelID, date: record.receivedAt,
-                                      amount: transaction.amount, direction: transaction.direction)
-                value.syncID = record.syncID
-                value.notice = input
-                value.arrivedAt = record.arrivedAt
-                value.balance = transaction.balance
-                value.account = transaction.accountLast4
-                try PostingSession.stage(.notice(value), in: context, including: record)
-                record.memo = transaction.description
-                record.missingTemplate = false
-                try CategoryRuleStore.apply(to: record, in: context)
+                record.templateVersion = profile.templateVersion
             }
-            record.templateVersion = profile.templateVersion
+            if !parsed.isEmpty {
+                if parsed.contains(where: { $0.1.notice?.source == .momo }),
+                   try context.fetchCount(FetchDescriptor<StoredAsset>()) == 0 {
+                    for card in AssetStore.initialCards() { context.insert(card) }
+                }
+                if !senders.isEmpty {
+                    let known = try MoMoSenders.read()
+                    senders = senders.filter { known.contains(MoMoSenders.hash($0)) }
+                }
+                var session = try PostingSession(in: context, confirmedSenders: senders)
+                let notices = parsed.map { $0.0 }
+                try session.propose(.notices(parsed.map { $0.1 }), including: notices)
+                session.apply(in: context)
+                try CategoryRuleStore.apply(to: notices, in: context)
+            }
             try AfterSave.commit(in: context)
         }
     }
@@ -219,15 +277,24 @@ enum NoticeStore {
     static func markMove(_ id: PersistentIdentifier, otherCard: PersistentIdentifier?,
                          in context: ModelContext) throws {
         let change = otherCard.map { Money.Change.mark(id, other: $0) } ?? .unmark(id)
-        try AfterSave.begin(in: context)
-        try PostingSession.stage(change, in: context)
-        try AfterSave.commit(in: context)
+        try saveMove(change, id: id, in: context)
     }
 
     static func joinMove(_ id: PersistentIdentifier, with peer: PersistentIdentifier, in context: ModelContext) throws {
+        try saveMove(.join(id, peer), id: id, in: context)
+    }
+
+    private static func saveMove(_ change: Money.Change, id: PersistentIdentifier, in context: ModelContext) throws {
         try AfterSave.begin(in: context)
-        try PostingSession.stage(.join(id, peer), in: context)
+        var session = try PostingSession(in: context)
+        let prior = session.result.momoSender(for: id)
+        try session.propose(change)
+        let sender = session.result.momoSender(for: id)
+        // Fail closed across the two stores. Forget before undo, remember only after a successful save.
+        if let prior, prior != sender { try MoMoSenders.set(prior, confirmed: false) }
+        session.apply(in: context)
         try AfterSave.commit(in: context)
+        if let sender { try MoMoSenders.set(sender, confirmed: true) }
     }
 
     static func delete(_ record: StoredNotice, in context: ModelContext) throws {

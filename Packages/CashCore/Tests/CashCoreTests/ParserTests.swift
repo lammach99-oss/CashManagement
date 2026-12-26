@@ -146,7 +146,7 @@ final class ParserTests: XCTestCase {
     }
 
     func testMoMoUsesOnlyThePaymentFieldAndRequiresTheSameShop() {
-        for shop in ["QUAN AN B", "Nạp tiền thất bại 22.000 ₫", "Hoàn tiền với số tiền 1.000đ"] {
+        for shop in ["QUAN AN B", "Nạp tiền 22.000 ₫", "Quán với số tiền 1.000đ"] {
             let title = "Thanh toán \(shop) thành công"
             guard case let .parsed(tx) = parse(title, paymentBody("93.000đ", shop: shop), source: .momo)
             else { return XCTFail() }
@@ -167,16 +167,51 @@ final class ParserTests: XCTestCase {
             else { return XCTFail() }
             XCTAssertEqual(tx.direction, .incoming)
             XCTAssertEqual(tx.amount, 20_000)
-            XCTAssertEqual(tx.description, "\(sender): \(message)")
+            XCTAssertEqual(tx.description, "\(sender): " + message.replacingOccurrences(of: " FT00000000000000", with: ""))
         }
     }
 
-    func testMoMoMessageKeepsReferenceButHidesAccount() {
+    func testMoMoMessageHidesReferenceAndAccount() {
         let body = "Số tiền 20.000 ₫, kèm lời nhắn: \"TK 000000001234 FT00000000000000\"."
         guard case let .parsed(tx) = parse("Nhận tiền chuyển khoản từ VND-TGTT-A", body, source: .momo)
         else { return XCTFail() }
         XCTAssertFalse(tx.description.contains("000000001234"))
-        XCTAssertTrue(tx.description.hasSuffix("FT00000000000000"))
+        XCTAssertFalse(tx.description.contains("FT"))
+    }
+
+    func testFailureSuffixIsNotASender() {
+        for status in ["thất bại", "không thành công", "đang xử lý", "BỊ TỪ CHỐI", "hoàn tiền"] {
+            let body = "Số tiền 50.000 ₫, kèm lời nhắn: \"X\"."
+            let title = "Nhận tiền chuyển khoản từ VND-TGTT-X \(status)"
+            guard case .needsReview = parse(title, body, source: .momo),
+                  case .needsReview = parse("Thanh toán X \(status) thành công",
+                                            paymentBody("50.000đ", shop: "X " + status), source: .momo),
+                  case .needsReview = parse("Chuyển tiền thành công",
+                      "Bạn đã chuyển thành công số tiền 50.000đ đến X \(status) (MB Bank), số tài khoản ***1111.",
+                      source: .momo) else { return XCTFail() }
+        }
+    }
+
+    func testMerchantMemoDoesNotRetainLongNumbers() {
+        let digits = String(repeating: "0", count: 12)
+        let shop = "X \(digits)"
+        guard case let .parsed(tx) = parse("Thanh toán \(shop) thành công",
+                                           paymentBody("50.000đ", shop: shop), source: .momo) else { return XCTFail() }
+        XCTAssertEqual(tx.description, "X ••••0000")
+    }
+
+    func testSplitDigitsDoNotReachSheetMemo() throws {
+        for digits in ["0000/0000/0000", "0000.0000.0000", "0000-0000-0000"] {
+            let body = "Số tiền 50.000 ₫, kèm lời nhắn: \"Liên hệ \(digits) FT00000000000000\"."
+            guard case let .parsed(tx) = parse("Nhận tiền chuyển khoản từ VND-TGTT-X", body, source: .momo)
+            else { return XCTFail() }
+            XCTAssertEqual(tx.description, "VND-TGTT-X: Liên hệ ••••0000")
+            let item = LedgerItem(id: "m", date: Date(), direction: tx.direction, amount: tx.amount,
+                                  needsReview: false, possibleDuplicate: false)
+            let payload = SheetNotice(id: "m", bank: "MoMo", item: item, memo: tx.description)
+            let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(payload)) as? [String: Any])
+            XCTAssertEqual(fields["memo"] as? String, tx.description)
+        }
     }
 
     func testMoMoRejectsInvalidAmountsAndIncompleteOrConflictingNotices() {

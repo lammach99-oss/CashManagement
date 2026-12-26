@@ -37,15 +37,22 @@ enum DuplicateRule {
         let countedByUser: Bool
         let legacyRepeat: Bool
         let creditID: String?
-        let hasTransfer: Bool
+        var hasTransfer: Bool
         let matchesEntry: Bool
-        let isMove: Bool
+        var isMove: Bool
+        var moveUndone: Bool
+        let event: Transaction.WalletEvent?
+        let protected: Bool
         var hasLink: Bool { creditID != nil || hasTransfer || isMove }
 
         init(_ notice: BankNotice, balance: Int64?, group: String?,
              arrivedAt: Date? = nil, countedByUser: Bool = false, legacyRepeat: Bool = false,
              creditID: String? = nil, hasTransfer: Bool = false, matchesEntry: Bool = false,
-             isMove: Bool = false, key: String? = nil) {
+             isMove: Bool = false, key: String? = nil, event: Transaction.WalletEvent? = nil,
+             protected: Bool = false, moveUndone: Bool = false) {
+            self.moveUndone = moveUndone
+            self.event = event
+            self.protected = protected
             self.key = key ?? String(describing: notice.receivedAt.timeIntervalSince1970)
             self.notice = notice
             self.balance = balance
@@ -68,6 +75,7 @@ enum DuplicateRule {
         var matchesEntry: Bool { matchedEntry != nil }
         var coveredEntry: Int?
         fileprivate var promoted = false
+        var moveUndone = false
 
         func inheritsLink(hasOwn: Bool) -> Bool { promoted && !hasOwn }
 
@@ -107,13 +115,24 @@ enum DuplicateRule {
 
     /// One amount and direction. Deleted and user-counted rows link repeats but never match entries.
     static func recount(_ banks: [Bank], entries: [Manual], direction: Direction = .outgoing,
-                        deleting: Int? = nil) -> [Decision] {
+                        cashDebits: [Date] = [], deleting: Int? = nil) -> [Decision] {
+        var banks = banks
         var result = banks.map { Decision(group: "", receivedAt: $0.notice.receivedAt, isRepeat: false) }
         var originals = [Int]()
         var priorMatches = [Int: (index: Int, fallback: Decision)]()
         for members in chains(banks) {
             let group = members.compactMap { banks[$0].group }.first ?? banks[members[0]].key
             guard let first = members.map({ banks[$0].notice.receivedAt }).min() else { continue }
+            // A copy may already have been marked on another device before the undo arrived.
+            if members.contains(where: { banks[$0].moveUndone }) {
+                for i in members {
+                    banks[i].moveUndone = true
+                    if banks[i].isMove {
+                        banks[i].isMove = false
+                        banks[i].hasTransfer = false
+                    }
+                }
+            }
             // Explicit links win. A previous manual match only matters if it survives this recount.
             let eligible = members.filter { !banks[$0].countedByUser }
             func owner(excluding removed: Int?) -> Int? {
@@ -151,10 +170,26 @@ enum DuplicateRule {
             guard let deleting, banks[deleting].isMove else { return false }
             return result[i].inheritsLink(hasOwn: banks[i].creditID != nil || banks[i].hasTransfer)
         }
+        var debit = 0
+        for i in originals where !isMove(i) {
+            let bank = banks[i]
+            if bank.event == .momoTopUp {
+                // A top-up belongs to the bank even when its notice is missing or hours late.
+                result[i].isRepeat = true
+            } else if bank.event == .sentToBank, !bank.protected, !bank.hasLink {
+                let date = result[i].receivedAt
+                while debit < cashDebits.count && date.timeIntervalSince(cashDebits[debit]) > window { debit += 1 }
+                if debit < cashDebits.count && cashDebits[debit].timeIntervalSince(date) <= window {
+                    result[i].isRepeat = true
+                    debit += 1
+                }
+            }
+        }
         var paired = Set<Int>()
         // Only a debit can fund a payment. Equal credits can belong to different wallets.
         for i in originals where direction == .outgoing {
-            guard !isMove(i), let source = banks[i].notice.source.profile.mayRepeat,
+            guard !result[i].isRepeat, !banks[i].protected, !banks[i].hasLink, !isMove(i),
+                  let source = banks[i].notice.source.profile.mayRepeat,
                   let other = originals.first(where: { j in
                       !paired.contains(j) && !isMove(j) && banks[j].notice.source == source &&
                       abs(result[j].receivedAt.timeIntervalSince(result[i].receivedAt)) <= window
@@ -189,6 +224,7 @@ enum DuplicateRule {
                 break
             }
         }
+        for i in banks.indices where banks[i].moveUndone { result[i].moveUndone = true }
         return result
     }
 }

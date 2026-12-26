@@ -363,11 +363,15 @@ private struct DetailAttentionSection: View {
             }
 
             if snapshot.possibleDuplicate {
+                let fromMoMo = !snapshot.isManual && !snapshot.matchesEntry && snapshot.sourceName == BankSource.momo.profile.name
+                let topUp = fromMoMo && snapshot.direction == .incoming
                 AttentionMessageRow(
                     symbol: "doc.on.doc",
                     color: LedgerColors.secondaryText,
-                    title: "Có thể trùng",
-                    detail: "Giống một giao dịch khác nên chưa được tính vào tổng. Nếu đây là giao dịch riêng, chọn Tính giao dịch này; nếu trùng, bạn có thể xóa."
+                    title: topUp ? "Nạp tiền từ Techcombank" : (fromMoMo ? "Đã tính theo thông báo Techcombank" : "Có thể trùng"),
+                    detail: topUp
+                        ? "Ứng dụng chỉ tính khoản nạp theo thông báo Techcombank. Nếu thiếu thông báo đó, bạn có thể chọn Tính giao dịch này."
+                        : "Nếu đây là giao dịch riêng, chọn Tính giao dịch này để tính vào tổng."
                 )
                 .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
                 .listRowSeparatorTint(LedgerColors.separator)

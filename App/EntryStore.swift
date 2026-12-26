@@ -69,7 +69,7 @@ struct PostingSession {
     private(set) var result: Money
 
     init(in context: ModelContext, including record: StoredNotice? = nil, previewing draft: EntryDraft? = nil,
-         removedCredits: [String: Money.Link] = [:]) throws {
+         removedCredits: [String: Money.Link] = [:], confirmedSenders: Set<String> = []) throws {
         let cards = try context.fetch(FetchDescriptor<StoredAsset>())
         let loans = try context.fetch(FetchDescriptor<StoredCredit>())
         assets = Dictionary(uniqueKeysWithValues: cards.map { ($0.persistentModelID, $0) })
@@ -114,7 +114,8 @@ struct PostingSession {
             }
         }
         original = Money(rows: rows, cards: cards.map(\.postingCard),
-                         creditBalances: credits.mapValues { (typed: $0.typed, date: $0.typedAt) })
+                         creditBalances: credits.mapValues { (typed: $0.typed, date: $0.typedAt) },
+                         confirmedSenders: confirmedSenders)
         result = original
         if let record { records[record.persistentModelID] = record }
     }
@@ -134,7 +135,8 @@ struct PostingSession {
         }
     }
 
-    mutating func propose(_ change: Money.Change) throws {
+    mutating func propose(_ change: Money.Change, including notices: [StoredNotice] = []) throws {
+        for record in notices { records[record.persistentModelID] = record }
         do {
             try result.apply(change, now: Date())
         } catch Money.Failure.invalidMove { throw CreditError.move }
@@ -358,9 +360,18 @@ enum EntryStore {
         let direction = row.direction.flatMap(Direction.init(rawValue:))
         let value = try resolveCategory(categoryID, direction: direction, in: context)
         try AfterSave.begin(in: context)
-        row.categoryID = value?.id
-        row.categoryName = value?.name
-        try AfterSave.commit(in: context)
+        try AfterSave.attempt(in: context) {
+            if var posting = row.postingRow, posting.categoryFromRule {
+                posting.categoryFromRule = false
+                row.repeatGroup = posting.group
+            }
+            row.categoryID = value?.id
+            row.categoryName = value?.name
+            if !row.isManual, row.source == BankSource.momo.rawValue, direction == .outgoing {
+                try PostingSession.stage(.rebuild, in: context)
+            }
+            try AfterSave.commit(in: context)
+        }
     }
 
     static func addCategory(name: String, direction: Direction, in context: ModelContext) throws -> SpendingCategory {

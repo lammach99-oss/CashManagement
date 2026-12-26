@@ -120,8 +120,12 @@ public struct SyncMerge: Sendable {
         let before = base?.fields ?? [:]
         let here = local.fields
         let there = merged.fields
+        // A manual completion owns the entire notice, including the memo and template metadata.
+        let completion = key.kind == .notice && here["isManual"] != there["isManual"]
+        if completion && there["isManual"] == .bool(true) { return merged }
+        let keepLocal = completion && here["isManual"] == .bool(true)
         // Start from the Sheet so a field this version cannot express is never overwritten.
-        for group in key.kind.groups where group.contains(where: { here[$0] != before[$0] }) {
+        for group in key.kind.groups where keepLocal || group.contains(where: { here[$0] != before[$0] }) {
             for name in group { merged.fields[name] = here[name] }
         }
         if key.kind == .recurring {

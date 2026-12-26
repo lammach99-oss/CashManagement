@@ -44,14 +44,25 @@ enum CategoryRuleStore {
         !row.isManual && row.processed && row.reviewReason == nil && row.transferKind == nil && row.memo != nil
     }
 
-    static func apply(to row: StoredNotice, in context: ModelContext) throws {
-        guard eligible(row), row.categoryID == nil, row.categoryName == nil,
-              let direction = row.direction.flatMap(Direction.init(rawValue:)),
-              let id = CategoryRule.categoryID(memo: row.memo ?? "", source: row.source, direction: direction,
-                                               rules: try load(in: context)),
-              let target = try EntryStore.resolveCategory(id, direction: direction, in: context) else { return }
-        row.categoryID = target.id
-        row.categoryName = target.name
+    private static func assign(_ category: SpendingCategory, to row: StoredNotice) {
+        row.categoryID = category.id
+        row.categoryName = category.name
+        if var posting = row.postingRow {
+            posting.categoryFromRule = true
+            row.repeatGroup = posting.group
+        }
+    }
+
+    static func apply(to rows: [StoredNotice], in context: ModelContext) throws {
+        let rules = try load(in: context)
+        guard !rules.isEmpty else { return }
+        for row in rows where eligible(row) && row.categoryID == nil && row.categoryName == nil {
+            guard let direction = row.direction.flatMap(Direction.init(rawValue:)),
+                  let id = CategoryRule.categoryID(memo: row.memo ?? "", source: row.source, direction: direction,
+                                                   rules: rules),
+                  let target = try EntryStore.resolveCategory(id, direction: direction, in: context) else { continue }
+            assign(target, to: row)
+        }
     }
 
     private struct Proposal {
@@ -104,8 +115,7 @@ enum CategoryRuleStore {
         context.insert(StoredCategoryRule(proposal.rule))
         if fillEarlier {
             for row in proposal.earlier where suggestion.candidates.contains(row.persistentModelID) {
-                row.categoryID = suggestion.target.id
-                row.categoryName = suggestion.target.name
+                assign(suggestion.target, to: row)
             }
         }
         try AfterSave.commit(in: context)
