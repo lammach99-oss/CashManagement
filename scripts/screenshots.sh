@@ -100,6 +100,7 @@ case "$part" in
 checks)
     launch migrate || failed=1
     launch syncCheck "" 240 || failed=1
+    grep "syncCheck 5000" "$PWD/app-errors.txt" || true
     ;;
 light)
     for screen in budgets budgetForm netWorth recurring recurringForm waiting categoryRule categoryRules missingNotice move categoryFilter wallet entry walletEmpty manyAssets cardOpen cardOpenGold goldEntry coinEntry goldHistory goldRing list detail review duplicate empty guide migrate report reportQuarter reportYear sheetOff sheetOn quickEntry quickCalc quickReview entrySaved detailManual reportCategory goldTrades goldTradeForm creditDebts creditLent creditForm creditDetail creditPay installment creditEmpty settings backup backupRestore syncOff syncOn syncJoin syncAgain syncFailed syncUpdate syncDamaged syncTakeOver syncProgress lock walletHidden transactionsHidden creditHidden; do capture "$screen" light; done
