@@ -9,6 +9,7 @@ final class StoredCredit {
     var rawKind: String
     var name: String
     var typed: Int64 = 0
+    var billed: Int64?
     var typedAt: Date
     var createdAt: Date
     var updatedAt: Date
@@ -62,7 +63,7 @@ final class StoredCredit {
             return NoticeSnapshot(entry).ledgerItem.creditEntry(for: kind, since: since, isOpening: entry.isCreditOpening)
         }
         if let extra { movements.append(extra) }
-        return Credit.status(typed: typed, typedAt: typedAt, createdAt: createdAt, terms: terms,
+        return Credit.status(typed: typed, typedAt: typedAt, billed: billed, createdAt: createdAt, terms: terms,
                              entries: movements, settledStatement: settledStatement, now: now, calendar: LedgerFormat.calendar)
     }
 }

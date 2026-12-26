@@ -8,6 +8,7 @@ struct CreditDraft {
     var amount: Int64?
     var schedule: CreditSchedule = .none
     var limit: Int64?
+    var billed: Int64?
     var installment: Int64?
     var plan: InstallmentPlan?
     var paidPeriods = 0
@@ -39,6 +40,7 @@ struct CreditSnapshot: Identifiable, Hashable {
     let status: CreditStatus
     let schedule: CreditSchedule
     let limit: Int64?
+    let billed: Int64?
     let installment: Int64?
     let plan: InstallmentPlan?
     let paidPeriods: Int
@@ -92,7 +94,7 @@ enum CreditStore {
         let plan = try credit.planData.map { try JSONDecoder().decode(InstallmentPlan.self, from: $0) }
         let paid = try plan.map { try $0.result().get().paidPeriods(owed: status.owed) } ?? 0
         return CreditSnapshot(id: credit.persistentModelID, kind: credit.kind, name: credit.name,
-                              status: status, schedule: credit.schedule, limit: credit.limit,
+                              status: status, schedule: credit.schedule, limit: credit.limit, billed: credit.billed,
                               installment: credit.installment, plan: plan, paidPeriods: paid,
                               paymentsAreSpending: credit.paymentsAreSpending,
                               spendingCategoryID: credit.spendingCategoryID, note: credit.note,
@@ -121,7 +123,7 @@ enum CreditStore {
         let credit = try find(id, in: context)
         let value = try snapshot(credit, now: Date())
         return CreditDraft(kind: value.kind, name: value.name, amount: value.status.owed, schedule: value.schedule,
-                           limit: value.limit, installment: value.installment, plan: value.plan,
+                           limit: value.limit, billed: value.billed, installment: value.installment, plan: value.plan,
                            paidPeriods: value.paidPeriods, paymentsAreSpending: value.paymentsAreSpending,
                            spendingCategoryID: credit.spendingCategoryID, note: value.note,
                            remindersOn: value.remindersOn, daysBefore: Set(credit.reminderDays),
@@ -130,7 +132,8 @@ enum CreditStore {
     }
 
     @discardableResult
-    static func save(_ draft: CreditDraft, editing id: PersistentIdentifier?, accepting: [EntryWarning] = [],
+    static func save(_ draft: CreditDraft, editing id: PersistentIdentifier?, fromScreen: Bool = false,
+                     accepting: [EntryWarning] = [],
                      in context: ModelContext) throws -> PersistentIdentifier {
         let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.filter(\.isNumber).count < 12 else { throw CreditError.name }
@@ -175,12 +178,16 @@ enum CreditStore {
             installment = result.monthlyPayment
             retype = previous?.status.owed != amount
         } else {
-            retype = previous == nil || (draft.originalAmount != amount && previous?.status.owed != amount)
+            retype = fromScreen || previous == nil || (draft.originalAmount != amount && previous?.status.owed != amount)
         }
         let range = 1...Portfolio.maximumAmount
         guard let amount, (!retype || (0...Portfolio.maximumAmount).contains(amount) ||
                            (draft.plan != nil && previous != nil && amount < 0)),
               range.contains(limit ?? 1), range.contains(installment ?? 1) else { throw CreditError.amount }
+        if fromScreen {
+            guard draft.kind == .card, amount >= 0, (0...amount).contains(draft.billed ?? 0) else { throw CreditError.amount }
+            if draft.billed != nil && dueDay == nil { throw CreditError.schedule }
+        }
         let planData = try draft.plan.map { try JSONEncoder().encode($0) }
         let spending = draft.kind == .loan && draft.paymentsAreSpending
         let category = try EntryStore.resolveCategory(spending ? draft.spendingCategoryID : nil,
@@ -202,6 +209,7 @@ enum CreditStore {
             // Change principal by the repricing difference. Payments stay live, including later edits/deletions.
             credit.typed = Int64(clamping: Int128(credit.typed) + Int128(amount) - Int128(previous.status.owed))
         } else if retype {
+            credit.billed = fromScreen ? draft.billed : nil
             credit.typed = opening ? 0 : amount
             // Even on a clock with coarse resolution the opening must follow the zero balance.
             credit.typedAt = opening ? now.addingTimeInterval(-0.001) : now

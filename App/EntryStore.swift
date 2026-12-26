@@ -24,6 +24,7 @@ enum EntryWarning: Equatable {
 
 enum EntryError: LocalizedError {
     case amount, insufficient, invalidDate, unavailable, category, categoryName, confirm
+    case duplicateReceipt(NoticeSnapshot)
 
     var errorDescription: String? {
         switch self {
@@ -34,6 +35,7 @@ enum EntryError: LocalizedError {
         case .category: return "Danh mục không phù hợp. Hãy chọn lại."
         case .categoryName: return "Hãy nhập tên danh mục mới, không trùng tên đã có."
         case .confirm: return "Hãy xác nhận cảnh báo trước khi lưu."
+        case .duplicateReceipt: return "Đã ghi mã giao dịch này."
         }
     }
 }
@@ -206,6 +208,16 @@ enum EntryStore {
                            bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15])).uuidString
     }
 
+    private static func checkReceipt(key: String, marker: String, in context: ModelContext) throws {
+        // Re-creating a deleted item can assign a fresh sync ID. Keep the visible reference as a fallback.
+        let query = FetchDescriptor<StoredNotice>(predicate: #Predicate { $0.isManual || $0.syncID == key })
+        if let row = try context.fetch(query).first(where: {
+            $0.syncID == key || $0.memo?.hasSuffix(marker) == true
+        }) {
+            throw EntryError.duplicateReceipt(NoticeSnapshot(row))
+        }
+    }
+
     static func availableID(_ key: String, in context: ModelContext) throws -> String {
         let deleted = FetchDescriptor<PendingSheetDeletion>(predicate: #Predicate { $0.syncID == key })
         let existing = FetchDescriptor<StoredNotice>(predicate: #Predicate { $0.syncID == key })
@@ -306,7 +318,13 @@ enum EntryStore {
 
     @discardableResult
     static func save(_ draft: EntryDraft, editing id: PersistentIdentifier?, accepting: [EntryWarning],
-                     in context: ModelContext) throws -> PersistentIdentifier {
+                     receiptMarker: String? = nil, in context: ModelContext) throws -> PersistentIdentifier {
+        var draft = draft
+        if let marker = receiptMarker {
+            try ScreenCapture.requireAvailable()
+            try checkReceipt(key: draft.syncID, marker: marker, in: context)
+            draft.content = [draft.content, marker].filter { !$0.isEmpty }.joined(separator: "\n")
+        }
         try AfterSave.begin(in: context)
         let row = try stage(draft, editing: id, accepting: accepting, move: nil, in: context)
         if context.hasChanges { try AfterSave.commit(in: context) }

@@ -166,7 +166,7 @@ private extension SyncKind {
         .category: [["name"], ["direction"]],
         .asset: [["amount", "updatedAt", "holdingsData", "usesGoldTrades"], ["name"],
                  ["colorIndex", "sortOrder"], ["isAutomatic"], ["walletRole"]],
-        .credit: [["typed", "typedAt"],
+        .credit: [["typed", "typedAt", "billed"],
                   ["dueDateKey", "dueDay", "statementDay", "settledStatement", "installment", "planData", "limit"],
                   ["remindersOn", "reminderDays", "hour", "minute"], ["paymentsAreSpending", "spendingCategoryID"],
                   ["updatedAt"], ["name"], ["note"], ["rawKind"], ["createdAt"], ["colorIndex"]],

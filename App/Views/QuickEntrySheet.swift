@@ -80,8 +80,23 @@ struct QuickEntrySheet: View {
         return nil
     }
 
+    private var receiptMarker: String? {
+        guard case .payment(_, _, let reference, _, _)? = target.capture?.reading else { return nil }
+        return "Mã giao dịch: #\(reference)"
+    }
+
+    private var destination: AssetSnapshot? {
+        guard case .payment(_, _, _, _, let bank?)? = target.capture?.reading,
+              let source = BankSource.momo.profile.mayRepeat, source.profile.feedsAutomatic,
+              bank.compare(source.profile.name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+        else { return nil }
+        return cards.first { $0.role == source.profile.wallet }
+    }
+
     private var masksAmount: Bool {
-        guard case .edit = target.mode else { return false }
+        if receiptMarker == nil {
+            guard case .edit = target.mode else { return false }
+        }
         return LedgerFormat.hidesAmounts && !amountFocused && initialExpression.value != nil
             && expression == initialExpression
     }
@@ -175,6 +190,21 @@ struct QuickEntrySheet: View {
                             .padding(.vertical, 12)
 
                             contentInputRow
+                            if let receiptMarker {
+                                Text(LedgerFormat.displayNote(receiptMarker))
+                                    .font(AppFont.label)
+                                    .foregroundStyle(LedgerColors.secondaryText)
+                                    .padding(.bottom, 8)
+                                if entryKind == .outgoing, let destination,
+                                   let source = cards.first(where: { $0.role == BankSource.momo.profile.wallet }) {
+                                    Button("Chuyển từ \(source.name) sang \(destination.name)") {
+                                        switchKind(to: .move)
+                                        draft?.card = .asset(source.id)
+                                        draft?.targetCardID = destination.id
+                                    }
+                                    .frame(minHeight: 44)
+                                }
+                            }
 
                             Rectangle()
                                 .fill(LedgerColors.separator)
@@ -513,18 +543,16 @@ struct QuickEntrySheet: View {
         return "Vẫn lưu"
     }
 
+    private func duplicateSummary(_ notice: NoticeSnapshot) -> String {
+        let time = LedgerFormat.lastSyncDateTime(notice.receivedAt, now: maxDate, calendar: LedgerFormat.calendar)
+        return "\(LedgerFormat.displayNote(notice.rowTitle)) (\(notice.sourceName), \(time))"
+    }
+
     private var warningMessage: String {
-        let calendar = LedgerFormat.calendar
-        return pendingWarnings.map { warning in
+        pendingWarnings.map { warning in
             switch warning {
             case .possibleDuplicate(let notice):
-                let timeText = LedgerFormat.lastSyncDateTime(
-                    notice.receivedAt,
-                    now: maxDate,
-                    calendar: calendar
-                )
-                let summary = "\(notice.rowTitle) (\(notice.sourceName), \(timeText))"
-                return "Có giao dịch giống vậy: \(summary). Vẫn lưu?"
+                return "Có giao dịch giống vậy: \(duplicateSummary(notice)). Vẫn lưu?"
             case .notEnough(let card, let balance):
                 return "Thẻ \(card) chỉ còn \(LedgerFormat.displayAmount(balance)). Lưu và đưa thẻ về 0\u{00A0}₫?"
             }
@@ -601,13 +629,22 @@ struct QuickEntrySheet: View {
         maxDate = Date()
 
         do {
+            if receiptMarker != nil { try ScreenCapture.requireAvailable() }
             let availableCards = try EntryStore.cards(in: context)
             var loadedDraft: EntryDraft
             var initialExpr = AmountExpression()
             var loadedKind: EntryKind = .outgoing
             switch target.mode {
             case .new:
-                loadedDraft = try EntryStore.newDraft(in: context)
+                if case .payment(let amount, let date, let reference, let receiver, _)? = target.capture?.reading {
+                    guard date <= maxDate else { throw EntryError.invalidDate }
+                    let source = availableCards.first { $0.role == BankSource.momo.profile.wallet }
+                    loadedDraft = EntryDraft(amount: amount, content: receiver, date: date,
+                                             card: source.map { .asset($0.id) } ?? .none,
+                                             syncID: EntryStore.stableID("receipt\n" + reference))
+                } else {
+                    loadedDraft = try EntryStore.newDraft(in: context)
+                }
                 if let id = target.cardID {
                     loadedDraft.card = availableCards.contains(where: { $0.id == id }) ? .asset(id) : .none
                 }
@@ -801,7 +838,8 @@ struct QuickEntrySheet: View {
     private func commitSave(accepting: [EntryWarning]) {
         guard let draft else { return }
         do {
-            let savedID = try EntryStore.save(draft, editing: editingID, accepting: accepting, in: context)
+            let savedID = try EntryStore.save(draft, editing: editingID, accepting: accepting,
+                                              receiptMarker: receiptMarker, in: context)
             if editingID == nil, let amount = draft.amount {
                 let categoryName: String? = entryKind == .move
                     ? Transfer.betweenCards.rawValue
@@ -831,6 +869,9 @@ struct QuickEntrySheet: View {
                 editSaveFeedbackCount += 1
             }
             dismiss()
+        } catch EntryError.duplicateReceipt(let prior) {
+            isSaving = false
+            errorMessage = "Đã ghi mã giao dịch này: \(duplicateSummary(prior))."
         } catch EntryError.confirm {
             do {
                 let warnings = try EntryStore.warnings(for: draft, editing: editingID, in: context)

@@ -99,11 +99,13 @@ launch list || exit 1
 case "$part" in
 checks)
     launch migrate || failed=1
+    launch screenCheck || failed=1
     launch syncCheck "" 240 || failed=1
     grep "syncCheck 5000" "$PWD/app-errors.txt" || true
     ;;
 light)
     for screen in budgets budgetForm netWorth recurring recurringForm waiting categoryRule categoryRules missingNotice move categoryFilter wallet entry walletEmpty manyAssets cardOpen cardOpenGold goldEntry coinEntry goldHistory goldRing list detail review duplicate empty guide migrate report reportQuarter reportYear sheetOff sheetOn quickEntry quickCalc quickReview entrySaved detailManual reportCategory goldTrades goldTradeForm creditDebts creditLent creditForm creditDetail creditPay installment creditEmpty settings backup backupRestore syncOff syncOn syncJoin syncAgain syncFailed syncUpdate syncDamaged syncTakeOver syncProgress lock walletHidden transactionsHidden creditHidden; do capture "$screen" light; done
+    for screen in screenA screenB screenUnknown; do capture "$screen" light; done
     for screen in walletEmpty manyAssets list detail report goldTrades creditDetail; do capture "$screen" light -demoEnd; done
     ;;
 variants)
@@ -111,7 +113,7 @@ variants)
     for screen in budgets netWorth waiting missingNotice move wallet entry walletEmpty cardOpen goldEntry goldHistory list detail report sheetOn quickEntry quickCalc reportCategory goldTrades creditDebts creditDetail installment settings syncOn syncJoin lock walletHidden; do capture "$screen" dark; done
     xcrun simctl ui "$udid" appearance light
     xcrun simctl ui "$udid" content_size accessibility-large
-    for screen in budgets netWorth waiting recurringForm missingNotice move wallet entry cardOpen goldHistory list detail report quickEntry quickCalc goldTradeForm creditDebts creditForm installment settings backup syncOn syncJoin; do capture "$screen" light-accessibility-large; done
+    for screen in budgets netWorth waiting recurringForm missingNotice move wallet entry cardOpen goldHistory list detail report quickEntry quickCalc goldTradeForm creditDebts creditForm screenA installment settings backup syncOn syncJoin; do capture "$screen" light-accessibility-large; done
     ;;
 ipad)
     prefix="ipad-"

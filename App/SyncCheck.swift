@@ -397,6 +397,23 @@ enum SyncCheck {
         try a.save()
         try await converge("gap removals")
 
+        let day = LedgerFormat.calendar.component(.day, from: Date())
+        let card = CreditDraft(kind: .card, name: "Thẻ mẫu", amount: 7_500_000,
+                               schedule: .monthly(dueDay: day, statementDay: nil), billed: 1_250_000,
+                               remindersOn: false)
+        let id = try CreditStore.save(card, editing: nil, fromScreen: true, in: a)
+        var edit = try CreditStore.draft(for: id, in: a)
+        try expect(edit.billed == card.billed, "bill in draft")
+        edit.amount = 7_000_000
+        try CreditStore.save(edit, editing: id, in: a)
+        try expect(try CreditStore.find(id, in: a).billed == nil, "manual correction clears bill")
+        edit.billed = card.billed
+        try CreditStore.save(edit, editing: id, fromScreen: true, in: a)
+        try await converge("bill on unchanged balance")
+        let exported = try JSONEncoder().encode(CreditStore.sheetCredits(in: b))
+        let rows = try JSONSerialization.jsonObject(with: exported) as? [[String: Any]]
+        try expect(rows?.contains { ($0["toPay"] as? Int) == 1_250_000 } == true, "bill on peer sheet")
+
         step = "migration and replacement"
         let directory = try BackupArchive.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -405,6 +422,8 @@ enum SyncCheck {
         try Legacy15.create(url)
         let migrated = try NoticeStore.openStore(at: url)
         let old = migrated.mainContext
+        guard let legacy = try old.fetch(FetchDescriptor<StoredCredit>()).first else { throw SyncError.invalidRecord }
+        try expect(legacy.billed == nil, "missing bill after migration")
         try expect(try old.fetch(FetchDescriptor<StoredAsset>()).first?.syncKey != nil && !old.hasChanges,
                    "1.5 card key filled and saved")
         let oldIDs = try old.fetch(FetchDescriptor<StoredNotice>()).compactMap(\.syncID)
@@ -425,6 +444,8 @@ enum SyncCheck {
         let copy = directory.appendingPathComponent("copy.store")
         try BackupArchive.open(sealedBackup, password: backupPassword).write(to: copy)
         let restored = try NoticeStore.openStore(at: copy)
+        try expect(try CreditStore.load(in: restored.mainContext).contains { $0.billed == 1_250_000 },
+                   "bill survives backup and restore")
         try expect(try contents(restored.mainContext) == contents(old) &&
                    restored.mainContext.fetchCount(FetchDescriptor<StoredSyncBase>()) == 0 &&
                    StoredSyncState.read(in: restored.mainContext) == nil &&
@@ -1199,6 +1220,7 @@ private enum Legacy15 {
             let asset = StoredAsset()
             let rows = [StoredNotice(Date().addingTimeInterval(-3600)), StoredNotice(Date())]
             context.insert(asset)
+            context.insert(StoredCredit(kind: .card, name: "Thẻ cũ", colorIndex: 0, now: Date()))
             for row in rows {
                 context.insert(row)
                 row.card = asset

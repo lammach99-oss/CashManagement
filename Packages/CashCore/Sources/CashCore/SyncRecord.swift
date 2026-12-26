@@ -125,7 +125,14 @@ public enum SyncChange: Equatable, Sendable {
         try key.validate()
         var row: [String: SyncValue] = ["v": .integer(1), "id": .string(key.id), "kind": .string(key.kind.rawValue)]
         switch self {
-        case .upsert(let record): row["fields"] = .object(record.fields)
+        case .upsert(let record):
+            var fields = record.fields
+            // 1.6 preserves unknown fields even when retyping a balance. Bind the bill to that exact reading.
+            if record.kind == .credit, let bill = fields["billed"] {
+                guard let typed = fields["typed"], let date = fields["typedAt"] else { throw SyncError.invalidRecord }
+                fields["billed"] = .object(["amount": bill, "balance": typed, "at": date])
+            }
+            row["fields"] = .object(fields)
         case .delete: row["deleted"] = .bool(true)
         }
         return try SyncValue.object(row).encodedJSON()
@@ -137,7 +144,14 @@ public enum SyncChange: Equatable, Sendable {
               case .string(let id)? = row["id"] else { throw SyncError.invalidRecord }
         let key = SyncKey(kind: SyncKind(rawValue: kind), id: id)
         try key.validate()
-        if case .object(let fields)? = row["fields"] {
+        if case .object(var fields)? = row["fields"] {
+            if key.kind == .credit, let bill = fields["billed"] {
+                guard case .object(let reading) = bill, case .integer(let amount)? = reading["amount"],
+                      case .integer(let balance)? = reading["balance"], let at = reading["at"],
+                      at.dateValue != nil, amount >= 0, amount <= balance else { throw SyncError.invalidRecord }
+                fields["billed"] = fields["typed"] == .integer(balance) && fields["typedAt"] == at
+                    ? .integer(amount) : nil
+            }
             self = .upsert(SyncRecord(kind: key.kind, id: id, fields: fields))
         } else if row["deleted"] == .bool(true) {
             self = .delete(key)

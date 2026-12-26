@@ -1,4 +1,5 @@
 import CashCore
+import PhotosUI
 import SwiftData
 import SwiftUI
 import UIKit
@@ -58,6 +59,8 @@ struct CreditsView: View {
     @State private var segment: CreditSegment = Self.initialSegment()
     @State private var navigationPath: [CreditRoute] = []
     @State private var showDone = false
+    @State private var photo: PhotosPickerItem?
+    @State private var pickingPhoto = false
     @State private var formPresentation: CreditFormPresentation?
     @State private var payPresentation: CreditPayPresentation?
     @State private var installmentPresentation: InstallmentPresentation?
@@ -216,6 +219,12 @@ struct CreditsView: View {
 
                     Menu {
                         Button {
+                            pickingPhoto = true
+                        } label: {
+                            Label("Đọc từ ảnh", systemImage: "text.viewfinder")
+                        }
+
+                        Button {
                             formPresentation = CreditFormPresentation(editingID: nil, initialKind: .card)
                         } label: {
                             Label("Thẻ tín dụng, ví trả sau", systemImage: "creditcard")
@@ -264,6 +273,24 @@ struct CreditsView: View {
                         }
                     )
                 }
+            }
+        }
+        .photosPicker(isPresented: $pickingPhoto, selection: $photo, matching: .images)
+        .task(id: photo) {
+            guard let selected = photo else { return }
+            defer { if selected == photo { photo = nil } }
+            do {
+                try ScreenCapture.requireAvailable()
+                guard let data = try await selected.loadTransferable(type: Data.self) else {
+                    errorMessage = "Không mở được ảnh. Hãy chọn ảnh khác."
+                    return
+                }
+                let capture = await ScreenCapture.recognize(data)
+                try Task.checkCancellation()
+                try QuickEntryRouter.shared.queue(capture)
+            } catch is CancellationError {
+            } catch {
+                errorMessage = error.localizedDescription
             }
         }
         .sheet(item: $formPresentation) { presentation in

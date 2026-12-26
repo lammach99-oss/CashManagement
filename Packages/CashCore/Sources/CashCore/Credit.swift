@@ -135,7 +135,7 @@ public enum Credit {
         calendar.date(from: DateComponents(year: key / 10_000, month: key / 100 % 100, day: key % 100))
     }
 
-    public static func status(typed: Int64, typedAt: Date, createdAt: Date, terms: CreditTerms,
+    public static func status(typed: Int64, typedAt: Date, billed: Int64? = nil, createdAt: Date, terms: CreditTerms,
                               entries: [CreditEntry], settledStatement: Int?, now: Date,
                               calendar: Calendar) -> CreditStatus {
         let today = calendar.startOfDay(for: now)
@@ -146,7 +146,9 @@ public enum Credit {
         let key = beforeFirst ? nil : current.start.map { dayKey($0, calendar: calendar) }
 
         var balance = Int128(typed)
-        var statement = balance
+        let hasCurrentBill = terms.kind == .card && billed != nil && typedAt <= now
+            && current.start.map { typedAt >= $0 } == true
+        var statement = hasCurrentBill ? Int128(billed ?? typed) : balance
         var payments = Int128(0)
         for entry in entries where entry.since > typedAt && entry.since <= now {
             balance += Int128(entry.amount)
@@ -170,7 +172,8 @@ public enum Credit {
         if current.start == nil {
             return result(owed > 0 ? .toPay(amount: owed, daysLeft: days) : .settled)
         }
-        if due < calendar.startOfDay(for: createdAt) { return result(.notYet) }
+        // An explicit bill may already be overdue when the card is added.
+        if due < calendar.startOfDay(for: createdAt), !hasCurrentBill { return result(.notYet) }
         if let key, settledStatement == key { return result(.settled) }
         if terms.kind != .card, let installment = terms.installment {
             statement = min(statement, Int128(installment))

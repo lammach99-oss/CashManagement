@@ -2,8 +2,10 @@
 import CashCore
 import Foundation
 import SwiftData
+import UIKit
 
 enum DemoScreen: String {
+    case screenA, screenB, screenUnknown, screenCheck
     case syncUpdate, syncDamaged, syncTakeOver, syncProgress
     case syncOff, syncOn, syncJoin, syncAgain, syncFailed, syncCheck
     case list, detail, review, duplicate, empty, guide
@@ -37,8 +39,49 @@ enum DemoScreen: String {
 
     /// Tells the picture script that the data is loaded, its checks passed and the tabs are up.
     static func reportReady() {
-        guard current != nil, current != .syncCheck else { return }
+        guard current != nil, current != .syncCheck, current != .screenCheck else { return }
         FileHandle.standardError.write(Data("demo-ready\n".utf8))
+    }
+
+    @MainActor
+    private static func checkScreen(in context: ModelContext) async {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let bounds = CGRect(x: 0, y: 0, width: 1200, height: 1800)
+        let data = UIGraphicsImageRenderer(bounds: bounds, format: format).pngData { canvas in
+            UIColor.white.setFill()
+            canvas.fill(bounds)
+            let lines = ["Số dư khả dụng", "VND 12.500.000", "Tổng hạn mức 20.000.000",
+                         "Hóa đơn cần thanh toán", "VND 1.250.000", "Ngày đến hạn 11 tháng 01 2027"]
+            for (index, text) in lines.enumerated() {
+                (text as NSString).draw(at: CGPoint(x: 90, y: CGFloat(160 + 140 * index)),
+                                         withAttributes: [.font: UIFont.systemFont(ofSize: 58),
+                                                          .foregroundColor: UIColor.black])
+            }
+        }
+        let capture = await ScreenCapture.recognize(data)
+        let due = Credit.date(forDay: 20270111, calendar: LedgerFormat.calendar)
+        guard capture.reading == .debt(owed: 7_500_000, limit: 20_000_000, toPay: 1_250_000, due: due) else {
+            fatalError("screenCheck: Vision")
+        }
+        do {
+            let key = EntryStore.stableID("receipt\n100000000001")
+            let marker = "Mã giao dịch: #100000000001"
+            let draft = EntryDraft(amount: 50_000, content: "Quầy mẫu", syncID: key)
+            try EntryStore.save(draft, editing: nil, accepting: [], receiptMarker: marker, in: context)
+            for repeatDraft in [draft, EntryDraft(amount: 50_000, content: "Quầy mẫu")] {
+                do {
+                    try EntryStore.save(repeatDraft, editing: nil, accepting: [], receiptMarker: marker, in: context)
+                    fatalError("screenCheck: duplicate")
+                } catch EntryError.duplicateReceipt {}
+            }
+            guard try context.fetchCount(FetchDescriptor<StoredNotice>()) == 1 else {
+                fatalError("screenCheck: receipt count")
+            }
+            FileHandle.standardError.write(Data("demo-ready\n".utf8))
+        } catch {
+            fatalError("screenCheck: receipt")
+        }
     }
 
     @MainActor
@@ -54,6 +97,28 @@ enum DemoScreen: String {
         let context = container.mainContext
         context.autosaveEnabled = false
         try populatePrices(in: context)
+        if self == .screenCheck {
+            Task { await Self.checkScreen(in: context) }
+            return container
+        }
+        if [.screenA, .screenB, .screenUnknown].contains(self) {
+            let card = CreditDraft(kind: .card, name: "Thẻ chi tiêu", amount: 2_300_000,
+                                   schedule: .monthly(dueDay: 25, statementDay: nil), remindersOn: false)
+            try CreditStore.save(card, editing: nil, in: context)
+            let reading: ScreenReading?
+            switch self {
+            case .screenA:
+                reading = .debt(owed: 7_500_000, limit: 20_000_000, toPay: 1_250_000,
+                                due: Credit.date(forDay: 20270111, calendar: LedgerFormat.calendar))
+            case .screenB:
+                reading = .debt(owed: 894_000, limit: nil, toPay: 0,
+                                due: Credit.date(forDay: 20261225, calendar: LedgerFormat.calendar))
+            default:
+                reading = nil
+            }
+            try QuickEntryRouter.shared.queue(ScreenCapture(reading: reading))
+            return container
+        }
         if try FeatureDemo.populate(self, in: context) { return container }
         guard self != .empty, self != .migrate else { return container }
         if self == .walletEmpty || self == .creditEmpty {

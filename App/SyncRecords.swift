@@ -178,7 +178,7 @@ final class SyncRecords {
             row.reminderID = id
             return row
         }, fields: [
-            .init("rawKind", \.rawKind), .init("name", \.name), .init("typed", \.typed),
+            .init("rawKind", \.rawKind), .init("name", \.name), .init("typed", \.typed), .init("billed", \.billed),
             .init("typedAt", \.typedAt), .init("createdAt", \.createdAt), .init("updatedAt", \.updatedAt),
             .init("dueDateKey", \.dueDateKey), .init("dueDay", \.dueDay), .init("statementDay", \.statementDay),
             .init("settledStatement", \.settledStatement), .init("limit", \.limit),
@@ -269,6 +269,10 @@ final class SyncRecords {
 
     private static func fill<T>(_ row: T, from record: SyncRecord, fields: [Field<T>]) throws {
         for field in fields {
+            if record.kind == .credit, field.name == "billed", record.fields[field.name] == nil {
+                try field.set(row, .null)
+                continue
+            }
             guard let value = record.fields[field.name] else { throw SyncError.invalidRecord }
             try field.set(row, value)
         }
@@ -289,7 +293,8 @@ final class SyncRecords {
             guard let key = id(row) else { throw SyncError.invalidRecord }
             guard rows.updateValue(row, forKey: key) == nil else { throw SyncError.duplicate(.init(kind: kind, id: key)) }
             index(key, row)
-            let values = Dictionary(uniqueKeysWithValues: fields.map { ($0.name, $0.get(row)) })
+            var values = Dictionary(uniqueKeysWithValues: fields.map { ($0.name, $0.get(row)) })
+            if kind == .credit, values["billed"] == .null { values["billed"] = nil }
             local.append(SyncRecord(kind: kind, id: key, fields: values))
         }
         writers[kind] = { [context] change in

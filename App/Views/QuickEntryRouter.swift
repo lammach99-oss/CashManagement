@@ -19,6 +19,7 @@ struct QuickEntryTarget: Identifiable {
     let id = UUID()
     let mode: Mode
     var cardID: PersistentIdentifier? = nil
+    var capture: ScreenCapture?
 }
 
 extension LedgerRow where ID == PersistentIdentifier {
@@ -80,6 +81,30 @@ final class QuickEntryRouter {
 
     var target: QuickEntryTarget?
     var shortcutPending = false
+    private var pendingCapture: ScreenCapture?
+    var hasPendingShortcut: Bool { shortcutPending || pendingCapture != nil }
+
+    func queue(_ capture: ScreenCapture) throws {
+        try ScreenCapture.requireAvailable()
+        guard pendingCapture == nil else { throw ScreenCaptureError.pending }
+        pendingCapture = capture
+    }
+
+    func openPendingShortcut() {
+        if let capture = pendingCapture {
+            pendingCapture = nil
+            do {
+                try ScreenCapture.requireAvailable()
+                present(QuickEntryTarget(mode: .new, capture: capture))
+            } catch {
+                undoErrorMessage = error.localizedDescription
+            }
+        } else {
+            shortcutPending = false
+            openNew()
+        }
+    }
+
     var savedToast: SavedEntryToast?
     var saveFeedbackCount = 0
     var undoErrorMessage: String?

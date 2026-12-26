@@ -26,6 +26,31 @@ final class CreditTests: XCTestCase {
         CreditEntry(amount: amount, date: date, since: since ?? date)
     }
 
+    func testNewCardCanAlreadyHaveABillDueYesterday() {
+        let now = date(12, 26, year: 2026)
+        let terms = CreditTerms(kind: .card, schedule: .monthly(dueDay: 25, statementDay: nil))
+        let status = Credit.status(typed: 894_000, typedAt: now, billed: 0, createdAt: now, terms: terms,
+                                   entries: [], settledStatement: nil, now: now, calendar: calendar)
+        XCTAssertEqual(status.state, .nothingDue(daysLeft: -1))
+        XCTAssertEqual(status.owed, 894_000)
+    }
+
+    func testBilledPartExpiresAtNextCloseAndOnlyLaterPaymentsReduceIt() {
+        let typedAt = date(1, 8)
+        let paid = entry(-500_000, date(1, 10))
+        func bill(_ now: Date, _ entries: [CreditEntry], billed: Int64? = 1_250_000) -> CreditStatus {
+            Credit.status(typed: 7_500_000, typedAt: typedAt, billed: billed, createdAt: date(1, 1),
+                          terms: card, entries: entries, settledStatement: nil, now: now, calendar: calendar)
+        }
+        let partial = bill(date(1, 12), [entry(-100, typedAt), paid, entry(50_000, date(1, 11))])
+        XCTAssertEqual(partial.owed, 7_050_000)
+        XCTAssertEqual(partial.state, .toPay(amount: 750_000, daysLeft: 3))
+        XCTAssertEqual(bill(date(1, 12), [paid, entry(-750_000, date(1, 11))]).state, .settled)
+        XCTAssertEqual(bill(date(1, 12), [], billed: 0).state, .nothingDue(daysLeft: 3))
+        XCTAssertEqual(bill(date(1, 12), [], billed: nil).state, .toPay(amount: 7_500_000, daysLeft: 3))
+        XCTAssertEqual(bill(date(2, 6), [paid]).state, .toPay(amount: 7_000_000, daysLeft: 9))
+    }
+
     func testFirstDueSkipsEarlierCyclesAndClampsOnlyFebruary() {
         let terms = CreditTerms(kind: .loan, schedule: .monthly(dueDay: 31, statementDay: nil),
                                 installment: 30, firstDue: date(1, 31))

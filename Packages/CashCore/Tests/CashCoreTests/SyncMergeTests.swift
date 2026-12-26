@@ -7,6 +7,30 @@ final class SyncMergeTests: XCTestCase {
         SyncRecord(kind: kind, id: id, fields: fields)
     }
 
+    func testOldCreditAndBilledCreditMergeAsOneBalance() throws {
+        let old = row(.credit, ["typed": .integer(900), "typedAt": .double(1)])
+        XCTAssertNil(try SyncRecord(decoding: old.encoded()).fields["billed"])
+        var scan = old
+        scan.fields["typedAt"] = .double(2)
+        scan.fields["billed"] = .integer(100)
+        XCTAssertEqual(try SyncRecord(decoding: scan.encoded()), scan)
+        var renamed = old
+        renamed.fields["name"] = .string("Thẻ")
+        let merged = try SyncMerge.record(base: old, local: renamed, remote: .upsert(scan))
+        XCTAssertEqual(merged?.fields["billed"], .integer(100))
+        XCTAssertEqual(merged?.fields["name"], .string("Thẻ"))
+        var manual = old
+        manual.fields["typed"] = .integer(800)
+        let result = try SyncMerge.record(base: old, local: manual, remote: .upsert(scan))
+        XCTAssertNil(result?.fields["billed"])
+        // A 1.6 peer passes the unknown object through unchanged on a manual edit.
+        let wire = try String(decoding: scan.encoded(), as: UTF8.self)
+        let edited = wire.replacingOccurrences(of: #""typed":900"#, with: #""typed":800"#)
+        let received = try SyncRecord(decoding: Data(edited.utf8))
+        XCTAssertEqual(received.fields["typed"], .integer(800))
+        XCTAssertNil(received.fields["billed"])
+    }
+
     func testLatestKeepsFinalChangesInJournalOrderBeforeMergeOrJoin() throws {
         let asset = row(.asset, ["amount": .integer(1)])
         let notice = row(.notice, [:])
@@ -58,7 +82,7 @@ final class SyncMergeTests: XCTestCase {
             ]),
             (.asset, [["amount", "updatedAt", "holdingsData", "usesGoldTrades"], ["name"],
                       ["colorIndex", "sortOrder"], ["walletRole"], ["isAutomatic"]]),
-            (.credit, [["typed", "typedAt"],
+            (.credit, [["typed", "typedAt", "billed"],
                        ["dueDateKey", "dueDay", "statementDay", "settledStatement", "installment", "planData", "limit"],
                        ["remindersOn", "reminderDays", "hour", "minute"],
                        ["paymentsAreSpending", "spendingCategoryID"], ["name"], ["note"], ["colorIndex"],

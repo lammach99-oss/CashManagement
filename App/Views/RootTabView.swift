@@ -53,7 +53,7 @@ struct RootTabView: View {
     }
 
     private var canOpenShortcut: Bool {
-        quickEntryRouter.shortcutPending && !lock.isLocked && !lock.isCovered && rootSheetAvailable
+        quickEntryRouter.hasPendingShortcut && !lock.isLocked && !lock.isCovered && rootSheetAvailable
     }
 
     private var hasUndoError: Binding<Bool> {
@@ -89,7 +89,7 @@ struct RootTabView: View {
 
             Tab(value: AppTab.credits) {
                 CreditsView(
-                    isSelected: selectedTab == .credits && rootSheetAvailable && !quickEntryRouter.shortcutPending
+                    isSelected: selectedTab == .credits && rootSheetAvailable && !quickEntryRouter.hasPendingShortcut
                 )
                     .toolbar(.hidden, for: .tabBar)
                     .background(tabBridge(for: .credits))
@@ -136,7 +136,11 @@ struct RootTabView: View {
             quickEntryRouter.handleEntrySheetDismissed(in: context)
             handleReminderRoutes()
         }) { target in
-            QuickEntrySheet(target: target)
+            if let capture = target.capture {
+                ScreenReadingSheet(target: target, reading: capture.reading)
+            } else {
+                QuickEntrySheet(target: target)
+            }
         }
         .sheet(item: $recordingOccurrence, onDismiss: handleReminderRoutes) { occurrence in
             RecordOccurrenceSheet(occurrence: occurrence)
@@ -202,12 +206,11 @@ struct RootTabView: View {
         // WaitingSection can also present a recurring editor below the root.
         do { try await reminders.waitForSheets() } catch { return }
         guard canOpenShortcut else { return }
-        quickEntryRouter.shortcutPending = false
-        quickEntryRouter.openNew()
+        quickEntryRouter.openPendingShortcut()
     }
 
     private func handleReminderRoutes() {
-        guard !lock.isLocked, rootSheetAvailable, !quickEntryRouter.shortcutPending else { return }
+        guard !lock.isLocked, rootSheetAvailable, !quickEntryRouter.hasPendingShortcut else { return }
         while let id = reminders.openedRecurring.first {
             do {
                 let occurrence = try RecurringStore.occurrence(id, in: context)
@@ -263,7 +266,7 @@ struct RootTabView: View {
              .settings, .backup, .backupRestore, .lock, .walletHidden:
             return .wallet
         case .creditDebts, .creditLent, .creditForm, .creditDetail, .creditPay, .installment, .creditEmpty,
-             .creditHidden:
+             .creditHidden, .screenA, .screenB, .screenUnknown:
             return .credits
         case .report, .reportQuarter, .reportYear, .reportCategory,
              .budgets, .budgetForm,
