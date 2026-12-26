@@ -88,7 +88,8 @@ enum SheetSyncError: LocalizedError {
     @ObservationIgnored private var connection: SheetConnection?
     @ObservationIgnored private var debounce: Task<Void, Never>?
     @ObservationIgnored private var session: URLSession?
-    @ObservationIgnored private var pending = false
+    private enum Round { case poll, full }
+    @ObservationIgnored private var pending: Round?
     @ObservationIgnored private var syncHolders = Set<UUID>()
     @ObservationIgnored private var lastPoll: ContinuousClock.Instant?
     @ObservationIgnored private var probing = false
@@ -136,9 +137,14 @@ enum SheetSyncError: LocalizedError {
         }
     }
 
+    private var needsRejoin: Bool {
+        (try? StoredSyncState.read(in: store())?.again) == true
+    }
+
     func schedule() {
-        guard !waitingForRestore, connection != nil || session != nil else { return }
+        guard !waitingForRestore, connection != nil || session != nil, !needsRejoin else { return }
         debounce?.cancel()
+        guard !deferIfHeld() else { return }
         debounce = Task {
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
             debounce = nil
@@ -166,7 +172,7 @@ enum SheetSyncError: LocalizedError {
         guard !demo, session == nil, !BackupStore.shared.isWorking,
               try !BackupStore.shared.captureBlocked else { throw SheetSyncError.busy }
         try device.forget(disconnecting: false)
-        pending = false
+        pending = nil
         debounce?.cancel()
         status = .idle
     }
@@ -181,7 +187,7 @@ enum SheetSyncError: LocalizedError {
         }
         waitingID = nil
         debounce?.cancel()
-        pending = false
+        pending = nil
         session?.invalidateAndCancel()
         connection = nil
         spreadsheetName = nil
@@ -201,23 +207,29 @@ enum SheetSyncError: LocalizedError {
         return resumePending()
     }
 
-    func deferIfHeld() -> Bool {
+    func deferIfHeld(poll: Bool = false) -> Bool {
         guard syncHeld && device.isOn else { return false }
-        pending = true
+        if !poll || pending == nil { pending = poll ? .poll : .full }
         return true
     }
 
     @discardableResult
     private func resumePending() -> Task<Void, Never>? {
-        guard pending, session == nil, !deferIfHeld() else { return nil }
-        pending = false
-        return Task { await self.sync() }
+        guard let round = pending, session == nil, !(syncHeld && device.isOn) else { return nil }
+        pending = nil
+        guard !needsRejoin else { return nil }
+        return Task {
+            switch round {
+            case .poll: _ = try? await self.perform(.poll)
+            case .full: await self.sync()
+            }
+        }
     }
 
     func sync() async {
-        guard !demo, !deferIfHeld() else { return }
+        guard !demo, !needsRejoin, !deferIfHeld() else { return }
         if session != nil {
-            pending = true
+            pending = .full
             return
         }
         if connection == nil { restore() }
@@ -232,7 +244,7 @@ enum SheetSyncError: LocalizedError {
 
     func perform(_ operation: DeviceSync.Operation) async throws {
         if case .poll = operation {
-            if deferIfHeld() { return }
+            if needsRejoin || deferIfHeld(poll: true) { return }
         } else if syncHeld { throw SheetSyncError.busy }
         guard !demo, let connection else { throw SheetSyncError.notConnected }
         guard !waitingForRestore else { throw SheetSyncError.waiting }
@@ -241,12 +253,12 @@ enum SheetSyncError: LocalizedError {
     }
 
     func refreshIfActive() async {
-        guard device.isOn, device.state != .joinAgain else { return }
+        guard device.isOn else { return }
         await sync()
     }
 
     func poll() async {
-        guard !demo, session == nil, device.isOn, device.state != .joinAgain else { return }
+        guard !demo, session == nil, device.isOn, !needsRejoin else { return }
         // Multiple active iPad windows share one poll interval.
         let now = ContinuousClock.Instant.now
         if let lastPoll, lastPoll.duration(to: now) < .seconds(60) { return }
@@ -256,7 +268,7 @@ enum SheetSyncError: LocalizedError {
 
     // Give Shortcuts a brief head start on the upload. Never wait for a network timeout.
     func syncAfterCapture() async {
-        guard status != .disconnected else { return }
+        guard status != .disconnected, !needsRejoin else { return }
         debounce?.cancel()
         let grace = Task { try await Task.sleep(for: .seconds(2)) }
         Task {
@@ -273,19 +285,21 @@ enum SheetSyncError: LocalizedError {
         return URLSession(configuration: config)
     }
 
-    static func hasLocalData(in context: ModelContext) throws -> Bool {
+    static func hasLocalData(in context: ModelContext, forBackup: Bool = false) throws -> Bool {
         if try context.fetchCount(FetchDescriptor<StoredNotice>()) > 0 ||
             context.fetchCount(FetchDescriptor<StoredGoldTrade>()) > 0 ||
             context.fetchCount(FetchDescriptor<StoredCredit>()) > 0 ||
-            context.fetchCount(FetchDescriptor<StoredCategory>()) > 0 ||
             context.fetchCount(FetchDescriptor<StoredBudget>()) > 0 ||
             context.fetchCount(FetchDescriptor<StoredCategoryRule>()) > 0 ||
             context.fetchCount(FetchDescriptor<StoredIgnoredGap>()) > 0 ||
             context.fetchCount(FetchDescriptor<StoredRecurring>()) > 0 ||
             context.fetchCount(FetchDescriptor<StoredSummaryPreference>()) > 0 { return true }
-        let today = LedgerFormat.vietnamCalendar.startOfDay(for: Date())
-        if try context.fetchCount(FetchDescriptor<DailyTotal>(predicate: #Predicate { $0.day < today })) > 0 {
-            return true
+        if !forBackup {
+            let today = LedgerFormat.vietnamCalendar.startOfDay(for: Date())
+            if try context.fetchCount(FetchDescriptor<StoredCategory>()) > 0 ||
+                context.fetchCount(FetchDescriptor<DailyTotal>(predicate: #Predicate { $0.day < today })) > 0 {
+                return true
+            }
         }
         let assets = try context.fetch(FetchDescriptor<StoredAsset>(sortBy: [SortDescriptor(\.sortOrder)]))
         guard !assets.isEmpty else { return false }
@@ -293,7 +307,7 @@ enum SheetSyncError: LocalizedError {
         let seeds = AssetStore.initialCards()
         return assets.count != seeds.count || zip(assets, seeds).contains { asset, seed in
             asset.amount != 0 || asset.updatedAt != nil || asset.holdingsData != nil || asset.usesGoldTrades ||
-            asset.name != seed.name || asset.isAutomatic != seed.isAutomatic || asset.walletRole != seed.walletRole ||
+            asset.name != seed.name || asset.isAutomatic != seed.isAutomatic || (!forBackup && asset.walletRole != seed.walletRole) ||
             asset.sortOrder != seed.sortOrder || asset.colorIndex != seed.colorIndex
         }
     }

@@ -24,6 +24,24 @@ final class PostingTests: XCTestCase {
         return row
     }
 
+    func testDuplicateOfflinePurchaseCoversOnlyOneOfTwoDebitsUntilCounted() throws {
+        var peer = entry("peer", 100)
+        peer.possibleDuplicate = true
+        var book = Book(rows: [entry("mine", 90), peer,
+                               notice("first", 120, balance: 900), notice("second", 3_720, balance: 777)])
+        func covered() -> Int { book.rows.values.filter { $0.notice != nil && $0.matchesEntry }.count }
+        try book.apply(.rebuild, now: now)
+        XCTAssertEqual(covered(), 1)
+        XCTAssertTrue(book.rows["second"]?.item.isCounted == true)
+        try book.apply(.count("peer", true), now: now)
+        XCTAssertEqual(covered(), 2)
+        XCTAssertTrue(book.rows["peer"]?.item.isCounted == true)
+        try book.apply(.count("peer", false), now: now)
+        XCTAssertEqual(covered(), 1)
+        XCTAssertEqual(book.rows["peer"]?.possibleDuplicate, true)
+        XCTAssertNil(book.rows["peer"]?.coveredAt)
+    }
+
     func testOverlappingWindowsReassignAcrossAmountDateDirectionAndDeletion() throws {
         var book = Book()
         var a = entry("a", 0, 456), b = entry("b", 1800, 456)

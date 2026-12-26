@@ -133,7 +133,7 @@ enum BackupError: LocalizedError {
                                  uploaded: defaults.string(forKey: Self.uploadedKey),
                                  now: Date(), calendar: .current) else { return }
         // An untouched store has nothing worth replacing an older copy.
-        guard (try? SheetSync.hasLocalData(in: NoticeStore.container().mainContext)) == true else { return }
+        guard (try? SheetSync.hasLocalData(in: NoticeStore.container().mainContext, forBackup: true)) == true else { return }
         try? await backUpNow()
     }
 

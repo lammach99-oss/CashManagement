@@ -1293,10 +1293,11 @@ test('invalid starts, offsets, UUIDs, sizes and noncanonical base64 never stage 
 });
 
 test('the 100000th committed row fits, then replacement starts a fresh journal', () => {
-  const { post, sheet } = setup();
+  const { app, post, sheet } = setup();
   assert.ok(post(start).ok);
   const tab = sheet('Đồng bộ');
   tab.capacity = 100000;
+  app.PropertiesService.getScriptProperties().setProperty('sync:epoch', JSON.stringify({ epoch, first: 2, head: 99999 }));
   tab.rows[0][6] = 99999;
   assert.equal(post(push(99999, ['AQ=='])).head, 100000);
   assert.equal(post(pull(99999)).rows[0][0], 100000);
@@ -1308,10 +1309,11 @@ test('the 100000th committed row fits, then replacement starts a fresh journal',
 });
 
 test('pulls read only the header and the requested tail of 5000 long bodies', () => {
-  const { post, sheet } = setup();
+  const { app, post, sheet } = setup();
   assert.ok(post(start).ok);
   const tab = sheet('Đồng bộ'), id = randomUUID(), body = 'a'.repeat(45000);
   tab.capacity = 5001;
+  app.PropertiesService.getScriptProperties().setProperty('sync:epoch', JSON.stringify({ epoch, first: 2, head: 5000 }));
   tab.rows[0][6] = 5000;
   for (let seq = 1; seq <= 5000; seq++) tab.rows.push([seq, id, body]);
   tab.charactersRead = 0;
@@ -1357,18 +1359,61 @@ test('sorted, deleted, blank or non-text journal cells stop a pull', () => {
   }
 });
 
-test('a missing, legacy or lagging watermark permits the committed header', () => {
+test('a staged row cannot be published by raising G1 by hand', () => {
+  const { post, sheet } = setup();
+  assert.ok(post(begin(['YQ=='])).ok);
+  assert.ok(post(push(1, ['Yg=='], { done: false })).ok);
+  assert.equal(post(pull()).rows.length, 1);
+  sheet('Đồng bộ').rows[0][6] = 2;
+  assert.deepEqual(post(info).sync, { epoch, damaged: true });
+  for (const request of [pull(), pull(1), push(2, ['Yw==']), { sync: { epoch, cursor: 2 } }]) {
+    const reply = post(request);
+    assert.equal(reply.code, 'syncLayout');
+    assert.equal(reply.rows, undefined);
+  }
+  assert.ok(post(begin([], 'repaired', epoch)).ok);
+});
+
+test('a missing or legacy watermark permits the committed header', () => {
   const { app, post } = setup();
   const props = app.PropertiesService.getScriptProperties();
   assert.ok(post(begin(['YQ=='])).ok);
-  const old = props.getProperty('sync:epoch');
   assert.equal(post(push(1, ['Yg=='])).head, 2);
-  for (const mark of [null, epoch, old]) {
+  for (const mark of [null, epoch]) {
     if (mark === null) props.deleteProperty('sync:epoch');
     else props.setProperty('sync:epoch', mark);
     assert.equal(post(info).sync.head, 2);
     assert.equal(post(pull()).rows.length, 2);
   }
+});
+
+test('an interrupted commit accepts only its old and intended header positions', () => {
+  const { app, book, post, sheet } = setup();
+  const props = app.PropertiesService.getScriptProperties();
+  const mark = () => JSON.parse(props.getProperty('sync:epoch'));
+  assert.ok(post(begin(['YQ=='])).ok);
+  const old = mark();
+  const tab = sheet('Đồng bộ');
+  const header = tab.rows[0].slice();
+  function interruptFinalWrite(request) {
+    book.onWrite = (when, method) => {
+      if (when === 'before' && method === 'setProperty' && tab.rows[0][1] === request.epoch &&
+          tab.rows[0][6] === request.after + request.rows.length) throw Error('property unavailable');
+    };
+    const reply = post(request);
+    delete book.onWrite;
+    assert.equal(reply.code, 'write');
+    assert.deepEqual(mark(), { ...old, next: { epoch: request.epoch, first: tab.rows[0][5], head: tab.rows[0][6] } });
+  }
+  interruptFinalWrite(push(1, ['Yg==', 'Yw==']));
+  assert.equal(post(info).sync.head, 3);
+  tab.rows[0][6] = 2;
+  assert.equal(post(pull()).code, 'syncLayout');
+  tab.rows[0] = header;
+  assert.equal(post(info).sync.head, 1);
+  interruptFinalWrite(begin(['ZA=='], 'second', epoch));
+  assert.equal(post({ ...pull(), epoch: 'second' }).rows.length, 1);
+  assert.ok(post(push(1, ['YQ=='], { epoch: 'second' })).ok);
 });
 
 for (const [cell, column, value] of [['G1 lowered', 6, 1], ['F1 changed', 5, 3]]) {

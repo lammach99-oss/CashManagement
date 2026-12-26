@@ -117,12 +117,8 @@ enum GoldTradeStore {
         let stored = try context.fetch(FetchDescriptor<StoredAsset>(sortBy: [SortDescriptor(\.sortOrder)]))
         let assets = stored.isEmpty ? AssetStore.initialCards() : stored
         let book = assets.first { $0.syncKey == "gold-book" }
-        if let book, !book.isAutomatic, book.amount == 0, try book.holdings().coinIDs.isEmpty {
-            book.usesGoldTrades = true
-            return
-        }
         var candidate: StoredAsset?
-        for asset in assets where !asset.isAutomatic && asset !== book {
+        for asset in assets where !asset.isAutomatic {
             let holdings = try asset.holdings()
             guard holdings.coinIDs.isEmpty else { continue }
             if !holdings.isEmpty {
@@ -130,6 +126,10 @@ enum GoldTradeStore {
                 break
             }
             if asset.name.caseInsensitiveCompare("Vàng") == .orderedSame { candidate = asset }
+        }
+        if candidate == nil, let book, !book.isAutomatic, book.amount == 0,
+           (book.entries ?? []).isEmpty, (book.otherEntries ?? []).isEmpty, try book.holdings().isEmpty {
+            candidate = book
         }
         // Seed and link in the first trade's save, after all throwing reads.
         if stored.isEmpty {
@@ -146,6 +146,7 @@ enum GoldTradeStore {
                 index += 1
             }
             card = StoredAsset(name: name, colorIndex: 2, sortOrder: (assets.last?.sortOrder ?? 0) + 1)
+            // Only a new card: the key is the identity other devices already know an existing card by.
             if book == nil { card.syncKey = "gold-book" }
             context.insert(card)
         }

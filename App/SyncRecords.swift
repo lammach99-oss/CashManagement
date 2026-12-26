@@ -356,8 +356,11 @@ final class SyncRecords {
             $0.key.kind == .asset || $0.key.kind == .notice || ($0.key.kind == .credit && $0.record == nil)
         }
         let negative = checkBalance ? try negativeCards().map(\.syncKey) : []
-        // Remove targets after their arriving entries have been materialized.
-        let ordered = changes.filter { $0.record != nil } + changes.filter { $0.record == nil }
+        // Removing a credit rematches bank notices. Discard obsolete entries first.
+        let deletions = changes.filter { $0.record == nil }
+        let ordered = changes.filter { $0.record != nil }
+            + deletions.filter { $0.key.kind == .notice }
+            + deletions.filter { $0.key.kind != .notice }
         for change in ordered {
             guard let write = writers[change.key.kind] else { throw SyncError.invalidRecord }
             try write(change)
@@ -365,8 +368,8 @@ final class SyncRecords {
         try detachDeletedCredits(changes, prior: prior)
         try reconcileGoldCards()
         if plan.needsRebuild {
-            try PostingSession.stage(.rebuild, in: context)
             try flagConcurrentPurchases(prior: prior, sheet: plan.base)
+            try PostingSession.stage(.rebuild, in: context)
         }
         try cleanCategories()
         if checkBalance {
@@ -467,6 +470,7 @@ final class SyncRecords {
             }) {
                 candidates[row.amount]?.remove(at: match)
                 row.possibleDuplicate = true
+                row.coveredAt = nil
             }
         }
     }

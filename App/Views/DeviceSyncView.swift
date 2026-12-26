@@ -825,8 +825,7 @@ struct DeviceSyncView: View {
 
     private func takeOverRow(_ title: String) -> some View {
         Button {
-            guard !isDemo else { return }
-            showingTakeOverSheet = true
+            prepareTakeOver()
         } label: {
             Text(verbatim: title)
                 .font(AppFont.rowTitle)
@@ -880,8 +879,7 @@ struct DeviceSyncView: View {
                     isBusy: false,
                     isEnabled: true
                 ) {
-                    guard !isDemo else { return }
-                    showingTakeOverSheet = true
+                    prepareTakeOver()
                 }
             }
         }
@@ -1158,6 +1156,24 @@ struct DeviceSyncView: View {
                 if retry { try await deviceSync.retry() }
                 else { try await deviceSync.syncNow() }
                 referenceNow = Date()
+            } catch {
+                handleUnhandledError(error, previousState: previousState)
+            }
+        }
+    }
+
+    @MainActor
+    private func prepareTakeOver() {
+        guard !isDemo, !isActionBusy else { return }
+        let previousState = deviceSync.state
+        isActionBusy = true
+        busyLabel = "Đang kiểm tra Google Sheet…"
+        actionError = nil
+        Task { @MainActor in
+            defer { isActionBusy = false }
+            do {
+                try await deviceSync.prepareTakeOver()
+                showingTakeOverSheet = true
             } catch {
                 handleUnhandledError(error, previousState: previousState)
             }

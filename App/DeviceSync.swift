@@ -92,9 +92,10 @@ final class DeviceSync {
     }
 
     enum Operation {
-        case sync, poll, turnOn(String), join(String, Bool), takeOver(String)
+        case sync, poll, turnOn(String), join(String, Bool), prepareTakeOver, takeOver(String)
     }
 
+    private var preparedEpoch: String?
     private unowned let sheet: SheetSync
     private var keys: SyncKeys { sheet.keys }
 
@@ -134,6 +135,7 @@ final class DeviceSync {
     func join(password: String, replacingLocalData: Bool) async throws {
         try await sheet.perform(.join(password, replacingLocalData))
     }
+    func prepareTakeOver() async throws { try await sheet.perform(.prepareTakeOver) }
     func takeOver(password: String) async throws { try await sheet.perform(.takeOver(password)) }
     func syncNow() async throws { try await sheet.perform(.sync) }
     func leave() throws { try sheet.leaveSync() }
@@ -198,6 +200,7 @@ final class DeviceSync {
             try StoredSyncState.clear(in: context)
             if !disconnecting { context.insert(replacement) }
         }
+        preparedEpoch = nil
         display(disconnecting ? nil : replacement)
         if disconnecting { state = .notConnected }
         try keys.remove()
@@ -249,6 +252,7 @@ final class DeviceSync {
     }
 
     private func reset(_ stored: StoredSyncState, epoch: String) {
+        preparedEpoch = nil
         stored.epoch = epoch
         stored.starting = nil
         stored.cursor = 0
@@ -464,6 +468,7 @@ final class DeviceSync {
                 return cipher
             } catch SheetSyncError.stale {
                 let current = try await send(SyncRequest(action: "syncInfo")).sync
+                if replacing != nil && current?.epoch != replacing { throw SheetSyncError.epoch }
                 guard current?.epoch == replacing, attempt < 4 else { throw SheetSyncError.stale }
             }
         }
@@ -499,7 +504,7 @@ final class DeviceSync {
             try await recoverStart(epoch, stored: stored, context: context, send: send)
             if stored.epoch == epoch {
                 switch operation {
-                case .turnOn, .takeOver: operation = .sync
+                case .turnOn: operation = .sync
                 default: break
                 }
             }
@@ -514,15 +519,25 @@ final class DeviceSync {
             try await join(info, password: password, replace: replace, before: before,
                            stored: stored, context: context, send: send)
             return nil
-        case .turnOn(let password), .takeOver(let password):
-            let current = try await send(SyncRequest(action: "syncInfo")).sync
-            if case .takeOver = operation, let historyEpoch, current?.epoch != historyEpoch {
+        case .prepareTakeOver:
+            preparedEpoch = nil
+            guard let info = try await send(SyncRequest(action: "syncInfo")).sync, !info.epoch.isEmpty else {
                 throw SheetSyncError.epoch
             }
-            if case .turnOn = operation {
-                guard current == nil, stored.epoch == nil else { throw SheetSyncError.syncOn }
+            preparedEpoch = info.epoch
+            return nil
+        case .takeOver(let password):
+            let expected = preparedEpoch
+            preparedEpoch = nil
+            guard let expected, try await send(SyncRequest(action: "syncInfo")).sync?.epoch == expected else {
+                throw SheetSyncError.epoch
             }
-            cipher = try await start(password: password, replacing: current?.epoch, stored: stored,
+            cipher = try await start(password: password, replacing: expected, stored: stored,
+                                     context: context, send: send)
+        case .turnOn(let password):
+            let current = try await send(SyncRequest(action: "syncInfo")).sync
+            guard current == nil, stored.epoch == nil else { throw SheetSyncError.syncOn }
+            cipher = try await start(password: password, replacing: nil, stored: stored,
                                      context: context, send: send)
         case .sync, .poll:
             if case .poll = operation { poll = true }
@@ -534,7 +549,7 @@ final class DeviceSync {
             do {
                 let page = try await pull(cipher, after: stored.cursor, ownIDs: Set(stored.uploadIDs), send: send)
                 if poll && attempt == 0 && page.cursor == stored.cursor && !stored.visiblePending { return nil }
-                if sheet.deferIfHeld() {
+                if sheet.deferIfHeld(poll: poll) {
                     display(stored)
                     return nil
                 }
@@ -542,6 +557,9 @@ final class DeviceSync {
                 // A save during upload belongs to the next cycle, including its visible values.
                 let snapshot = try SheetSync.snapshot(in: context, token: token, complete: true)
                 try await upload(changes, start: nil, cipher: cipher, stored: stored, context: context, send: send)
+                if !stored.visiblePending {
+                    try save(context) { stored.visiblePending = true }
+                }
                 let reply = try await send(VisibleWrite(payload: snapshot, epoch: cipher.epoch, cursor: stored.cursor))
                 guard reply.spreadsheetName != nil else { throw SheetSyncError.response }
                 try save(context) {

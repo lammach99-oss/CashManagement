@@ -248,8 +248,14 @@ public struct Posting<ID: Hashable & Comparable> {
                 put(row)
             }
         case .count(let id, let counted):
-            guard var row = rows[id], row.notice != nil,
-                  (counted ? row.possibleDuplicate : row.countedByUser) else { return }
+            guard var row = rows[id], (counted ? row.possibleDuplicate : row.countedByUser) else { return }
+            if row.notice == nil {
+                row.countedByUser = counted
+                row.possibleDuplicate = !counted
+                row.coveredAt = nil
+                put(row)
+                break
+            }
             // On undo, reconsider the group's temporary match in arrival order.
             if !counted, let group = row.group {
                 for var peer in before.rows.values where peer.group == group && peer.matchesEntry {
@@ -407,6 +413,7 @@ public struct Posting<ID: Hashable & Comparable> {
                                 proposed: ID?) {
         let manual = group.filter { row in
             guard row.notice == nil, !row.isHistoryOnly, !row.isDetachedCardEntry,
+                  !row.possibleDuplicate || row.countedByUser,
                   DuplicateRule.canMatch(credit: row.creditKind, transfer: row.transfer) else {
                 return false
             }

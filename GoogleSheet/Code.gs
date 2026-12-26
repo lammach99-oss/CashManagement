@@ -626,7 +626,7 @@ function journal_(book, props) {
   // Earlier deployments stored only the epoch.
   let mark;
   try { mark = JSON.parse(raw); } catch (_) {}
-  if (!mark?.epoch) mark = { epoch: raw };
+  if (mark?.epoch === undefined) mark = { epoch: raw };
   const sheet = findSheet_(book, props, SYNC);
   if (sheet && sheet.getMaxColumns() >= 7) {
     const range = sheet.getRange(1, 1, 1, 7);
@@ -635,8 +635,9 @@ function journal_(book, props) {
     if (label === 'Mã phiên' && sheetNumber_(format) === 1 && validSession_(epoch, salt, check) &&
         first >= 2 && head >= 0 && head <= MAX_HEAD && first + head - 1 <= sheet.getMaxRows() &&
         !range.getFormulas()[0].some(Boolean)) {
-      if (mark.epoch === epoch && (head < mark.head || (mark.first !== undefined && first !== mark.first))) {
-        return { sheet, first, sync: { epoch, damaged: true } };
+      const matches = p => p?.epoch === epoch && p.first === first && p.head === head;
+      if (mark.head !== undefined && !matches(mark) && !matches(mark.next)) {
+        return { sheet, first, sync: { epoch: mark.epoch || epoch, damaged: true } };
       }
       return { sheet, first, sync: { epoch, salt, check, format: 1, head } };
     }
@@ -735,7 +736,12 @@ function appendJournal_(book, props, journal, data) {
   SpreadsheetApp.flush();
   const { salt, check } = start || sync;
   const header = ['Mã phiên', literal_(epoch), literal_(salt), literal_(check), 1, first, head];
-  const watermark = JSON.stringify({ epoch, first, head });
+  // A crash can leave either header. Staging alone never authorizes a higher head.
+  const next = { epoch, first, head };
+  const previous = { epoch: sync?.epoch ?? null, first: sync?.head == null ? null : journal.first,
+    head: sync?.head ?? null };
+  props.setProperty(EPOCH_KEY, JSON.stringify({ ...previous, next }));
+  const watermark = JSON.stringify(next);
   try {
     sheet.getRange(1, 1, 1, 7).setValues([header]);
     SpreadsheetApp.flush();

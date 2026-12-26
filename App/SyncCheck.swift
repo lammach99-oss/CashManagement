@@ -87,8 +87,23 @@ enum SyncCheck {
                    "concurrent save retained")
         for row in try b.fetch(FetchDescriptor<StoredSummaryPreference>()) { b.delete(row) }
         try b.save()
-        try await second.device.join(password: password, replacingLocalData: false)
+        step = "replace local repayment with unrelated Sheet debit"
+        guard let debit = try a.fetch(FetchDescriptor<StoredNotice>()).first(where: {
+            !$0.isManual && $0.amount == 45_000 && $0.accountLast4 == "0000"
+        }), let debitID = debit.syncID else { throw SyncError.invalidRecord }
+        let localLoan = try CreditStore.save(CreditDraft(kind: .loan, name: "Khoản tạm", amount: 90_000, remindersOn: false),
+                                             editing: nil, in: b)
+        let repayment = CreditMoveDraft(creditID: localLoan, transfer: .payDebt, amount: 45_000,
+                                       date: debit.receivedAt.addingTimeInterval(-60))
+        try CreditStore.record(repayment, accepting: [], in: b)
+        let beforeJoin = script.pushes
+        try await second.device.join(password: password, replacingLocalData: true)
+        guard let joined = try b.fetch(FetchDescriptor<StoredNotice>()).first(where: { $0.syncID == debitID })
+        else { throw SyncError.invalidRecord }
+        try expect(!joined.matchesEntry && NoticeSnapshot(joined).isCounted, "discarded repayment cannot cover Sheet debit")
         try expect(try contents(b) == original, "initial records equal")
+        try await second.device.syncNow()
+        try expect(script.pushes == beforeJoin, "replacement join uploads no spurious duplicate")
         try expect(try MissingNoticeStore.gaps(in: b).map(\.id).sorted() == MissingNoticeStore.gaps(in: a).map(\.id).sorted(),
                    "gap decisions portable")
         do {
@@ -310,7 +325,7 @@ enum SyncCheck {
         step = "accepted upload followed by failed visible write"
         cardB.name = "Sổ đã sửa"
         try b.save()
-        script.failVisible = true
+        script.failVisibleIn = b
         do {
             try await second.device.syncNow()
             try expect(false, "visible write should fail")
@@ -343,6 +358,7 @@ enum SyncCheck {
         let visible = script.writes
         try await first.perform(.poll)
         try expect(visible == script.writes, "quiet poll only pulls")
+        try await checkDeferredRounds(first, script: script)
         second.device = DeviceSync(sheet: second)
         try expect(second.device.message != nil && second.device.lastSuccess != nil, "offline restart status")
 
@@ -414,8 +430,18 @@ enum SyncCheck {
                    StoredSyncState.read(in: restored.mainContext) == nil &&
                    old.fetchCount(FetchDescriptor<StoredSyncBase>()) > 0, "only snapshot loses sync rows")
         let newPassword = UUID().uuidString
+        let held = UUID()
+        first.setSyncHold(held, active: true)
+        do {
+            try await first.device.prepareTakeOver()
+            try expect(false, "held form allowed takeover preparation")
+        } catch SheetSyncError.busy {}
+        first.setSyncHold(held, active: false)
         var joinedDuringStart = false
         try second.device.leave()
+        try await second.device.prepareTakeOver()
+        second.device = DeviceSync(sheet: second)
+        try await expectExpiredTakeOver(second, script: script, name: "restart requires fresh takeover preparation")
         // Force another multi-call start and join from the still-committed old journal.
         for i in 0...1000 { a.insert(StoredIgnoredGap("replacement-\(i)")) }
         try a.save()
@@ -423,12 +449,34 @@ enum SyncCheck {
             try await second.device.join(password: password, replacingLocalData: true)
             joinedDuringStart = try contents(b) == contents(old)
         }
+        try await first.device.prepareTakeOver()
+        try await third.device.prepareTakeOver()
         try await first.device.takeOver(password: newPassword)
         try expect(joinedDuringStart, "join during staged replacement sees old history")
         await second.sync()
         try expect(second.device.state == .joinAgain, "epoch change requires rejoin")
-        await third.sync()
+        try await expectExpiredTakeOver(third, script: script, name: "replacement after opening cannot be overwritten")
         try expect(third.device.state == .joinAgain, "other peer detects replacement")
+        try await third.device.prepareTakeOver()
+        step = "failed rejoin blocks every automatic trigger after restart"
+        script.duringPull = { throw SheetSyncError.network }
+        do {
+            try await second.device.join(password: newPassword, replacingLocalData: true)
+            try expect(false, "interrupted rejoin unexpectedly succeeded")
+        } catch SheetSyncError.network {}
+        second.device = DeviceSync(sheet: second)
+        let failed = DeviceSync.State.failed(SheetSyncError.network.localizedDescription)
+        try expect(try StoredSyncState.read(in: b)?.again == true && second.device.state == failed,
+                   "failed rejoin persisted")
+        let attempts = script.pulls + script.writes
+        second.setSyncHold(held, active: true)
+        second.schedule()
+        await second.syncAfterCapture()
+        await second.setSyncHold(held, active: false)?.value
+        try await second.perform(.poll)
+        await second.sync()
+        try expect(second.device.state == failed && attempts == script.pulls + script.writes,
+                   "automatic rounds preserve rejoin failure")
         step = "key cleanup failure after join"
         second.keys.failCleanup = true
         try await second.device.join(password: newPassword, replacingLocalData: true)
@@ -444,9 +492,26 @@ enum SyncCheck {
                 try expect(false, "damaged history accepted")
             } catch SheetSyncError.syncLayout {}
             try expect(first.device.state == .failed(SheetSyncError.syncLayout.localizedDescription), "damage explained")
+            if !remove {
+                await second.sync()
+                try expect(second.device.state == .failed(SheetSyncError.syncLayout.localizedDescription), "peer sees damage")
+                try await second.device.prepareTakeOver()
+            }
+            first.device = DeviceSync(sheet: first)
+            try await first.device.prepareTakeOver()
             try await first.device.takeOver(password: newPassword)
-            try expect(first.device.isOn, "takeover repairs history")
+            try expect(first.device.isOn, "prepared takeover repairs damaged history after restart")
+            if !remove {
+                try await expectExpiredTakeOver(third, script: script, name: "rejoin takeover bound to prepared epoch")
+                try await expectExpiredTakeOver(second, script: script, name: "damaged takeover bound to prepared epoch")
+                try second.device.leave()
+                second.device = DeviceSync(sheet: second)
+                try await second.device.prepareTakeOver()
+            } else {
+                try await expectExpiredTakeOver(second, script: script, name: "join takeover bound to prepared epoch")
+            }
         }
+        try await first.device.prepareTakeOver()
         script.loseCommit = true
         do {
             try await first.device.takeOver(password: password)
@@ -476,6 +541,46 @@ enum SyncCheck {
         try expect(try contents(a) == kept && !first.device.isOn && a.fetchCount(FetchDescriptor<StoredSyncBase>()) == 0,
                    "leave forgets base only")
         try timeMerge()
+    }
+
+    private static func checkDeferredRounds(_ sheet: SheetSync, script: Script) async throws {
+        step = "held poll resumes as a poll"
+        let token = UUID()
+        let pulls = script.pulls, writes = script.writes, pushes = script.pushes
+        sheet.setSyncHold(token, active: true)
+        try await sheet.perform(.poll)
+        try expect(script.pulls == pulls, "held poll waits")
+        await sheet.setSyncHold(token, active: false)?.value
+        try expect(script.pulls == pulls + 1 && script.writes == writes, "released quiet poll only pulls")
+        sheet.setSyncHold(token, active: true)
+        try await sheet.perform(.poll)
+        await sheet.sync()
+        try await sheet.perform(.poll)
+        await sheet.setSyncHold(token, active: false)?.value
+        try expect(script.pulls == pulls + 2 && script.writes == writes + 1, "full round wins between held polls")
+
+        step = "quiet visible write failure survives restart"
+        let context = try sheet.store()
+        script.failVisibleIn = context
+        do {
+            try await sheet.device.syncNow()
+            try expect(false, "quiet visible write should fail")
+        } catch SheetSyncError.network {}
+        sheet.device = DeviceSync(sheet: sheet)
+        try expect(try StoredSyncState.read(in: context)?.visiblePending == true, "quiet visible write marked pending")
+        try await sheet.perform(.poll)
+        try expect(try StoredSyncState.read(in: context)?.visiblePending == false &&
+                   script.writes == writes + 2 && script.pushes == pushes, "poll retries quiet write without uploading")
+    }
+
+    private static func expectExpiredTakeOver(_ sheet: SheetSync, script: Script, name: String) async throws {
+        step = name
+        let writes = script.writes
+        do {
+            try await sheet.device.takeOver(password: UUID().uuidString)
+            try expect(false, name)
+        } catch SheetSyncError.epoch {}
+        try expect(script.writes == writes, name)
     }
 
     private static func checkHolds(_ first: SheetSync, _ second: SheetSync,
@@ -659,6 +764,69 @@ enum SyncCheck {
         try MissingNoticeStore.ignore(gap, in: context)
     }
 
+    private static func checkGoldSelection() throws {
+        step = "1.5 gold selection precedes gold-book fallback"
+        let store = try DemoScreen.empty.makeContainer()
+        let context = store.mainContext
+        _ = try AssetStore.load(in: context)
+        let named = try asset("Vàng", in: context)
+        let key = named.syncKey
+        try GoldTradeStore.linkCard(in: context)
+        try expect(named.usesGoldTrades && key != nil && named.syncKey == key, "existing card keeps its identity")
+        named.syncKey = "gold-book"
+        named.usesGoldTrades = false
+        named.name = "Sổ cũ"
+        let other = StoredAsset(name: "Vàng", colorIndex: 1, sortOrder: 10)
+        let typed = StoredAsset(name: "Quỹ mẫu", colorIndex: 1, sortOrder: 11)
+        typed.holdingsData = try JSONEncoder().encode([Holding.gold(chi: 1)])
+        context.insert(other)
+        context.insert(typed)
+        try context.save()
+        try GoldTradeStore.linkCard(in: context)
+        try expect(typed.usesGoldTrades && !named.usesGoldTrades && !other.usesGoldTrades,
+                   "typed gold wins over name and book key")
+        typed.usesGoldTrades = false
+        typed.holdingsData = nil
+        try GoldTradeStore.linkCard(in: context)
+        try expect(other.usesGoldTrades && !named.usesGoldTrades, "gold name wins over empty book key")
+        other.usesGoldTrades = false
+        other.name = "Quỹ phụ"
+        try GoldTradeStore.linkCard(in: context)
+        try expect(named.usesGoldTrades, "empty unused book is the fallback")
+        named.usesGoldTrades = false
+        let row = StoredNotice(manualAt: Date())
+        context.insert(row)
+        row.otherCard = named
+        try context.save()
+        try GoldTradeStore.linkCard(in: context)
+        try expect(try !named.usesGoldTrades && asset("Vàng", in: context).syncKey != "gold-book",
+                   "entry reference prevents book reuse")
+    }
+
+    private static func checkBackupEligibility() throws {
+        step = "automatic backup retains 1.5 data threshold"
+        let store = try DemoScreen.empty.makeContainer()
+        let context = store.mainContext
+        _ = try AssetStore.load(in: context)
+        func joinOnly(_ name: String) throws {
+            try expect(try SheetSync.hasLocalData(in: context) &&
+                       !SheetSync.hasLocalData(in: context, forBackup: true), name)
+        }
+        let card = try asset("Vàng", in: context)
+        card.walletRole = nil
+        try context.save()
+        try joinOnly("wallet role alone only requires join confirmation")
+        card.walletRole = ""
+        try context.save()
+        let category = try EntryStore.addCategory(name: "Nhóm mẫu", direction: .outgoing, in: context)
+        try joinOnly("custom category alone only requires join confirmation")
+        try EntryStore.deleteCategory(id: category.id, in: context)
+        DailyTotal.record(in: context, now: Date().addingTimeInterval(-172_800))
+        try joinOnly("finished day alone only requires join confirmation")
+        try AssetStore.setAmount(0, id: card.persistentModelID, in: context)
+        try expect(try SheetSync.hasLocalData(in: context, forBackup: true), "typed zero still enables automatic backup")
+    }
+
     private static func checkRecurringCollision() throws {
         let container = try DemoScreen.empty.makeContainer()
         let context = container.mainContext
@@ -734,6 +902,8 @@ enum SyncCheck {
         try expect(assets.filter(\.usesGoldTrades).count == 1 && winner.usesGoldTrades &&
                    !assets.contains { $0.syncKey == "zz-empty" }
                    && !used.usesGoldTrades && used.amount == 0, "one gold card and retained posting")
+        try checkGoldSelection()
+        try checkBackupEligibility()
         let isolated = try DemoScreen.empty.makeContainer()
         let context = isolated.mainContext
         _ = try AssetStore.load(in: context)
@@ -771,7 +941,7 @@ enum SyncCheck {
         var visible: VisibleWrite?
         var cut = false
         var loseCommit = false
-        var failVisible = false
+        var failVisibleIn: ModelContext?
         var lists = 0
         var infoReply: String?
         var beforePush: (@MainActor (SyncRequest) async throws -> Void)?
@@ -810,8 +980,10 @@ enum SyncCheck {
                 }
             }
             if (request as? SheetSync.BackupRequest)?.action == "list" { lists += 1 }
-            if request is VisibleWrite && failVisible {
-                failVisible = false
+            if request is VisibleWrite, let context = failVisibleIn {
+                failVisibleIn = nil
+                try SyncCheck.expect(try !context.hasChanges && StoredSyncState.read(in: context)?.visiblePending == true,
+                                     "visible retry saved before transport")
                 throw SheetSyncError.network
             }
             let text = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
