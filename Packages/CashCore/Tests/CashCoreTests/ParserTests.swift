@@ -21,8 +21,7 @@ final class ParserTests: XCTestCase {
         XCTAssertEqual(tx.description, memo)
     }
 
-    func testOutgoingAssumptionAndUnicodeWhitespace() {
-        // The minus title is assumed. We have only observed an incoming notification.
+    func testOutgoingAndUnicodeWhitespace() {
         for sign in ["-", "\u{2212}"] {
             let title = "\t" + sign + "\u{a0}VND\u{a0}9,000 "
             let body = "Tài\tkhoản : 12345678\r\nSố\u{a0}dư:\tVND 0\r\nNội dung"
@@ -101,7 +100,109 @@ final class ParserTests: XCTestCase {
         }
     }
 
-    func testMoMoAlwaysNeedsReviewEvenWithBankShapedText() {
+    func testMoMoBankTransfersAndTopUp() {
+        for account in ["***1234", "000000001234"] {
+            let body = "Bạn đã chuyển thành công số tiền 20.000 đ đến NGUYEN VAN A (Techcombank), số tài khoản \(account)."
+            guard case let .parsed(tx) = parse("Chuyển tiền thành công", body, source: .momo)
+            else { return XCTFail() }
+            XCTAssertEqual(tx.direction, .outgoing)
+            XCTAssertEqual(tx.amount, 20_000)
+            XCTAssertEqual(tx.description, "NGUYEN VAN A")
+            XCTAssertNil(tx.balance)
+            XCTAssertNil(tx.accountLast4)
+        }
+        let body = "Quý Khách đã nạp thành công số tiền 1.250.000\u{a0}VND từ Ngân hàng Techcombank vào Ví MoMo."
+        guard case let .parsed(tx) = parse(" Nạp  tiền\tthành công ".decomposedStringWithCanonicalMapping,
+                                           body.decomposedStringWithCanonicalMapping, source: .momo)
+        else { return XCTFail() }
+        XCTAssertEqual(tx.amount, 1_250_000)
+        XCTAssertEqual(tx.direction, .incoming)
+        XCTAssertEqual(tx.description, "Nạp tiền từ Techcombank")
+        XCTAssertNil(tx.balance)
+    }
+
+    func testMoMoReceiverAndBankAllowBusinessNamesWithoutLeakingLongNumbers() {
+        for (receiver, bank, expected) in [
+            ("CONG TY ABC 123", "MB Bank", "CONG TY ABC 123"),
+            ("A & B, J.S.C / 7", "B.2 & C, D/E", "A & B, J.S.C / 7"),
+            ("ABC 000000001234", "Techcombank", "ABC ••••1234")
+        ] {
+            let body = "Bạn đã chuyển thành công số tiền 20.000 đ đến \(receiver) (\(bank)), số tài khoản ***1234."
+            guard case let .parsed(tx) = parse("Chuyển tiền thành công", body, source: .momo)
+            else { return XCTFail() }
+            XCTAssertEqual(tx.amount, 20_000)
+            XCTAssertEqual(tx.direction, .outgoing)
+            XCTAssertEqual(tx.description, expected)
+        }
+        for text in ["20.00 đ đến ABC 123", "20.000 đ đến ABC 3.000đ", "20.000đ và 10.000đ đến ABC"] {
+            let body = "Bạn đã chuyển thành công số tiền \(text) (MB Bank), số tài khoản ***1234."
+            guard case .needsReview(.noTemplate) = parse("Chuyển tiền thành công", body, source: .momo)
+            else { return XCTFail() }
+        }
+    }
+
+    private func paymentBody(_ amount: String, shop: String = "QUAN AN B") -> String {
+        "Bạn đã thực hiện thanh toán thành công cho \(shop) với số tiền \(amount). Nhấn để kiểm tra giao dịch ngay bạn nhé."
+    }
+
+    func testMoMoUsesOnlyThePaymentFieldAndRequiresTheSameShop() {
+        for shop in ["QUAN AN B", "Nạp tiền thất bại 22.000 ₫", "Hoàn tiền với số tiền 1.000đ"] {
+            let title = "Thanh toán \(shop) thành công"
+            guard case let .parsed(tx) = parse(title, paymentBody("93.000đ", shop: shop), source: .momo)
+            else { return XCTFail() }
+            XCTAssertEqual(tx.amount, 93_000)
+            XCTAssertEqual(tx.direction, .outgoing)
+            XCTAssertEqual(tx.description, shop)
+        }
+        guard case .needsReview(.noTemplate) = parse("Thanh toán C thành công", paymentBody("93.000đ"), source: .momo)
+        else { return XCTFail() }
+    }
+
+    func testMoMoQuotedMessageIsOnlyMemoText() {
+        let sender = "VND-TGTT-NGUYEN VAN A"
+        for message in ["NGUYEN VAN A chuyen tien FT00000000000000", "Đã hoàn tiền 30.000đ, thanh toán thất bại"] {
+            let body = "Số tiền 20.000 ₫, kèm lời nhắn: \"\(message)\"."
+            guard case let .parsed(tx) = parse("Nhận tiền chuyển khoản từ " + sender,
+                                               body.decomposedStringWithCanonicalMapping, source: .momo)
+            else { return XCTFail() }
+            XCTAssertEqual(tx.direction, .incoming)
+            XCTAssertEqual(tx.amount, 20_000)
+            XCTAssertEqual(tx.description, "\(sender): \(message)")
+        }
+    }
+
+    func testMoMoMessageKeepsReferenceButHidesAccount() {
+        let body = "Số tiền 20.000 ₫, kèm lời nhắn: \"TK 000000001234 FT00000000000000\"."
+        guard case let .parsed(tx) = parse("Nhận tiền chuyển khoản từ VND-TGTT-A", body, source: .momo)
+        else { return XCTFail() }
+        XCTAssertFalse(tx.description.contains("000000001234"))
+        XCTAssertTrue(tx.description.hasSuffix("FT00000000000000"))
+    }
+
+    func testMoMoRejectsInvalidAmountsAndIncompleteOrConflictingNotices() {
+        let title = "Thanh toán QUAN AN B thành công"
+        let body = paymentBody("93.000đ")
+        for amount in ["0đ", "00đ", "0.500đ", "1.25.000đ", ".000đ", "1234.000đ", "1..000đ", "20,000đ",
+                       "20000đ", "1.000.đ", "500 USD", "1.000đ 2.000đ", "9.223.372.036.854.775.808 ₫"] {
+            guard case .needsReview(.noTemplate) = parse(title, paymentBody(amount), source: .momo)
+            else { return XCTFail("Accepted an invalid amount") }
+        }
+        guard case .needsReview(.noTemplate) = parse(title, body, source: .momo, subtitle: "Đã hoàn 93.000đ")
+        else { return XCTFail("Accepted a conflicting subtitle") }
+        for (heading, text) in [
+            ("Liên kết thành công!", ""), ("Nạp tiền thành công", body),
+            ("Thanh toán QUAN AN B thất bại", body), ("Đã hoàn tiền", body),
+            (title, body.replacingOccurrences(of: "thành công", with: "thất bại")),
+            (title, body.replacingOccurrences(of: "thành công", with: "đang xử lý")),
+            (title, body + " Đã hoàn tiền."), (title, "Ưu đãi hoàn 93.000đ."),
+            ("Nhận tiền chuyển khoản từ VND-TGTT-A", "Số tiền 20.000 ₫, kèm lời nhắn: \"A\". Phí 500đ.")
+        ] {
+            guard case .needsReview(.noTemplate) = parse(heading, text, source: .momo)
+            else { return XCTFail("Accepted a conflicting notice") }
+        }
+    }
+
+    func testMoMoBankShapedTextStillNeedsReview() {
         for title in ["", "+ VND 5,000", "- VND 25"] {
             guard case .needsReview(.noTemplate) = parse(title, "Số dư: VND 20", source: .momo)
             else { return XCTFail() }

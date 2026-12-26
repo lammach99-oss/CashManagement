@@ -106,7 +106,8 @@ enum DuplicateRule {
     }
 
     /// One amount and direction. Deleted and user-counted rows link repeats but never match entries.
-    static func recount(_ banks: [Bank], entries: [Manual], deleting: Int? = nil) -> [Decision] {
+    static func recount(_ banks: [Bank], entries: [Manual], direction: Direction = .outgoing,
+                        deleting: Int? = nil) -> [Decision] {
         var result = banks.map { Decision(group: "", receivedAt: $0.notice.receivedAt, isRepeat: false) }
         var originals = [Int]()
         var priorMatches = [Int: (index: Int, fallback: Decision)]()
@@ -151,7 +152,8 @@ enum DuplicateRule {
             return result[i].inheritsLink(hasOwn: banks[i].creditID != nil || banks[i].hasTransfer)
         }
         var paired = Set<Int>()
-        for i in originals {
+        // Only a debit can fund a payment. Equal credits can belong to different wallets.
+        for i in originals where direction == .outgoing {
             guard !isMove(i), let source = banks[i].notice.source.profile.mayRepeat,
                   let other = originals.first(where: { j in
                       !paired.contains(j) && !isMove(j) && banks[j].notice.source == source &&

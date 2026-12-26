@@ -1,6 +1,6 @@
 # Sổ giao dịch
 
-Ứng dụng iPhone và iPad lưu thông báo giao dịch vào máy. Techcombank lấy số tiền và chiều giao dịch từ tiêu đề. Dạng ghi nợ `- VND 5,000` là giả định. MoMo luôn vào **Cần xem lại** cho đến khi có mẫu. Hai thông báo giống nhau trong vòng 10 phút chỉ được đánh dấu **Có thể trùng** khi đọc được số dư. Cả hai bản ghi đều được giữ.
+Ứng dụng iPhone và iPad lưu thông báo giao dịch vào máy. Techcombank lấy số tiền và chiều giao dịch từ tiêu đề. Với MoMo, ứng dụng đọc cả tiêu đề và nội dung để ghi nhận các khoản chuyển tiền, nhận tiền, nạp tiền và thanh toán. Thông báo chưa đọc được sẽ vào mục **Cần xem lại**. Hai thông báo giống nhau trong vòng 10 phút chỉ được đánh dấu **Có thể trùng** khi đọc được số dư. Cả hai bản ghi đều được giữ.
 
 ## Tài sản
 

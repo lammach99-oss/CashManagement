@@ -124,6 +124,17 @@ public struct Posting<ID: Hashable & Comparable> {
             creditID == nil && !possibleDuplicate && joinID == nil && (transfer == nil || transfer == .betweenCards)
         }
 
+        fileprivate var canAutoMove: Bool {
+            canMark && !countedByUser && !matchesEntry && categoryID == nil && categoryName == nil &&
+                creditKind == nil && (otherEnteredAt == nil || otherCard != nil)
+        }
+
+        fileprivate var transaction: Transaction? {
+            guard let notice, case let .parsed(tx) = BankParser.parse(notice),
+                  tx.direction == direction, tx.amount == amount else { return nil }
+            return tx
+        }
+
         fileprivate var key: String { syncID ?? String(describing: id) }
 
         fileprivate static func ordered(_ a: Self, _ b: Self) -> Bool {
@@ -182,10 +193,15 @@ public struct Posting<ID: Hashable & Comparable> {
         next.warnings = []
         next.preview = nil
         try next.update(change, before: self, now: now)
+        // Match manual entries and duplicates before considering either side of a move.
+        if case .notice(let row) = change, rows[row.id] == nil, let move = next.automaticMove(for: row.id) {
+            let posted = next
+            try next.update(move, before: posted, now: now, bankConfirmed: true)
+        }
         self = next
     }
 
-    private mutating func update(_ change: Change, before: Self, now: Date) throws {
+    private mutating func update(_ change: Change, before: Self, now: Date, bankConfirmed: Bool = false) throws {
         var affected = Set<ID>()
         var deleting: Row?
         var proposed: ID?
@@ -204,8 +220,8 @@ public struct Posting<ID: Hashable & Comparable> {
             if !row.isHistoryOnly { proposed = row.id }
         case .notice(var row):
             guard let source = row.notice?.source, row.amount > 0 else { throw Failure.unavailable }
-            if !source.profile.carriesBalance {
-                guard let card = self.card(for: source), card.selectable else { throw Failure.unavailable }
+            guard rows[row.id] == nil else { return }
+            if !source.profile.carriesBalance, let card = self.card(for: source), card.selectable {
                 row.card = card.id
                 row.enteredAt = row.arrivedAt ?? row.date
                 row.delta = row.direction == .incoming ? row.amount : -row.amount
@@ -267,7 +283,8 @@ public struct Posting<ID: Hashable & Comparable> {
             put(row)
         case .mark(let id, let other):
             let row = try marked(id, other: other)
-            if row.direction == .incoming, let source = cards[other], source.role != .automatic {
+            // The money has already moved, so a wallet recorded too low must not turn it into income.
+            if !bankConfirmed, row.direction == .incoming, let source = cards[other], source.role != .automatic {
                 let wallet = source.wallet(rows.values.filter { $0.id != id }, bank: nil)
                 if row.date > wallet.anchor && wallet.amount < row.amount { throw Failure.insufficientFunds }
             }
@@ -277,7 +294,8 @@ public struct Posting<ID: Hashable & Comparable> {
             for var part in before.rows.values where part.id == id || (row.joinID != nil && part.joinID == row.joinID) {
                 part.transfer = nil
                 part.otherCard = nil
-                part.otherEnteredAt = nil
+                // With no other card this timestamp never posts, but remembers the user's undo after reload.
+                part.otherEnteredAt = part.otherEnteredAt ?? part.date
                 part.joinID = nil
                 put(part)
             }
@@ -322,6 +340,38 @@ public struct Posting<ID: Hashable & Comparable> {
             try post(&row, before: before, now: now)
             rows[id] = row
         }
+    }
+
+    private func automaticMove(for id: ID) -> Change? {
+        guard let row = rows[id], row.canAutoMove, let source = row.notice?.source,
+              let wallet = card(for: .momo), wallet.selectable,
+              card(for: .techcombank)?.selectable == true else { return nil }
+        let peers = suggestions(for: id)
+        if peers.count == 1, let peer = rows[peers[0]], peer.canAutoMove, suggestions(for: peer.id) == [id] {
+            let (bank, cash) = source == .momo ? (peer, row) : (row, peer)
+            if cash.card == wallet.id, cash.transaction?.linksOtherWallet == true { return .join(bank.id, cash.id) }
+        }
+        guard source == .techcombank, let tx = row.transaction else { return nil }
+        if tx.linksOtherWallet { return .mark(id, other: wallet.id) }
+        guard let phone = tx.momoSenderPhone, confirmed(phone, for: row, from: wallet.id) else { return nil }
+        return .mark(id, other: wallet.id)
+    }
+
+    private func confirmed(_ phone: Substring, for credit: Row, from wallet: ID) -> Bool {
+        let field = "-\(phone)-"
+        var latest: Date?
+        var approved = false
+        for row in rows.values where row.direction == .incoming && row.notice?.source == .techcombank {
+            guard row.id != credit.id, row.date <= credit.date, row.date >= (latest ?? .distantPast),
+                  !row.possibleDuplicate || row.otherEnteredAt != nil,
+                  row.notice?.body.contains(field) == true, row.transaction?.momoSenderPhone == phone else { continue }
+            // 1.6 left no timestamp on undo. Treat an unmarked credit as a veto, including on ties.
+            let fromWallet = row.transfer == .betweenCards && row.otherCard == wallet
+            approved = latest == row.date ? approved && fromWallet : fromWallet
+            latest = row.date
+        }
+        guard let latest else { return false }
+        return approved && latest < credit.date
     }
 
     private func card(for source: BankSource) -> Card? {
@@ -436,10 +486,11 @@ public struct Posting<ID: Hashable & Comparable> {
         }
         var formerGroup: String?
         if let index = manual.firstIndex(where: { $0.id == deleted?.id }) {
-            formerGroup = DuplicateRule.recount(banks, entries: inputs(manual)).first { $0.matchedEntry == index }?.group
+            formerGroup = DuplicateRule.recount(banks, entries: inputs(manual), direction: direction)
+                .first { $0.matchedEntry == index }?.group
         }
         let entries = manual.filter { $0.id != deleted?.id }
-        let decisions = DuplicateRule.recount(banks, entries: inputs(entries),
+        let decisions = DuplicateRule.recount(banks, entries: inputs(entries), direction: direction,
                                               deleting: notices.firstIndex { $0.id == deleted?.id })
         var coverage = [Int: Date]()
         for (i, decision) in decisions.enumerated() {

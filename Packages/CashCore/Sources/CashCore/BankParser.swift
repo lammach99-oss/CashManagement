@@ -32,7 +32,8 @@ public enum BankSource: String {
                                  parser: BankParser.techcombank)
         case .momo:
             return SourceProfile(name: "MoMo", walletName: "Tiền mặt, MoMo", wallet: .cash,
-                                 carriesBalance: false, mayRepeat: .techcombank, templateVersion: 0, parser: nil)
+                                 carriesBalance: false, mayRepeat: .techcombank, templateVersion: 1,
+                                 parser: BankParser.momo)
         }
     }
 }
@@ -63,6 +64,14 @@ public struct Transaction {
     public let balance: Int64?
     public let accountLast4: String?
     public let description: String
+    let linksOtherWallet: Bool
+
+    var momoSenderPhone: Substring? {
+        guard direction == .incoming,
+              let sender = description.wholeMatch(of: #/[0-9]+-(0[0-9]{9})-[^-\r\n]+ chuyen tien qua MoMo/#)
+        else { return nil }
+        return sender.1
+    }
 }
 
 public enum ReviewReason: String {
@@ -85,7 +94,6 @@ public enum BankParser {
         let direction: Direction
         switch title.first {
         case "+": direction = .incoming
-        // Outgoing title is an assumption until a real Techcombank sample is available.
         case "-", "−": direction = .outgoing
         default: return .needsReview(.invalidTitle)
         }
@@ -120,8 +128,55 @@ public enum BankParser {
             }
             memo.append(line)
         }
+        let text = memo.joined(separator: "\n")
+        let topUp = direction == .outgoing && text.firstMatch(of: #/^NAP VI MOMO(?:\s|$)/#) != nil
         return .parsed(Transaction(direction: direction, amount: amount, balance: balance,
-                                   accountLast4: account, description: memo.joined(separator: "\n")))
+                                   accountLast4: account, description: text, linksOtherWallet: topUp))
+    }
+
+    fileprivate static func momo(_ notice: BankNotice) -> ParseResult {
+        func normalized(_ text: String) -> String {
+            text.precomposedStringWithCanonicalMapping.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        guard normalized(notice.subtitle).isEmpty else { return .needsReview(.noTemplate) }
+        let title = normalized(notice.title)
+        let body = normalized(notice.body)
+        func payment(_ direction: Direction, _ digits: Substring, _ memo: String, linksBank: Bool = false) -> ParseResult {
+            guard let amount = grouped(digits, separator: "."), amount > 0 else { return .needsReview(.noTemplate) }
+            return .parsed(Transaction(direction: direction, amount: amount, balance: nil,
+                                       accountLast4: nil, description: memo, linksOtherWallet: linksBank))
+        }
+
+        if title == "Chuyển tiền thành công",
+           let transfer = body.wholeMatch(of:
+               #/Bạn đã chuyển thành công số tiền ([0-9.]+) ?(?:đ|₫|VND) đến ([\p{L}0-9 &.,/'-]+) ?\(([\p{L}0-9 &.,/'-]+)\) ?, ?số tài khoản (?:\*{3} ?[0-9]{4}|[0-9]{4,}) ?\./#) {
+            let receiver = transfer.2.trimmingCharacters(in: .whitespaces)
+            let bank = transfer.3.trimmingCharacters(in: .whitespaces)
+            guard !receiver.isEmpty, !bank.isEmpty,
+                  ![receiver, bank].contains(where: { $0.firstMatch(of: #/[0-9] ?(?:đ|VND)\b/#) != nil })
+            else { return .needsReview(.noTemplate) }
+            return payment(.outgoing, transfer.1, SheetNotice.redact(receiver), linksBank: bank == "Techcombank")
+        }
+        if title == "Nạp tiền thành công",
+           let deposit = body.wholeMatch(of:
+               #/Quý Khách đã nạp thành công số tiền ([0-9.]+) ?(?:đ|₫|VND) từ Ngân hàng Techcombank vào Ví MoMo ?\./#) {
+            return payment(.incoming, deposit.1, "Nạp tiền từ Techcombank", linksBank: true)
+        }
+        if let shop = title.wholeMatch(of: #/Thanh toán (.+) thành công/#),
+           let receipt = body.wholeMatch(of:
+               #/Bạn đã thực hiện thanh toán thành công cho (.+) với số tiền ([0-9.]+) ?(?:đ|₫|VND) ?\. ?Nhấn để kiểm tra giao dịch ngay bạn nhé ?\./#),
+           shop.1 == receipt.1 {
+            return payment(.outgoing, receipt.2, String(shop.1))
+        }
+        if let sender = title.wholeMatch(of: #/Nhận tiền chuyển khoản từ (VND-TGTT-[\p{L} '-]+)/#),
+           let receipt = body.wholeMatch(of: #/Số tiền ([0-9.]+) ?(?:đ|₫|VND) ?, ?kèm lời nhắn ?: ?"([^"]*)" ?\./#) {
+            let message = receipt.2
+            let reference = message.firstMatch(of: #/(?:^| )FT[0-9]{14}$/#)
+            let end = reference?.range.lowerBound ?? message.endIndex
+            let text = SheetNotice.redact(String(message[..<end]))
+            return payment(.incoming, receipt.1, "\(sender.1): \(text)\(message[end...])", linksBank: reference != nil)
+        }
+        return .needsReview(.noTemplate)
     }
 
     private static func isDigit(_ byte: UInt8) -> Bool {
@@ -132,10 +187,14 @@ public enum BankParser {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard value.hasPrefix("VND") else { return nil }
         let number = value.dropFirst(3).trimmingCharacters(in: .whitespacesAndNewlines)
+        return grouped(number[...], separator: ",")
+    }
+
+    private static func grouped(_ number: Substring, separator: Character) -> Int64? {
         guard number == "0" || number.first != "0" else { return nil }
-        let groups = number.split(separator: ",", omittingEmptySubsequences: false)
+        let groups = number.split(separator: separator, omittingEmptySubsequences: false)
         guard let first = groups.first, !first.isEmpty,
-              groups.count == 1 || first.utf8.count <= 3,
+              (separator == "," && groups.count == 1) || first.utf8.count <= 3,
               groups.dropFirst().allSatisfy({ $0.utf8.count == 3 }),
               groups.allSatisfy({ $0.utf8.allSatisfy(isDigit) }) else { return nil }
         return Int64(groups.joined(separator: ""))
