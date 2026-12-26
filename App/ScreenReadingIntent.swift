@@ -122,6 +122,14 @@ struct ScreenCapture: Sendable {
                     return ScreenReading.Line(text: text, box: CGRect(x: box.minX, y: 1 - box.maxY,
                                                                        width: box.width, height: box.height))
                 }
+                #if DEBUG
+                if BackupEnvironment.demo {
+                    for line in lines {
+                        let box = [line.box.minX, line.box.minY, line.box.maxX, line.box.maxY].map { Int($0 * 1000) }
+                        FileHandle.standardError.write(Data("screen \(box) \(line.text)\n".utf8))
+                    }
+                }
+                #endif
                 let titles = lines.filter { $0.box.midY < 0.3 }.map {
                     $0.text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
                         .trimmingCharacters(in: .whitespacesAndNewlines)

@@ -8,7 +8,7 @@ on:
         description: Artifacts to build
         type: choice
         default: both
-        options: [both, screenshots, ipa]
+        options: [both, screenshots, checks, ipa]
       runner:
         description: Mac image; macos-26 is a fallback when no Xcode 27 machine is free
         type: choice
@@ -47,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [checks, light, variants, ipad]
+        part: ${{ fromJSON(inputs.target == 'checks' && '["checks"]' || '["checks", "light", "variants", "ipad"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -68,7 +68,7 @@ jobs:
           retention-days: 14
 
   build-ipa:
-    if: github.event_name == 'workflow_dispatch' && inputs.target != 'screenshots'
+    if: github.event_name == 'workflow_dispatch' && inputs.target != 'screenshots' && inputs.target != 'checks'
     needs: [core-tests, sheet-tests]
     runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 25

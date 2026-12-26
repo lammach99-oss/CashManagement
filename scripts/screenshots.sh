@@ -54,7 +54,7 @@ launch() {
     until grep -q demo-ready "$PWD/app-errors.txt"; do
         if (( waited >= ${3:-60} )) || { (( waited > 5 )) && ! kill -0 "$pid" 2>/dev/null; }; then
             echo "::error::$1 never became ready ($result)" >&2
-            tail -20 "$PWD/app-errors.txt" >&2 || true
+            tail -120 "$PWD/app-errors.txt" >&2 || true
             return 1
         fi
         sleep 1
@@ -64,7 +64,7 @@ launch() {
     if [[ ! "$pid" =~ ^[0-9]+$ ]] || ! kill -0 "$pid"; then
         echo "::error::App failed to stay running on $1 ($result)" >&2
         # A failed check names itself on standard error.
-        tail -20 "$PWD/app-errors.txt" >&2 || true
+        tail -120 "$PWD/app-errors.txt" >&2 || true
         return 1
     fi
 }

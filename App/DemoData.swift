@@ -66,6 +66,8 @@ enum DemoScreen: String {
             }
         }
         let calendar = LedgerFormat.calendar
+        // Name every layout that fails, so one run on the Mac tells all of them.
+        var wrong = [String]()
         let summary = await ScreenCapture.recognize(picture(921, 2000, [
             ("Số dư khả dụng", 50, 280, 32), ("đ12.500.000", 46, 346, 56), ("Quét mã", 710, 364, 30),
             ("Tổng hạn mức 20.000.000 >", 50, 440, 30), ("Hóa đơn cần thanh toán", 60, 538, 28),
@@ -73,10 +75,8 @@ enum DemoScreen: String {
             ("ⓘ Ngày đến hạn 11 tháng 01 2027", 60, 660, 29),
             ("Còn 16 ngày nữa hóa đơn sẽ quá hạn", 122, 752, 29), ("Hạn mức lên đến 100tr", 80, 1280, 32)
         ]))
-        guard summary.reading == .debt(owed: 7_500_000, limit: 20_000_000, toPay: 1_250_000,
-                                       due: Credit.date(forDay: 20270111, calendar: calendar)) else {
-            fatalError("screenCheck: summary")
-        }
+        if summary.reading != .debt(owed: 7_500_000, limit: 20_000_000, toPay: 1_250_000,
+                                    due: Credit.date(forDay: 20270111, calendar: calendar)) { wrong.append("summary") }
         let columns = await ScreenCapture.recognize(picture(623, 1217, [
             ("Thẻ mẫu", 76, 212, 25), ("•••• ••••", 76, 250, 19),
             ("Số dư hiện tại", 76, 322, 17), ("VND 894,000", 76, 344, 18),
@@ -86,10 +86,8 @@ enum DemoScreen: String {
             ("Thanh toán", 142, 504, 16), ("Thanh toán bằng Điểm Thưởng", 308, 504, 15),
             ("7.500.000 VND", 76, 606, 18), ("700.000 VND", 306, 606, 18)
         ]))
-        guard columns.reading == .debt(owed: 894_000, limit: nil, toPay: 0,
-                                       due: Credit.date(forDay: 20261225, calendar: calendar)) else {
-            fatalError("screenCheck: columns")
-        }
+        if columns.reading != .debt(owed: 894_000, limit: nil, toPay: 0,
+                                    due: Credit.date(forDay: 20261225, calendar: calendar)) { wrong.append("columns") }
         let bank = BankSource.techcombank.profile.name
         let receipt = await ScreenCapture.recognize(picture(921, 2000, [
             ("11:05", 108, 52, 32), ("Giao dịch thành công", 27, 272, 40), ("Chia sẻ", 720, 280, 26),
@@ -101,10 +99,9 @@ enum DemoScreen: String {
             ("Lưu người nhận để tìm lại nhanh hơn", 80, 1080, 28), ("Lưu", 766, 1080, 28)
         ]))
         let time = calendar.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 11, minute: 5))
-        guard let time, receipt.reading == .payment(amount: 50_000, date: time, reference: "100000000001",
-                                                   receiver: "NGUYEN VAN A", bank: bank) else {
-            fatalError("screenCheck: receipt layout")
-        }
+        guard let time else { fatalError("screenCheck: date") }
+        if receipt.reading != .payment(amount: 50_000, date: time, reference: "100000000001",
+                                       receiver: "NGUYEN VAN A", bank: bank) { wrong.append("receipt") }
         let list = await ScreenCapture.recognize(picture(921, 2000, [
             ("Thông báo", 340, 100, 44),
             ("Ưu đãi", 60, 205, 32), ("Tương tác", 310, 205, 32), ("Tin doanh nghiệp", 580, 205, 32),
@@ -123,8 +120,8 @@ enum DemoScreen: String {
         guard case .notices(let items)? = list.reading, case .notices? = list.cardIssue, items.count == 2,
               items[0].date == time.addingTimeInterval(-60), items[0].body.contains("20.000"),
               items[1].date == calendar.date(from: DateComponents(year: 2026, month: 12, day: 24, hour: 17, minute: 5)),
-              case .parsed(let parsed) = BankParser.parse(items[1].input), parsed.amount == 50_000 else {
-            fatalError("screenCheck: notice list")
+              case .parsed(let parsed) = BankParser.parse(items[1].input), parsed.amount == 50_000, wrong.isEmpty else {
+            fatalError("screenCheck: wrong \(wrong), notice list \(String(describing: list.reading))")
         }
         do {
             let key = EntryStore.stableID("receipt\n100000000001")
