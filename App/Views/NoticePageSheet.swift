@@ -12,7 +12,8 @@ struct NoticePageSheet: View {
     @State private var selected = Set<String>()
     @State private var error: String?
 
-    private var hasBankRows: Bool { page.contains { $0.state == .bank } }
+    private var hasBankRows: Bool { page.contains { $0.state == .bank || ($0.held && selected.contains($0.id)) } }
+    private var count: Int { page.filter { !$0.held && selected.contains($0.id) }.count }
 
     var body: some View {
         let covered = AppLock.shared.isLocked || AppLock.shared.isCovered
@@ -22,11 +23,11 @@ struct NoticePageSheet: View {
                     Text("Không đọc được giao dịch nào. Hãy chọn ảnh có đủ thời gian và nội dung thông báo.")
                         .font(AppFont.body)
                 } else {
-                    Text("Đã chọn \(selected.count) giao dịch")
+                    Text("Đã chọn \(count) giao dịch")
                         .font(AppFont.sectionHeading)
                         .listRowSeparator(.hidden)
                     ForEach(page) { item in
-                        if item.state == .add {
+                        if item.selectable {
                             Button {
                                 if !selected.insert(item.id).inserted { selected.remove(item.id) }
                             } label: {
@@ -52,7 +53,7 @@ struct NoticePageSheet: View {
             .readableColumn()
             .safeAreaInset(edge: .bottom) {
                 if !page.isEmpty {
-                    Button(selected.isEmpty && hasBankRows ? "Lưu thông báo" : "Thêm \(selected.count) giao dịch") {
+                    Button(count == 0 && hasBankRows ? "Lưu thông báo" : "Thêm \(count) giao dịch") {
                         save()
                     }
                     .font(AppFont.strong)
@@ -82,10 +83,10 @@ struct NoticePageSheet: View {
 
     private func row(_ item: ScreenNotice) -> some View {
         let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
-        let date = LedgerFormat.detailDateTime(item.notice.date, calendar: LedgerFormat.calendar)
+        let date = item.notice.date.map { LedgerFormat.detailDateTime($0, calendar: LedgerFormat.calendar) }
         return HStack(alignment: .top, spacing: 12) {
             Image(systemName: selected.contains(item.id) ? "checkmark.circle" : "circle")
-                .foregroundStyle(item.state == .add ? Color.primary : LedgerColors.secondaryText)
+                .foregroundStyle(item.selectable ? Color.primary : LedgerColors.secondaryText)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
                 layout {
@@ -94,18 +95,19 @@ struct NoticePageSheet: View {
                         .accessibilityLabel(LedgerFormat.spoken(name))
                     if let amount = item.amount, let direction = item.direction {
                         if !size.isAccessibilitySize { Spacer() }
-                        let value = LedgerFormat.signedAmount(amount, direction: direction)
+                        let value = LedgerFormat.signedAmount(amount, direction: direction, masked: false)
                         let label = direction == .incoming ? "Tiền vào" : "Tiền ra"
                         Text(value).font(AppFont.strong).monospacedDigit()
                             .accessibilityLabel("\(label), \(LedgerFormat.spoken(value))")
                     }
                 }
-                Text(date).font(AppFont.label).foregroundStyle(LedgerColors.secondaryText)
+                Text(date ?? "Không rõ ngày chụp").font(AppFont.label).foregroundStyle(LedgerColors.secondaryText)
+                if item.held { Text("Đã tính theo Techcombank").font(AppFont.labelStrong) }
                 switch item.state {
                 case .existing: Text("Đã có").font(AppFont.labelStrong)
-                case .bank: Text("Đã tính theo Techcombank").font(AppFont.labelStrong)
+                case .possible: Text("Có thể đã có").font(AppFont.labelStrong)
                 case .unreadable: Text("Không đọc được").font(AppFont.labelStrong)
-                case .add: EmptyView()
+                case .add, .bank: EmptyView()
                 }
             }
         }

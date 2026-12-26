@@ -1,6 +1,7 @@
 import AppIntents
 import CashCore
 import Foundation
+import ImageIO
 import Photos
 import PhotosUI
 import SwiftUI
@@ -20,19 +21,18 @@ struct ScreenReadingIntent: AppIntent {
         let url = image.fileURL
         let scoped = url?.startAccessingSecurityScopedResource() == true
         defer { if scoped { url?.stopAccessingSecurityScopedResource() } }
-        let created = try? url?.resourceValues(forKeys: [.creationDateKey]).creationDate
-        let taken = min(created ?? Date(), Date())
-        let capture = await ScreenCapture.recognize(image.data, capturedAt: taken)
+        let capture = await ScreenCapture.recognize(image.data, shortcutTime: Date())
         try QuickEntryRouter.shared.queue(capture)
         return .result()
     }
 }
 
 enum ScreenCaptureError: LocalizedError, Sendable {
-    case pending, noAccess, noRecent, unavailable, receipt, notices, unreadable
+    case pending, choose, noAccess, noRecent, unavailable, receipt, notices, unreadable
 
     var errorDescription: String? {
         switch self {
+        case .choose: return "Hãy chọn ảnh dư nợ."
         case .pending: return "Hãy kiểm tra ảnh trước rồi thử lại."
         case .noAccess: return "Không có quyền đọc ảnh mới nhất. Hãy chọn ảnh dư nợ."
         case .noRecent: return "Không tìm thấy ảnh chụp trong 15 phút qua. Hãy chọn ảnh dư nợ."
@@ -47,6 +47,7 @@ enum ScreenCaptureError: LocalizedError, Sendable {
 struct ScreenCapture: Sendable {
     let reading: ScreenReading?
     var cardIssue: ScreenCaptureError?
+    var capturedAt: Date?
 
     @MainActor static func requireAvailable() throws {
         if try BackupStore.shared.captureBlocked {
@@ -64,7 +65,8 @@ struct ScreenCapture: Sendable {
         if access == .notDetermined {
             access = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
         }
-        guard access == .authorized || access == .limited else { throw ScreenCaptureError.noAccess }
+        if access == .limited { throw ScreenCaptureError.choose }
+        guard access == .authorized else { throw ScreenCaptureError.noAccess }
         try Task.checkCancellation()
         let albums = PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .smartAlbumScreenshots,
                                                               options: nil)
@@ -85,7 +87,9 @@ struct ScreenCapture: Sendable {
         }
         guard let data else { throw ScreenCaptureError.unavailable }
         try Task.checkCancellation()
-        return await recognize(data, capturedAt: date)
+        let result = await recognize(data, capturedAt: date)
+        guard isRecent(result.capturedAt ?? date, now: Date()) else { throw ScreenCaptureError.noRecent }
+        return result
     }
 
     @MainActor
@@ -96,18 +100,46 @@ struct ScreenCapture: Sendable {
         if let id = item.itemIdentifier, access == .authorized || access == .limited {
             created = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject?.creationDate
         }
-        let taken = min(created ?? Date(), Date())
         let data = try? await item.loadTransferable(type: Data.self)
         try Task.checkCancellation()
         guard let data else { throw ScreenCaptureError.unavailable }
-        let capture = await recognize(data, capturedAt: taken)
+        let capture = await recognize(data, capturedAt: created)
         try Task.checkCancellation()
         try requireAvailable()
         return capture
     }
 
-    static func recognize(_ data: Data, capturedAt: Date = Date()) async -> Self {
+    private static func imageDate(_ data: Data) -> Date? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] else { return nil }
+        let exif = properties[kCGImagePropertyExifDictionary as String] as? [String: Any]
+        let png = properties[kCGImagePropertyPNGDictionary as String] as? [String: Any]
+        return imageDate(original: exif?[kCGImagePropertyExifDateTimeOriginal as String] as? String,
+                         offset: exif?[kCGImagePropertyExifOffsetTimeOriginal as String] as? String,
+                         png: png?[kCGImagePropertyPNGCreationTime as String] as? String)
+    }
+
+    static func imageDate(original: String?, offset: String?, png: String?) -> Date? {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.timeZone = TimeZone.current
+        if let original {
+            format.dateFormat = offset == nil ? "yyyy:MM:dd HH:mm:ss" : "yyyy:MM:dd HH:mm:ssXXXXX"
+            if let date = format.date(from: original + (offset ?? "")) { return date }
+        }
+        guard let png else { return nil }
+        for pattern in ["yyyy-MM-dd'T'HH:mm:ssXXXXX", "yyyy-MM-dd'T'HH:mm:ss.SSSXXXXX",
+                        "EEE, dd MMM yyyy HH:mm:ss z", "yyyy-MM-dd HH:mm:ssXXXXX",
+                        "yyyy-MM-dd HH:mm:ss", "yyyy:MM:dd HH:mm:ss"] {
+            format.dateFormat = pattern
+            if let date = format.date(from: png) { return date }
+        }
+        return nil
+    }
+
+    static func recognize(_ data: Data, capturedAt: Date? = nil, shortcutTime: Date? = nil) async -> Self {
         await Task.detached(priority: .userInitiated) {
+            let taken = imageDate(data) ?? capturedAt
             let request = VNRecognizeTextRequest()
             request.recognitionLevel = .accurate
             request.usesLanguageCorrection = false
@@ -123,7 +155,7 @@ struct ScreenCapture: Sendable {
                                                                        width: box.width, height: box.height))
                 }
                 #if DEBUG
-                if BackupEnvironment.demo {
+                if DemoScreen.current == .screenCheck {
                     for line in lines {
                         let box = [line.box.minX, line.box.minY, line.box.maxX, line.box.maxY].map { Int($0 * 1000) }
                         FileHandle.standardError.write(Data("screen \(box) \(line.text)\n".utf8))
@@ -134,8 +166,8 @@ struct ScreenCapture: Sendable {
                     $0.text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
                         .trimmingCharacters(in: .whitespacesAndNewlines)
                 }
-                var result = Self(reading: ScreenReading.read(lines, capturedAt: capturedAt,
-                                                              calendar: LedgerFormat.calendar))
+                let reading = ScreenReading.read(lines, capturedAt: taken ?? shortcutTime, calendar: LedgerFormat.calendar)
+                var result = Self(reading: reading, capturedAt: taken)
                 if case .notices? = result.reading {
                     result.cardIssue = .notices
                 } else if titles.contains(where: { $0.hasPrefix("giao dich thanh cong") }) {

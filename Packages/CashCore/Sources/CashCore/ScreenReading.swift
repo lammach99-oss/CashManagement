@@ -11,19 +11,25 @@ public enum ScreenReading: Equatable, Sendable {
     public struct Notice: Equatable, Sendable {
         public let title: String
         public let body: String
-        public let date: Date
+        public let date: Date?
         /// "2 giờ trước" can be almost an hour older than the date computed from it.
         public let slack: TimeInterval
 
-        public init(title: String, body: String, date: Date, slack: TimeInterval = 0) {
+        public init(title: String, body: String, date: Date?, slack: TimeInterval = 0) {
             self.title = title
             self.body = body
             self.date = date
             self.slack = slack
         }
 
-        public var input: BankNotice {
-            BankNotice(source: .momo, title: title, subtitle: "", body: body, receivedAt: date)
+        public var input: BankNotice? {
+            date.map { BankNotice(source: .momo, title: title, subtitle: "", body: body, receivedAt: $0) }
+        }
+
+        // Preserve hour precision through sync without putting a marker in the user's text.
+        fileprivate static let hourPrefix = "hour-"
+        public func newID() -> String {
+            (slack >= 3600 ? Self.hourPrefix : "") + UUID().uuidString
         }
     }
 
@@ -52,9 +58,10 @@ public enum ScreenReading: Equatable, Sendable {
         }
     }
 
-    public static func read(_ lines: [Line], capturedAt: Date = Date(), calendar: Calendar = Prices.calendar) -> Self? {
+    public static func read(_ lines: [Line], capturedAt: Date? = nil, calendar: Calendar = Prices.calendar,
+                            now: Date = Date()) -> Self? {
         let reader = Reader(lines: lines.filter { !$0.text.isEmpty && !$0.box.isEmpty }, calendar: calendar)
-        return reader.read(capturedAt: capturedAt)
+        return reader.read(capturedAt: capturedAt, now: now)
     }
 }
 
@@ -73,10 +80,13 @@ private extension String {
         var value = screenKey
         if value.hasSuffix(">") { value.removeLast() }
         value = value.trimmingCharacters(in: .whitespaces)
+        let before = value.count
         for token in ["vnd", "d", "₫"] {
             if value.hasPrefix(token) { value.removeFirst(token.count); break }
             if value.hasSuffix(token) { value.removeLast(token.count); break }
         }
+        // Vision reads the zero in "VND 0" as the letter O. Trust that only next to a currency.
+        if value.count < before { value = value.replacingOccurrences(of: "o", with: "0") }
         value = value.trimmingCharacters(in: .whitespaces)
         guard value.matches(#"^(0|[1-9][0-9]*|[1-9][0-9]{0,2}([.,])[0-9]{3}(?:\2[0-9]{3})*)$"#),
               let amount = Int64(value.filter(\.isNumber)), amount <= Portfolio.maximumAmount else { return nil }
@@ -94,11 +104,11 @@ private struct Reader {
         return found.count == 1 ? found.first : nil
     }
 
-    func read(capturedAt: Date) -> ScreenReading? {
+    func read(capturedAt: Date?, now: Date) -> ScreenReading? {
         let headers = ["thong bao", "trung tam thong bao", "notifications", "notification center"]
         let titles = lines.filter { $0.box.midY < 0.3 && headers.contains($0.text.screenKey) }
         if let header = titles.min(by: { $0.box.midY < $1.box.midY }) {
-            return .notices(notices(below: header, capturedAt: capturedAt))
+            return .notices(notices(below: header, capturedAt: capturedAt, now: now))
         }
         let summary = label("so du kha dung")
         let card = label("so du hien tai")
@@ -152,19 +162,18 @@ private struct Reader {
         }
     }
 
-    private func rows(_ input: [Line]) -> [String] { baselines(input).map(\.text) }
-
-    private func notices(below header: Line, capturedAt: Date) -> [ScreenReading.Notice] {
+    private func notices(below header: Line, capturedAt: Date?, now: Date) -> [ScreenReading.Notice] {
         let rows = baselines(lines.filter {
             $0.box.midY > header.box.maxY && $0.box.maxX > 0.09 &&
                 !$0.text.matches(#"^[•.·… ]{2,}$"#)
         })
         var result = [ScreenReading.Notice]()
         var time: Date?
+        var previous: CGRect?
         var slack: TimeInterval = 0
         var parts = [Line]()
         func finish() {
-            guard let time, parts.count >= 2, let last = parts.last,
+            guard previous != nil, parts.count >= 2, let last = parts.last,
                   last.box.maxY < 0.999, !last.text.hasSuffix("…"), !last.text.hasSuffix("...") else { return }
             let text = parts.map { $0.text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
             // Long sender and shop titles wrap too. Keep the title separate for the source parser.
@@ -186,17 +195,27 @@ private struct Reader {
                 parts.removeAll()
                 let start = separator.map { key.index(after: $0) } ?? stamp?.lowerBound ?? key.endIndex
                 let stamp = String(key[start...]).screenKey
-                time = noticeDate(stamp, capturedAt: capturedAt)
+                let unknown = capturedAt == nil && !stamp.contains("/")
+                let parsed = noticeDate(stamp, capturedAt: capturedAt ?? now, unknown: unknown)
+                previous = parsed == nil ? nil : row.box
+                time = unknown ? nil : parsed
                 slack = stamp.hasSuffix("gio truoc") ? 3600 : 0
-            } else if time != nil {
-                parts.append(row)
+            } else if let prior = previous {
+                if row.box.minY - prior.maxY > 2.5 * max(row.box.height, prior.height) {
+                    finish()
+                    previous = nil
+                    parts.removeAll()
+                } else {
+                    parts.append(row)
+                    previous = row.box
+                }
             }
         }
         finish()
         return result
     }
 
-    private func noticeDate(_ stamp: String, capturedAt: Date) -> Date? {
+    private func noticeDate(_ stamp: String, capturedAt: Date, unknown: Bool) -> Date? {
         if let relative = stamp.wholeMatch(of: #/([0-9]{1,3}) (giay|phut|gio) truoc/#),
            let count = Int(relative.1) {
             let seconds = relative.2 == "gio" ? 3600 : relative.2 == "phut" ? 60 : 1
@@ -219,7 +238,7 @@ private struct Reader {
             }
             event = date(full, hour: hour, minute: minute)
         }
-        guard let event, event <= capturedAt else { return nil }
+        guard let event, unknown || event <= capturedAt else { return nil }
         return event
     }
 
@@ -231,12 +250,22 @@ private struct Reader {
             let dy = $0.box.midY - box.midY
             guard $0.box.midY < bottom else { return false }
             if $0.box == box { return $0.text != anchor.text }
-            if abs(dy) < min(box.height, $0.box.height) * 0.65 { return $0.box.midX > box.midX }
-            return dy > 0 && (block || ($0.box.maxX >= box.minX - 0.06 && $0.box.minX <= box.maxX + 0.06))
+            if abs(dy) < min(box.height, $0.box.height) * 0.65 {
+                return $0.box.midX > box.midX && $0.box.minX - box.maxX <= 0.15
+            }
+            guard dy > 0 else { return false }
+            if block && key != "giao dich thanh cong" { return $0.box.minX <= box.maxX + 0.22 }
+            return $0.box.maxX > box.minX - 0.04 && $0.box.minX < box.maxX + 0.04
         }
         var parts = near
         if let tail = anchor.tail(after: key), !tail.isEmpty { parts.append(Line(text: tail, box: box)) }
-        return rows(parts)
+        let values = baselines(parts)
+        let firstValue = block ? values.first(where: { $0.text.contains(where: \.isNumber) }) : values.first
+        if !block || key == "giao dich thanh cong", let first = firstValue {
+            guard first.box.maxX > box.minX, first.box.minX < box.maxX || first.box.midY <= box.maxY,
+                  first.box.minY - box.maxY <= min(0.07, 3 * max(box.height, first.box.height)) else { return [] }
+        }
+        return values.map(\.text)
     }
 
     private func takeMoney(_ rows: inout [String]) -> Int64? {
@@ -297,6 +326,7 @@ private struct Reader {
               let time = date(digits[2...4].joined(separator: "/"), hour: hour, minute: minute) else { return nil }
         let target = field("toi", at: to, block: true)
         guard let receiver = target.first, receiver.contains(where: \.isLetter),
+              !receiver.screenKey.matches(#"^(luu|chia se|chuyen them|chia tien)\b"#),
               receiver.filter(\.isNumber).count < 6, receiver.money == nil else { return nil }
         let bank = target.dropFirst().first.flatMap { text -> String? in
             guard let suffix = text.range(of: #"\s*[-–]\s*[0-9][0-9 ]*$"#, options: .regularExpression) else { return nil }
@@ -308,16 +338,26 @@ private struct Reader {
 
 extension Posting {
     /// Match only against saved rows. A push can explain one item, never its equal neighbour.
-    public func existingMoMo(in page: [Row], slack: [ID: TimeInterval] = [:]) -> Set<ID> {
+    public func moMoMatches(in page: [Row], slack: [ID: TimeInterval] = [:]) -> (existing: Set<ID>, possible: Set<ID>) {
         let saved = rows.values.filter { $0.notice?.source == .momo }
-        func rank(_ item: Row, _ prior: Row) -> (Int, TimeInterval, ID) {
-            (item.notice?.body == prior.notice?.body ? 0 : 1, abs(item.date.timeIntervalSince(prior.date)), prior.id)
+        func body(_ row: Row) -> String {
+            (row.notice?.body ?? "").screenKey.filter { $0.isLetter || $0.isNumber }
         }
-        let choices = page.map { item in
-            saved.filter {
-                $0.direction == item.direction && $0.amount == item.amount &&
-                    $0.date.timeIntervalSince(item.date) <= DuplicateRule.window &&
-                    item.date.timeIntervalSince($0.date) <= DuplicateRule.window + (slack[item.id] ?? 0)
+        func rank(_ item: Row, _ prior: Row) -> (TimeInterval, ID) {
+            (abs(item.date.timeIntervalSince(prior.date)), prior.id)
+        }
+        var possible = Set<ID>()
+        let choices = page.map { item -> [Row] in
+            let text = body(item)
+            return saved.filter { prior in
+                let gap = abs(item.date.timeIntervalSince(prior.date))
+                guard item.direction == prior.direction, item.amount == prior.amount, gap <= 70 * 60 else { return false }
+                let tolerance = slack[item.id] ?? 0
+                if tolerance < 3600, item.syncID?.hasPrefix(ScreenReading.Notice.hourPrefix) != true,
+                   prior.syncID?.hasPrefix(ScreenReading.Notice.hourPrefix) != true,
+                   gap <= DuplicateRule.window + tolerance, !text.isEmpty, body(prior) == text { return true }
+                possible.insert(item.id)
+                return false
             }.sorted { rank(item, $0) < rank(item, $1) }
         }
         let order = page.indices.filter { !choices[$0].isEmpty }.sorted { a, b in
@@ -337,6 +377,40 @@ extension Posting {
             var visited = Set<ID>()
             _ = pair(index, visited: &visited)
         }
-        return Set(owner.values.map { page[$0].id })
+        let existing = Set(owner.values.map { page[$0].id })
+        return (existing, possible.subtracting(existing))
+    }
+
+    /// A held page row must never release a different payment or move a posting across a wallet anchor.
+    public func preservesLedger(_ before: Self) -> Bool {
+        let held = rows.values.filter {
+            before.rows[$0.id] == nil && $0.notice?.source == .momo && $0.possibleDuplicate && !$0.matchesEntry
+        }
+        for (id, old) in before.rows {
+            guard let row = rows[id] else { return false }
+            if old == row { continue }
+            guard old.amount == row.amount, old.direction == row.direction, old.isHistoryOnly == row.isHistoryOnly,
+                  old.card == row.card, old.otherCard == row.otherCard, old.delta == row.delta,
+                  old.enteredAt == row.enteredAt, old.otherEnteredAt == row.otherEnteredAt,
+                  old.transfer == row.transfer, old.joinID == row.joinID, old.date == row.date,
+                  old.countedByUser == row.countedByUser else { return false }
+            if old.possibleDuplicate == row.possibleDuplicate, old.matchesEntry == row.matchesEntry,
+               old.item.isCounted == row.item.isCounted, old.coveredAt == row.coveredAt { continue }
+            let bank = row.notice?.source == .techcombank
+            let newlyMatched = bank && row.balance != nil && !old.matchesEntry && row.matchesEntry &&
+                row.possibleDuplicate && old.coveredAt == row.coveredAt
+            let newlyCovered = row.notice == nil && old.coveredAt == nil && row.coveredAt != nil &&
+                old.possibleDuplicate == row.possibleDuplicate && old.matchesEntry == row.matchesEntry &&
+                rows.values.contains { bankRow in
+                    bankRow.notice?.source == .techcombank && bankRow.matchesEntry && bankRow.balance != nil &&
+                        bankRow.date == row.coveredAt && bankRow.amount == row.amount && bankRow.direction == row.direction
+                }
+            guard newlyMatched || newlyCovered, let date = (bank ? row.date : row.coveredAt),
+                  held.contains(where: {
+                      $0.amount == row.amount && $0.direction == row.direction &&
+                          abs($0.date.timeIntervalSince(date)) <= DuplicateRule.window
+                  }) else { return false }
+        }
+        return true
     }
 }

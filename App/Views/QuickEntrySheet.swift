@@ -26,6 +26,7 @@ struct QuickEntrySheet: View {
     @State private var creditCards: [CreditSnapshot] = []
     @State private var keptCardName: String? = nil
     @State private var maxDate = Date()
+    @State private var adjustedReceiptDate = false
     @State private var showRawNotice = false
     @State private var showingAddCategoryAlert = false
     @State private var newCategoryName = ""
@@ -94,9 +95,7 @@ struct QuickEntrySheet: View {
     }
 
     private var masksAmount: Bool {
-        if receiptMarker == nil {
-            guard case .edit = target.mode else { return false }
-        }
+        guard case .edit = target.mode else { return false }
         return LedgerFormat.hidesAmounts && !amountFocused && initialExpression.value != nil
             && expression == initialExpression
     }
@@ -191,6 +190,10 @@ struct QuickEntrySheet: View {
 
                             contentInputRow
                             if let receiptMarker {
+                                if adjustedReceiptDate {
+                                    Text("Giờ trên biên lai ở tương lai nên đã dùng giờ hiện tại.")
+                                        .font(AppFont.label)
+                                }
                                 Text(LedgerFormat.displayNote(receiptMarker))
                                     .font(AppFont.label)
                                     .foregroundStyle(LedgerColors.secondaryText)
@@ -637,7 +640,7 @@ struct QuickEntrySheet: View {
             switch target.mode {
             case .new:
                 if case .payment(let amount, let date, let reference, let receiver, _)? = target.capture?.reading {
-                    guard date <= maxDate else { throw EntryError.invalidDate }
+                    adjustedReceiptDate = date > maxDate
                     let source = availableCards.first { $0.role == BankSource.momo.profile.wallet }
                     loadedDraft = EntryDraft(amount: amount, content: receiver, date: date,
                                              card: source.map { .asset($0.id) } ?? .none,

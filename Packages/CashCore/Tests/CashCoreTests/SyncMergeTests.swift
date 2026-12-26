@@ -133,6 +133,10 @@ final class SyncMergeTests: XCTestCase {
                     local.fields[edited] = .integer(1)
                     var expected = remote
                     for key in group { expected.fields[key] = local.fields[key] }
+                    if kind == .credit, group.contains("billed") || group.contains("dueDay") {
+                        // These groups now come from different schedules.
+                        expected.fields["billed"] = nil
+                    }
                     let actual = try SyncMerge.record(base: old, local: local, remote: .upsert(remote))
                     XCTAssertEqual(actual, expected, edited)
                 }

@@ -11,7 +11,7 @@ enum NoticeError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .pageChanged: return "Danh sách giao dịch đã thay đổi. Hãy kiểm tra lại trước khi lưu."
-        case .manualOverlap: return "Nhiều giao dịch cùng số tiền khớp với một mục nhập tay. Hãy bỏ chọn các giao dịch này rồi kiểm tra riêng."
+        case .manualOverlap: return "Ảnh này có thể làm thay đổi giao dịch đã ghi. Chưa lưu. Hãy kiểm tra riêng các giao dịch cùng số tiền."
         case .openStore: return "Không mở được kho dữ liệu trên iPhone. Hãy mở khóa máy rồi thử lại."
         case .rawSave: return "Không lưu được thông báo gốc. Hãy kiểm tra dung lượng rồi chạy lại tác vụ."
         case .resultSave: return "Đã lưu thông báo gốc. Hãy mở chi tiết trong ứng dụng và chọn Phân tích lại."
@@ -64,7 +64,10 @@ private enum MoMoSenders {
 }
 
 struct ScreenNotice: Identifiable, Equatable {
-    enum State { case add, existing, bank, unreadable }
+    enum State { case add, possible, existing, bank, unreadable }
+
+    var selectable: Bool { state == .add || state == .possible }
+    var held = false
 
     let id: String
     let notice: ScreenReading.Notice
@@ -260,7 +263,7 @@ enum NoticeStore {
 
     static func preview(_ notices: [ScreenReading.Notice], in context: ModelContext) throws -> [ScreenNotice] {
         // IDs survive confirmation, but a relative timestamp cannot identify an event across scans.
-        try review(notices.map { ScreenNotice(id: UUID().uuidString, notice: $0) }, in: context)
+        try review(notices.map { ScreenNotice(id: $0.newID(), notice: $0) }, in: context)
     }
 
     private static func review(_ page: [ScreenNotice], in context: ModelContext) throws -> [ScreenNotice] {
@@ -269,8 +272,8 @@ enum NoticeStore {
         var items = page.map { ScreenNotice(id: $0.id, notice: $0.notice) }
         var candidates = [(Int, Money.Row)]()
         for index in items.indices {
-            let input = items[index].notice.input
-            guard input.receivedAt <= Date(), case .parsed(let transaction) = BankParser.parse(input) else { continue }
+            guard let input = items[index].notice.input, input.receivedAt <= Date(),
+                  case .parsed(let transaction) = BankParser.parse(input) else { continue }
             let record = StoredNotice(input)
             record.syncID = items[index].id
             candidates.append((index, row(record, input: input, transaction: transaction)))
@@ -280,13 +283,16 @@ enum NoticeStore {
         }
         let rows = candidates.map { $0.1 }
         let slack = Dictionary(uniqueKeysWithValues: candidates.map { ($0.1.id, items[$0.0].notice.slack) })
-        let existing = session.result.existingMoMo(in: rows, slack: slack)
+        let (existing, possible) = session.result.moMoMatches(in: rows, slack: slack)
         try session.propose(.notices(rows.filter { !existing.contains($0.id) }))
         for (index, candidate) in candidates {
             if existing.contains(candidate.id) {
                 items[index].state = .existing
             } else if let posted = session.result.rows[candidate.id] {
-                items[index].state = posted.matchesEntry ? .existing : posted.possibleDuplicate ? .bank : .add
+                items[index].held = posted.possibleDuplicate && !posted.matchesEntry
+                if posted.matchesEntry { items[index].state = .existing }
+                else if possible.contains(candidate.id) { items[index].state = .possible }
+                else { items[index].state = posted.possibleDuplicate ? .bank : .add }
             } else {
                 throw NoticeError.pageChanged
             }
@@ -296,13 +302,14 @@ enum NoticeStore {
 
     static func record(_ page: [ScreenNotice], selected: Set<String>, in context: ModelContext) throws {
         guard !context.hasChanges, try review(page, in: context) == page else { throw NoticeError.pageChanged }
-        let saving = page.filter { $0.state == .bank || ($0.state == .add && selected.contains($0.id)) }
+        let saving = page.filter { $0.state == .bank || ($0.selectable && selected.contains($0.id)) }
         guard !saving.isEmpty else { return }
         var expected = [String: Bool]()
-        let records = saving.map { item in
-            let record = StoredNotice(item.notice.input)
+        let records = try saving.map { item -> StoredNotice in
+            guard let input = item.notice.input else { throw NoticeError.pageChanged }
+            let record = StoredNotice(input)
             record.syncID = item.id
-            expected[item.id] = item.state == .bank
+            expected[item.id] = item.held
             return record
         }
         // Detached records enter SwiftData only when the whole posting has been checked.
@@ -339,9 +346,11 @@ enum NoticeStore {
             }
             if !parsed.isEmpty {
                 var session = try PostingSession(in: context)
+                let before = session.result
                 let notices = parsed.map { $0.0 }
                 try session.propose(.notices(parsed.map { $0.1 }), including: notices)
                 if let expected {
+                    guard session.result.preservesLedger(before) else { throw NoticeError.manualOverlap }
                     for (_, row) in parsed {
                         guard let key = row.syncID, let posted = session.result.rows[row.id] else {
                             throw NoticeError.pageChanged

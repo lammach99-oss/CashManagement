@@ -130,7 +130,8 @@ public enum SyncChange: Equatable, Sendable {
             // 1.6 preserves unknown fields even when retyping a balance. Bind the bill to that exact reading.
             if record.kind == .credit, let bill = fields["billed"] {
                 guard let typed = fields["typed"], let date = fields["typedAt"] else { throw SyncError.invalidRecord }
-                fields["billed"] = .object(["amount": bill, "balance": typed, "at": date])
+                fields["billed"] = .object(["amount": bill, "balance": typed, "at": date,
+                                            "due": fields["dueDay"] ?? .null, "close": fields["statementDay"] ?? .null])
             }
             row["fields"] = .object(fields)
         case .delete: row["deleted"] = .bool(true)
@@ -150,7 +151,8 @@ public enum SyncChange: Equatable, Sendable {
                       case .integer(let balance)? = reading["balance"], let at = reading["at"],
                       at.dateValue != nil, amount >= 0, amount <= balance else { throw SyncError.invalidRecord }
                 fields["billed"] = fields["typed"] == .integer(balance) && fields["typedAt"] == at
-                    ? .integer(amount) : nil
+                    && reading["due"] == (fields["dueDay"] ?? .null)
+                    && reading["close"] == (fields["statementDay"] ?? .null) ? .integer(amount) : nil
             }
             self = .upsert(SyncRecord(kind: key.kind, id: id, fields: fields))
         } else if row["deleted"] == .bool(true) {

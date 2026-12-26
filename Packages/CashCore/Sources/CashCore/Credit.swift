@@ -135,6 +135,15 @@ public enum Credit {
         calendar.date(from: DateComponents(year: key / 10_000, month: key / 100 % 100, day: key % 100))
     }
 
+    public static func isCurrentDue(_ date: Date, schedule: CreditSchedule, now: Date, calendar: Calendar) -> Bool {
+        let current = cycle(schedule, today: calendar.startOfDay(for: now), offset: 0, calendar: calendar)
+        return current.due.map { calendar.isDate(date, inSameDayAs: $0) } ?? false
+    }
+
+    public static func retainedBill(_ billed: Int64?, from prior: CreditSchedule, to schedule: CreditSchedule) -> Int64? {
+        prior == schedule ? billed : nil
+    }
+
     public static func status(typed: Int64, typedAt: Date, billed: Int64? = nil, createdAt: Date, terms: CreditTerms,
                               entries: [CreditEntry], settledStatement: Int?, now: Date,
                               calendar: Calendar) -> CreditStatus {

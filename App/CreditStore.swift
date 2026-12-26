@@ -132,7 +132,7 @@ enum CreditStore {
     }
 
     @discardableResult
-    static func save(_ draft: CreditDraft, editing id: PersistentIdentifier?, fromScreen: Bool = false,
+    static func save(_ draft: CreditDraft, editing id: PersistentIdentifier?, screenDue: Date? = nil,
                      accepting: [EntryWarning] = [],
                      in context: ModelContext) throws -> PersistentIdentifier {
         let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -178,15 +178,30 @@ enum CreditStore {
             installment = result.monthlyPayment
             retype = previous?.status.owed != amount
         } else {
-            retype = fromScreen || previous == nil || (draft.originalAmount != amount && previous?.status.owed != amount)
+            retype = screenDue != nil || previous == nil || (draft.originalAmount != amount && previous?.status.owed != amount)
         }
         let range = 1...Portfolio.maximumAmount
         guard let amount, (!retype || (0...Portfolio.maximumAmount).contains(amount) ||
                            (draft.plan != nil && previous != nil && amount < 0)),
               range.contains(limit ?? 1), range.contains(installment ?? 1) else { throw CreditError.amount }
-        if fromScreen {
+        var bill: Int64?
+        if let screenDue {
             guard draft.kind == .card, amount >= 0, (0...amount).contains(draft.billed ?? 0) else { throw CreditError.amount }
             if draft.billed != nil && dueDay == nil { throw CreditError.schedule }
+            if Credit.isCurrentDue(screenDue, schedule: draft.schedule, now: now, calendar: LedgerFormat.calendar) {
+                bill = draft.billed
+            }
+        } else if let previous, let old, previous.billed != nil {
+            bill = Credit.retainedBill(previous.billed, from: previous.schedule, to: draft.schedule)
+            if retype, bill != nil {
+                // Retyping resets the payment anchor. Carry only the remainder of an active bill.
+                if let start = previous.status.statementKey, Credit.dayKey(old.typedAt, calendar: LedgerFormat.calendar) >= start {
+                    if case .toPay(let remaining, _) = previous.status.state { bill = remaining } else { bill = 0 }
+                    guard (bill ?? 0) <= amount else { throw CreditError.amount }
+                } else {
+                    bill = nil
+                }
+            }
         }
         let planData = try draft.plan.map { try JSONEncoder().encode($0) }
         let spending = draft.kind == .loan && draft.paymentsAreSpending
@@ -209,11 +224,11 @@ enum CreditStore {
             // Change principal by the repricing difference. Payments stay live, including later edits/deletions.
             credit.typed = Int64(clamping: Int128(credit.typed) + Int128(amount) - Int128(previous.status.owed))
         } else if retype {
-            credit.billed = fromScreen ? draft.billed : nil
             credit.typed = opening ? 0 : amount
             // Even on a clock with coarse resolution the opening must follow the zero balance.
             credit.typedAt = opening ? now.addingTimeInterval(-0.001) : now
         }
+        credit.billed = bill
         credit.name = name
         credit.updatedAt = now
         credit.dueDateKey = dueKey

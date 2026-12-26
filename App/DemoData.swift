@@ -46,6 +46,14 @@ enum DemoScreen: String {
     @MainActor
     private static func checkScreen(in context: ModelContext) async {
         let now = Date()
+        let pngTime = "2026-12-26T03:00:00Z"
+        guard let date = ScreenCapture.imageDate(original: nil, offset: nil, png: pngTime),
+              ScreenCapture.imageDate(original: "2026:12:26 10:00:00", offset: "+07:00", png: nil) == date,
+              ScreenCapture.imageDate(original: "2026:12:26 10:00:00", offset: "+07:00",
+                                      png: "2026-12-25T03:00:00Z") == date,
+              ScreenCapture.imageDate(original: nil, offset: nil, png: nil) == nil else {
+            fatalError("screenCheck: capture time")
+        }
         guard ScreenCapture.isRecent(now, now: now),
               ScreenCapture.isRecent(now.addingTimeInterval(-900), now: now),
               !ScreenCapture.isRecent(now.addingTimeInterval(-901), now: now),
@@ -120,8 +128,8 @@ enum DemoScreen: String {
         guard case .notices(let items)? = list.reading, case .notices? = list.cardIssue, items.count == 2,
               items[0].date == time.addingTimeInterval(-60), items[0].body.contains("20.000"),
               items[1].date == calendar.date(from: DateComponents(year: 2026, month: 12, day: 24, hour: 17, minute: 5)),
-              case .parsed(let parsed) = BankParser.parse(items[1].input), parsed.amount == 50_000, wrong.isEmpty else {
-            fatalError("screenCheck: wrong \(wrong), notice list \(String(describing: list.reading))")
+              let input = items[1].input, case .parsed(let parsed) = BankParser.parse(input), parsed.amount == 50_000, wrong.isEmpty else {
+            fatalError("screenCheck: wrong \(wrong), check notice list")
         }
         do {
             let key = EntryStore.stableID("receipt\n100000000001")
@@ -176,7 +184,8 @@ enum DemoScreen: String {
                       date: now.addingTimeInterval(-7200)),
                 .init(title: "Thông báo khác", body: "Mẫu chưa hỗ trợ.", date: now.addingTimeInterval(-86400))
             ]
-            try NoticeStore.record(items[2].input, in: context)
+            guard let saved = items[2].input else { throw SyncError.invalidRecord }
+            try NoticeStore.record(saved, in: context)
             try QuickEntryRouter.shared.queue(ScreenCapture(reading: .notices(items)))
             return container
         }

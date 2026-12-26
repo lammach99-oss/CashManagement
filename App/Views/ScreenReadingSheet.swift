@@ -12,13 +12,21 @@ struct ScreenReadingSheet: View {
     @State private var manualCredit = false
 
     var body: some View {
+        let covered = AppLock.shared.isLocked || AppLock.shared.isCovered
+        content
+            .opacity(covered ? 0 : 1)
+            .accessibilityHidden(covered)
+            .disabled(covered)
+    }
+
+    @ViewBuilder private var content: some View {
         switch reading {
         case .notices(let items):
             NoticePageSheet(notices: items)
         case .payment:
             QuickEntrySheet(target: target)
         case .debt(let owed, let limit, let toPay, let due):
-            DebtConfirmation(owed: owed, limit: limit, toPay: toPay, due: due)
+            DebtConfirmation(owed: owed, limit: limit, toPay: toPay, due: due, capturedAt: target.capture?.capturedAt)
         case nil:
             if manualEntry {
                 QuickEntrySheet(target: QuickEntryTarget(mode: .new))
@@ -54,13 +62,17 @@ struct CardScreenshotSheet: View {
     @State private var photo: PhotosPickerItem?
     @State private var issue: ScreenCaptureError?
     @State private var failure: String?
-    @State private var reading: ScreenReading?
+    @State private var capture: ScreenCapture?
 
     var body: some View {
         let covered = AppLock.shared.isLocked || AppLock.shared.isCovered
         ZStack {
-            if case .debt(let owed, let limit, let toPay, let due)? = reading {
-                DebtConfirmation(owed: owed, limit: limit, toPay: toPay, due: due, initialCreditID: creditID)
+            if case .debt(let owed, let limit, let toPay, let due)? = capture?.reading {
+                DebtConfirmation(owed: owed, limit: limit, toPay: toPay, due: due, capturedAt: capture?.capturedAt,
+                                 initialCreditID: creditID, chooseAnother: {
+                    issue = .choose
+                    capture = nil
+                })
             } else {
                 NavigationStack {
                     VStack(alignment: .leading, spacing: 12) {
@@ -98,7 +110,7 @@ struct CardScreenshotSheet: View {
         .accessibilityHidden(covered)
         .disabled(covered)
         .task(id: photo) {
-            if reading == nil, failure == nil, issue == nil || photo != nil {
+            if capture == nil, failure == nil, issue == nil || photo != nil {
                 await read(photo)
             }
         }
@@ -108,7 +120,7 @@ struct CardScreenshotSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(issue.localizedDescription).font(AppFont.body)
             if issue == .noRecent {
-                Text("Trong ứng dụng cho vay, nhấn cùng lúc nút sườn và nút tăng âm lượng để chụp màn hình. Quay lại thẻ và nhấn “Cập nhật từ ảnh chụp”.")
+                Text("Trong ứng dụng ngân hàng hoặc ví, nhấn cùng lúc nút sườn và nút tăng âm lượng để chụp màn hình. Quay lại thẻ và nhấn “Cập nhật từ ảnh chụp”.")
                     .font(AppFont.label)
                     .foregroundStyle(LedgerColors.secondaryText)
             }
@@ -129,7 +141,7 @@ struct CardScreenshotSheet: View {
             try ScreenCapture.requireAvailable()
             if let problem = capture.cardIssue { throw problem }
             switch capture.reading {
-            case .debt: reading = capture.reading
+            case .debt: self.capture = capture
             case .notices: throw ScreenCaptureError.notices
             case .payment: throw ScreenCaptureError.receipt
             case nil: throw ScreenCaptureError.unreadable
@@ -161,8 +173,8 @@ struct ScreenCardMemory {
     private let key: String
 
     init(hasLimit: Bool, defaults: UserDefaults?) {
-        self.defaults = defaults
-        key = "screen.credit." + EntryStore.stableID(hasLimit ? "available and limit" : "two columns")
+        self.defaults = hasLimit ? defaults : nil
+        key = "screen.credit." + EntryStore.stableID("available and limit")
     }
 
     func choice(startingFrom id: PersistentIdentifier?, among cards: [CreditSnapshot],
@@ -200,7 +212,9 @@ private struct DebtConfirmation: View {
     let limit: Int64?
     let toPay: Int64?
     let due: Date?
+    var capturedAt: Date?
     var initialCreditID: PersistentIdentifier?
+    var chooseAnother: (() -> Void)?
 
     private enum Field: Hashable { case name, amount, limit, bill }
     @FocusState private var focus: Field?
@@ -211,6 +225,8 @@ private struct DebtConfirmation: View {
     @State private var ceiling = ""
     @State private var bill = ""
     @State private var date = Date()
+    @State private var editedDate = false
+    @State private var editedLimit = false
     @State private var loaded = false
     @State private var error: String?
 
@@ -218,13 +234,6 @@ private struct DebtConfirmation: View {
     private var calendar: Calendar { LedgerFormat.calendar }
     private var memory: ScreenCardMemory {
         ScreenCardMemory(hasLimit: limit != nil, defaults: owed != nil && !BackupEnvironment.demo ? .standard : nil)
-    }
-
-    private var cycleDue: Date? {
-        let now = Date()
-        let terms = CreditTerms(kind: .card, schedule: schedule)
-        return Credit.status(typed: 0, typedAt: now, createdAt: now, terms: terms, entries: [],
-                             settledStatement: nil, now: now, calendar: calendar).due
     }
 
     private var schedule: CreditSchedule {
@@ -243,18 +252,40 @@ private struct DebtConfirmation: View {
             ScrollView {
                 if loaded {
                     VStack(alignment: .leading, spacing: 12) {
-                        Picker("Thẻ tín dụng", selection: $selection) {
-                            Text("Chọn thẻ").tag(ScreenCardChoice.unselected)
-                            ForEach(cards) { card in
-                                Text(card.name).tag(ScreenCardChoice.existing(card.id))
-                            }
-                            Text("Thêm thẻ mới").tag(ScreenCardChoice.new)
+                        if let capturedAt {
+                            Text("Ảnh chụp \(LedgerFormat.detailDateTime(capturedAt, calendar: calendar))")
+                                .font(AppFont.label)
+                                .foregroundStyle(LedgerColors.secondaryText)
                         }
-                        .pickerStyle(.menu)
+                        if let chooseAnother {
+                            Button("Chọn ảnh khác", action: chooseAnother).frame(minHeight: 44)
+                        }
+                        let stacked = size.isAccessibilitySize
+                        let row = stacked ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+                        row {
+                            Text("Thẻ").font(AppFont.rowTitle).accessibilityHidden(true)
+                            if !stacked { Spacer() }
+                            Picker("Thẻ tín dụng", selection: $selection) {
+                                Text("Chọn thẻ").tag(ScreenCardChoice.unselected)
+                                ForEach(cards) { card in
+                                    Text(card.name).tag(ScreenCardChoice.existing(card.id))
+                                }
+                                Text("Thêm thẻ mới").tag(ScreenCardChoice.new)
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                            // The menu keeps its own inset. Line its text up with the amounts below.
+                            .padding(stacked ? .leading : .trailing, -12)
+                            .onChange(of: selection) { _, _ in fillDefaults() }
+                        }
                         .frame(minHeight: 44)
-                        .onChange(of: selection) { _, _ in fill() }
+                        if !selection.canSave {
+                            Text("Chọn thẻ của ảnh này để lưu.")
+                                .font(AppFont.label)
+                                .foregroundStyle(LedgerColors.secondaryText)
+                        }
                         if let selected {
-                            let previous = LedgerFormat.displayAmount(selected.status.owed)
+                            let previous = LedgerFormat.unsignedAmount(selected.status.owed)
                             Text("Dư nợ hiện tại: \(previous)")
                                 .font(AppFont.body)
                                 .foregroundStyle(LedgerColors.secondaryText)
@@ -269,7 +300,7 @@ private struct DebtConfirmation: View {
                         Divider()
                         money("Hạn mức", $ceiling, .limit)
                         if let saved = selected?.limit, let limit, saved != limit {
-                            let old = LedgerFormat.displayAmount(saved)
+                            let old = LedgerFormat.unsignedAmount(saved)
                             let message = "Hạn mức trên ảnh khác hạn mức đã lưu (\(old)). Hãy kiểm tra lại thẻ."
                             Text(message)
                                 .font(AppFont.strong)
@@ -283,7 +314,10 @@ private struct DebtConfirmation: View {
                                 .foregroundStyle(LedgerColors.secondaryText)
                         }
                         Divider()
-                        DatePicker("Ngày đến hạn", selection: $date, displayedComponents: .date)
+                        DatePicker("Ngày đến hạn", selection: Binding(get: { date }, set: {
+                            date = $0
+                            editedDate = true
+                        }), displayedComponents: .date)
                             .disabled(!selection.canSave)
                             .font(AppFont.rowTitle)
                             .frame(minHeight: 44)
@@ -294,8 +328,9 @@ private struct DebtConfirmation: View {
                         }
                         Text("Khi lưu: \(CreditFormat.scheduleSummary(schedule, calendar: calendar))")
                             .font(AppFont.body)
-                        if let cycleDue, !calendar.isDate(date, inSameDayAs: cycleDue) {
-                            Text("Hạn kỳ hiện tại là \(LedgerFormat.dayMonthYear(cycleDue, calendar: calendar)). Hãy kiểm tra ngày trên ảnh.")
+                        if selection.canSave, !bill.isEmpty,
+                           !Credit.isCurrentDue(date, schedule: schedule, now: Date(), calendar: calendar) {
+                            Text("Số cần trả trên ảnh thuộc kỳ khác nên không được lưu.")
                                 .font(AppFont.strong)
                         }
                     }
@@ -335,18 +370,16 @@ private struct DebtConfirmation: View {
     private func money(_ title: String, _ value: Binding<String>, _ field: Field) -> some View {
         let stacked = size.isAccessibilitySize
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
-        let masked = LedgerFormat.hidesAmounts && focus != field && !value.wrappedValue.isEmpty
         let displayed = Binding<String>(get: {
-            if masked { return "" }
             if focus != field, let number = Int64(value.wrappedValue) { return LedgerFormat.plainAmount(number) }
             return value.wrappedValue
         }, set: { text in
-            if field == .amount, text != amount { bill = "" }
+            if field == .limit { editedLimit = true }
             value.wrappedValue = text
         })
         return layout {
             Text(title).font(AppFont.rowTitle).fixedSize(horizontal: !stacked, vertical: true)
-            TextField(masked ? LedgerFormat.maskedAmount : "Nhập số tiền", text: displayed)
+            TextField("Nhập số tiền", text: displayed)
                 .disabled(!selection.canSave)
                 .focused($focus, equals: field)
                 .keyboardType(.numberPad)
@@ -355,7 +388,7 @@ private struct DebtConfirmation: View {
                 .monospacedDigit()
                 .frame(minHeight: 44)
                 .accessibilityLabel(title)
-                .accessibilityValue(masked ? LedgerFormat.maskedAmountSpoken : displayed.wrappedValue)
+                .accessibilityValue(displayed.wrappedValue)
         }
     }
 
@@ -364,20 +397,20 @@ private struct DebtConfirmation: View {
             try ScreenCapture.requireAvailable()
             cards = try EntryStore.creditCards(in: context)
             selection = try memory.choice(startingFrom: initialCreditID, among: cards, in: context)
-            fill()
+            amount = owed.map { String($0) } ?? ""
+            bill = toPay.map { String($0) } ?? ""
+            fillDefaults()
             loaded = true
         } catch {
             self.error = error.localizedDescription
         }
     }
 
-    private func fill() {
+    private func fillDefaults() {
         focus = nil
         error = nil
-        amount = owed.map { String($0) } ?? ""
-        ceiling = (limit ?? selected?.limit).map { String($0) } ?? ""
-        bill = toPay.map { String($0) } ?? ""
-        date = due ?? selected?.status.due ?? Date()
+        if !editedLimit { ceiling = (limit ?? selected?.limit).map { String($0) } ?? "" }
+        if !editedDate { date = due ?? selected?.status.due ?? Date() }
     }
 
     private func save() {
@@ -406,7 +439,7 @@ private struct DebtConfirmation: View {
             draft.limit = Int64(ceiling)
             draft.billed = Int64(bill)
             draft.schedule = schedule
-            let id = try CreditStore.save(draft, editing: selection.id, fromScreen: true, in: context)
+            let id = try CreditStore.save(draft, editing: selection.id, screenDue: date, in: context)
             memory.record(id, in: context)
             loaded = false
             dismiss()

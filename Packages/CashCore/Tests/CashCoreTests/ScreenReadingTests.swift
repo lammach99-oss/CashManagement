@@ -49,7 +49,7 @@ final class ScreenReadingTests: XCTestCase {
             XCTAssertEqual(ScreenReading.read(input, capturedAt: taken), .notices(expected))
         }
         for item in expected.prefix(2) {
-            guard case .parsed = BankParser.parse(item.input) else { return XCTFail("wrapped notice") }
+            guard let input = item.input, case .parsed = BankParser.parse(input) else { return XCTFail("wrapped notice") }
         }
     }
 
@@ -104,25 +104,25 @@ final class ScreenReadingTests: XCTestCase {
         let page = [row(1, -120), row(2, 0)]
         var ledger = Ledger(cards: [.init(id: 20, role: .cash, typed: 100_000,
                                           updatedAt: now.addingTimeInterval(-60))])
-        XCTAssertTrue(ledger.existingMoMo(in: page).isEmpty)
+        XCTAssertTrue(ledger.moMoMatches(in: page).existing.isEmpty)
         try ledger.apply(.notices(page), now: now)
         XCTAssertEqual(ledger.wallet(20)?.amount, 80_000)
         XCTAssertEqual(ledger.rows[1]?.arrivedAt, page[0].date)
-        XCTAssertEqual(ledger.existingMoMo(in: page), [1, 2])
-        XCTAssertEqual(ledger.existingMoMo(in: [row(3, -90), row(4, 30), row(5, 900)]), [3, 4])
+        XCTAssertEqual(ledger.moMoMatches(in: page).existing, [1, 2])
+        XCTAssertEqual(ledger.moMoMatches(in: [row(3, -90), row(4, 30), row(5, 900)]).existing, [3, 4])
         let push = Ledger(rows: [row(6, 70)])
-        XCTAssertEqual(push.existingMoMo(in: page), [2])
-        XCTAssertEqual(push.existingMoMo(in: [row(7, 70, body: "Khác"), row(8, 60)]), [8])
-        XCTAssertTrue(push.existingMoMo(in: [row(7, 671), row(8, 70, .incoming)]).isEmpty)
-        XCTAssertTrue(Ledger(rows: [row(9, 0, source: .techcombank)]).existingMoMo(in: page).isEmpty)
+        XCTAssertEqual(push.moMoMatches(in: page).existing, [2])
+        XCTAssertEqual(push.moMoMatches(in: [row(7, 70, body: "Khác"), row(8, 60)]).existing, [8])
+        XCTAssertTrue(push.moMoMatches(in: [row(7, 671), row(8, 70, .incoming)]).existing.isEmpty)
+        XCTAssertTrue(Ledger(rows: [row(9, 0, source: .techcombank)]).moMoMatches(in: page).existing.isEmpty)
         // The first item can use either push. Only the later push fits the second item.
         let overlapping = Ledger(rows: [row(6, -590), row(7, 0)])
-        XCTAssertEqual(overlapping.existingMoMo(in: [row(1, 0), row(2, 590)]), [1, 2])
-        // Saved 50 minutes before the hour that "2 giờ trước" computes: known only with its slack.
+        XCTAssertEqual(overlapping.moMoMatches(in: [row(1, 0), row(2, 590)]).existing, [1, 2])
+        // Saved 50 minutes before the hour that "2 giờ trước" computes: the hour is too imprecise to skip silently.
         let earlier = Ledger(rows: [row(6, -3000)])
-        XCTAssertTrue(earlier.existingMoMo(in: [row(1, 0)]).isEmpty)
-        XCTAssertEqual(earlier.existingMoMo(in: [row(1, 0)], slack: [1: 3600]), [1])
-        XCTAssertTrue(Ledger(rows: [row(6, 700)]).existingMoMo(in: [row(1, 0)], slack: [1: 3600]).isEmpty)
+        XCTAssertTrue(earlier.moMoMatches(in: [row(1, 0)]).existing.isEmpty)
+        XCTAssertEqual(earlier.moMoMatches(in: [row(1, 0)], slack: [1: 3600]).possible, [1])
+        XCTAssertTrue(Ledger(rows: [row(6, 700)]).moMoMatches(in: [row(1, 0)], slack: [1: 3600]).existing.isEmpty)
     }
 
     private var summary: [Line] {
@@ -220,6 +220,68 @@ final class ScreenReadingTests: XCTestCase {
         ]
         check(lines, .debt(owed: 894_000, limit: nil, toPay: 0, due: date(25, 12, 2026)))
         requireEach(Array(2...8), in: lines)
+    }
+
+    /// Text and boxes exactly as Vision returned them on the Mac for the drawn sample screens.
+    func testTextAsReadOnTheMac() {
+        func read(_ text: String, _ x: CGFloat, _ y: CGFloat, _ right: CGFloat, _ bottom: CGFloat) -> Line {
+            pixels(text, x, y, right, bottom, width: 1000, height: 1000)
+        }
+        check([
+            read("Số dư khả dụng", 53, 142, 288, 158),
+            read("đ12.500.000", 45, 178, 412, 205),
+            read("Tổng hạn mức 20.000.000 >", 53, 220, 466, 239),
+            read("Hóa đơn cần thanh toán", 66, 268, 379, 284),
+            read("₫1.250.000", 62, 299, 304, 320),
+            read("• Ngày đến hạn 11 tháng 01 2027", 66, 330, 554, 347),
+            read("Còn 16 ngày nữa hóa đơn sẽ quá hạn", 133, 378, 641, 393),
+            read("Quét mã", 770, 184, 891, 197),
+            read("Thanh toán ngay", 611, 301, 838, 317),
+            read("Hạn mức lên đến 100tr", 87, 640, 433, 658),
+        ], .debt(owed: 7_500_000, limit: 20_000_000, toPay: 1_250_000, due: date(11, 1, 2027)))
+        check([
+            read("Thẻ mẫu", 120, 176, 275, 198),
+            read("........", 120, 211, 241, 221),
+            read("Số dư hiện tại", 116, 264, 291, 283),
+            read("VND 894,000", 120, 283, 304, 303),
+            read("Hạn mức khả dụng:", 120, 305, 342, 322),
+            read("VND 35,000,000", 120, 321, 316, 336),
+            read("Thanh toán", 229, 415, 366, 428),
+            read("7.500.000 VND", 116, 498, 333, 516),
+            read("Thanh toán đến hạn", 491, 262, 729, 281),
+            read("VND O", 487, 283, 583, 302),
+            read("25 Dec 2026", 483, 304, 641, 322),
+            read("Thanh toán bằng Điểm Thường", 491, 413, 837, 430),
+            read("700.000 VND", 483, 498, 674, 516),
+        ], .debt(owed: 894_000, limit: nil, toPay: 0, due: date(25, 12, 2026)))
+        check([
+            read("11:05", 111, 28, 213, 46),
+            read("Giao dịch thành công", 24, 139, 424, 161),
+            read("50.000", 33, 190, 291, 224),
+            read("Không tính vào chi tiêu", 91, 247, 392, 263),
+            read("11:05 - 26/12/2026 - Mã giao dịch: #100000000001 >", 29, 280, 787, 295),
+            read("Chia sẻ", 779, 142, 874, 153),
+            read("Từ", 66, 335, 104, 347),
+            read("mo mo", 74, 366, 154, 376),
+            read("Nguyễn Văn A", 145, 359, 375, 381),
+            read("\"NGUYEN VAN A chuyen tien qua MoMo\"", 174, 391, 720, 405),
+            read("Tới", 62, 428, 108, 443),
+            read("NGUYEN VAN A", 170, 456, 408, 472),
+            read("Techcombank - 1900000000000", 174, 483, 633, 495),
+            read("Lưu người nhận để tìm lại nhanh hơn", 83, 541, 562, 556),
+            read("Lưu", 829, 543, 887, 554),
+        ], .payment(amount: 50_000, date: date(26, 12, 2026, 11, 5), reference: "100000000001",
+                    receiver: "NGUYEN VAN A", bank: BankSource.techcombank.profile.name))
+    }
+
+    func testLetterOIsZeroOnlyNextToTheCurrency() {
+        func bill(_ text: String) -> ScreenReading? {
+            ScreenReading.read(columns.map { $0.text == "VND 0" ? Line(text: text, box: $0.box) : $0 })
+        }
+        let due = date(25, 12, 2026)
+        XCTAssertEqual(bill("VND O"), .debt(owed: 894_000, limit: nil, toPay: 0, due: due))
+        XCTAssertEqual(bill("VND 12,OOO"), .debt(owed: 894_000, limit: nil, toPay: 12_000, due: due))
+        XCTAssertNil(bill("O"))
     }
 
     func testReceiptWithShareActionAndIndentedBlocks() {

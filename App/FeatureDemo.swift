@@ -95,7 +95,8 @@ enum FeatureDemo {
         try AfterSave.saveOnly(context)
         let before = AfterSave.revision
         do {
-            _ = try cafe(4, in: context)
+            // Without an ID, as from the shortcut, the caller hears about the failure.
+            try NoticeStore.record(cafeNotice(4), in: context)
             fatalError("Accepted a missing category")
         } catch NoticeError.resultSave {}
         let raw = try context.fetch(FetchDescriptor<StoredNotice>(predicate: #Predicate { !$0.processed }))
@@ -106,12 +107,15 @@ enum FeatureDemo {
         guard notice.processed, notice.amount == 36_000 else { fatalError("Raw notice retry failed") }
     }
 
+    private static func cafeNotice(_ hoursAgo: Int) -> BankNotice {
+        BankNotice(source: .techcombank, title: "- VND \(32_000 + hoursAgo * 1_000)", subtitle: "",
+                   body: "Thanh toán Quán Tre \(hoursAgo)",
+                   receivedAt: Date().addingTimeInterval(-3600 * Double(hoursAgo)))
+    }
+
     private static func cafe(_ hoursAgo: Int, in context: ModelContext) throws -> PersistentIdentifier {
-        let input = BankNotice(source: .techcombank, title: "- VND \(32_000 + hoursAgo * 1_000)", subtitle: "",
-                               body: "Thanh toán Quán Tre \(hoursAgo)",
-                               receivedAt: Date().addingTimeInterval(-3600 * Double(hoursAgo)))
         let id = UUID().uuidString
-        try NoticeStore.record(input, id: id, in: context)
+        try NoticeStore.record(cafeNotice(hoursAgo), id: id, in: context)
         let query = FetchDescriptor<StoredNotice>(predicate: #Predicate { $0.syncID == id })
         guard let row = try context.fetch(query).first else { throw EntryError.unavailable }
         return row.persistentModelID

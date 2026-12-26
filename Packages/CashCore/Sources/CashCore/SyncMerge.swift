@@ -124,9 +124,23 @@ public struct SyncMerge: Sendable {
         let completion = key.kind == .notice && here["isManual"] != there["isManual"]
         if completion && there["isManual"] == .bool(true) { return merged }
         let keepLocal = completion && here["isManual"] == .bool(true)
+        // Clearing the bill for a schedule edit must not overwrite a concurrent balance correction.
+        let scheduleEdit = key.kind == .credit && (here["dueDay"] != before["dueDay"] ||
+            here["statementDay"] != before["statementDay"])
+        let cleared = scheduleEdit && here["billed"] == nil && here["typed"] == before["typed"]
+            && here["typedAt"] == before["typedAt"]
+        var reading = there
         // Start from the Sheet so a field this version cannot express is never overwritten.
         for group in key.kind.groups where keepLocal || group.contains(where: { here[$0] != before[$0] }) {
+            if group.contains("billed") {
+                if cleared { continue }
+                reading = here
+            }
             for name in group { merged.fields[name] = here[name] }
+        }
+        if key.kind == .credit, cleared || reading["dueDay"] != merged.fields["dueDay"] ||
+            reading["statementDay"] != merged.fields["statementDay"] {
+            merged.fields["billed"] = nil
         }
         if key.kind == .recurring {
             let past = try handled(before["handled"])

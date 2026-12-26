@@ -54,31 +54,27 @@ enum SyncCheck {
         try expect(!ScreenCardChoice.unselected.canSave && ScreenCardChoice.new.canSave &&
                    ScreenCardChoice.existing(first).canSave, "save requires a card choice")
         columns.record(first, in: context)
-        columns.record(first, in: context)
+        summary.record(first, in: context)
+        summary.record(first, in: context)
         let second = try CreditStore.save(CreditDraft(kind: .card, name: "Thẻ hai", amount: 200, remindersOn: false),
                                           editing: nil, in: context)
-        try expect(try choice(columns) == .existing(first), "one remembered card despite repeated saves")
-        try expect(try choice(summary) == .unselected, "separate screen shapes")
-        try expect(try choice(columns, from: second) == .existing(second), "detail wins over remembered card")
-        summary.record(first, in: context)
-        columns.record(second, in: context)
-        columns.record(first, in: context)
-        let reopened = ScreenCardMemory(hasLimit: false, defaults: defaults)
-        try expect(try choice(reopened) == .unselected, "shared shape stays ambiguous after another save")
-        try expect(try choice(reopened, from: second) == .existing(second), "detail wins on shared shape")
+        try expect(try choice(columns) == .unselected, "two columns always require selection")
+        try expect(try choice(summary) == .existing(first), "one remembered card despite repeated saves")
+        try expect(try choice(summary, from: second) == .existing(second), "detail wins over remembered card")
+        try expect(try choice(columns, from: second) == .existing(second), "detail wins on shared shape")
         try CreditStore.delete(id: first, in: context)
         try expect(try choice(summary) == .unselected, "deleted remembered card has no fallback")
-        try expect(try choice(reopened) == .unselected, "deletion cannot resolve a shared shape")
+        summary.record(second, in: context)
+        let reopened = ScreenCardMemory(hasLimit: true, defaults: defaults)
+        try expect(try choice(reopened) == .unselected, "shared shape stays ambiguous after deletion")
         do {
             _ = try choice(reopened, from: first)
             try expect(false, "deleted detail card must stop")
         } catch CreditError.missing {}
 
         let legacyKey = "screen.credit." + EntryStore.stableID("two columns")
-        defaults.set(try CreditStore.find(second, in: context).reminderID, forKey: legacyKey)
-        try expect(try choice(columns) == .unselected, "legacy last choice cannot prove exclusive use")
-        columns.record(second, in: context)
-        try expect(try choice(columns) == .unselected, "legacy history stays ambiguous")
+        defaults.set([try CreditStore.find(second, in: context).reminderID], forKey: legacyKey)
+        try expect(try choice(columns) == .unselected, "ignore prior two-column memory")
     }
 
     private static func checkNoticePage() throws {
@@ -121,7 +117,7 @@ enum SyncCheck {
         try expect(try NoticeStore.preview(input, in: context).map(\.state) ==
                    [.existing, .existing, .existing, .existing, .unreadable], "rescan page")
         let overlap = try NoticeStore.preview([payment(-5), payment(-180), payment(-3600)], in: context)
-        try expect(overlap.map(\.state) == [.existing, .existing, .add], "overlap and relative drift")
+        try expect(overlap.map(\.state) == [.existing, .existing, .possible], "overlap and relative drift")
         try NoticeStore.record(overlap, selected: [], in: context)
         try expect(try context.fetchCount(FetchDescriptor<StoredNotice>()) == 4, "unchecked payment skipped")
 
@@ -135,7 +131,8 @@ enum SyncCheck {
             try expect(false, "manual match must not shift to a selected payment")
         } catch NoticeError.manualOverlap {}
         let pending = try NoticeStore.preview([payment(0, "40.000"), payment(0, "60.000")], in: context)
-        try NoticeStore.record(payment(-140, "40.000").input, in: context)
+        guard let push = payment(-140, "40.000").input else { throw SyncError.invalidRecord }
+        try NoticeStore.record(push, in: context)
         do {
             try NoticeStore.record(pending, selected: Set(pending.map(\.id)), in: context)
             try expect(false, "late push invalidates review")
@@ -170,6 +167,27 @@ enum SyncCheck {
         try NoticeStore.record(pair, selected: Set(pair.filter { $0.state == .add }.map(\.id)), in: context)
         try expect(try NoticeStore.preview(equal, in: context).allSatisfy { $0.state == .existing },
                    "bank-held and counted rows both survive rescan")
+
+        let shop = payment(-1800, "100.000")
+        let other = Item(title: shop.title.replacingOccurrences(of: "Quầy mẫu", with: "Quầy khác"),
+                         body: shop.body.replacingOccurrences(of: "Quầy mẫu", with: "Quầy khác"), date: shop.date)
+        let missing = Item(title: shop.title, body: shop.body, date: nil)
+        let review = try NoticeStore.preview([other, missing], in: context)
+        try expect(review.map(\.state) == [.possible, .unreadable], "other shop and unknown time")
+        try NoticeStore.record(review, selected: [review[0].id], in: context)
+        try expect(try NoticeStore.preview([other], in: context).first?.state == .existing, "opt in possible match")
+
+        let early = payment(-400, "100.000")
+        let heldOnly = try NoticeStore.preview([early], in: context)
+        // Trigger a new funding match without an exact MoMo match.
+        let distinct = Item(title: other.title, body: other.body, date: now.addingTimeInterval(-590))
+        let conflict = try NoticeStore.preview([distinct], in: context)
+        try expect(heldOnly.first?.state == .existing, "known row stays off")
+        try expect(conflict.first?.held == true, "earlier shop would displace held row")
+        do {
+            try NoticeStore.record(conflict, selected: [conflict[0].id], in: context)
+            try expect(false, "held row must not release an existing debit")
+        } catch NoticeError.manualOverlap {}
 
         // A missing category fails after posting has staged every row.
         let broken = CategoryRule(id: UUID().uuidString, words: ["Quầy mẫu"], source: BankSource.momo.rawValue,
@@ -558,14 +576,25 @@ enum SyncCheck {
         let card = CreditDraft(kind: .card, name: "Thẻ mẫu", amount: 7_500_000,
                                schedule: .monthly(dueDay: day, statementDay: nil), billed: 1_250_000,
                                remindersOn: false)
-        let id = try CreditStore.save(card, editing: nil, fromScreen: true, in: a)
+        let id = try CreditStore.save(card, editing: nil, screenDue: Date(), in: a)
         var edit = try CreditStore.draft(for: id, in: a)
         try expect(edit.billed == card.billed, "bill in draft")
         edit.amount = 7_000_000
         try CreditStore.save(edit, editing: id, in: a)
-        try expect(try CreditStore.find(id, in: a).billed == nil, "manual correction clears bill")
-        edit.billed = card.billed
-        try CreditStore.save(edit, editing: id, fromScreen: true, in: a)
+        try expect(try CreditStore.find(id, in: a).billed == card.billed, "amount correction keeps bill")
+        edit.amount = 100
+        do {
+            try CreditStore.save(edit, editing: id, in: a)
+            try expect(false, "bill above debt must stop")
+        } catch CreditError.amount {}
+        edit.amount = 7_000_000
+        edit.schedule = .monthly(dueDay: day, statementDay: 5)
+        try CreditStore.save(edit, editing: id, in: a)
+        try expect(try CreditStore.find(id, in: a).billed == nil, "manual schedule change clears bill")
+        edit.schedule = card.schedule
+        try CreditStore.save(edit, editing: id, screenDue: Date().addingTimeInterval(60 * 86400), in: a)
+        try expect(try CreditStore.find(id, in: a).billed == nil, "another cycle saves no bill")
+        try CreditStore.save(edit, editing: id, screenDue: Date(), in: a)
         try await converge("bill on unchanged balance")
         let exported = try JSONEncoder().encode(CreditStore.sheetCredits(in: b))
         let rows = try JSONSerialization.jsonObject(with: exported) as? [[String: Any]]
