@@ -144,6 +144,53 @@ struct CardScreenshotSheet: View {
     }
 }
 
+enum ScreenCardChoice: Hashable {
+    case unselected, existing(PersistentIdentifier), new
+
+    var canSave: Bool { self != .unselected }
+    var id: PersistentIdentifier? {
+        if case .existing(let id) = self { return id }
+        return nil
+    }
+}
+
+@MainActor
+struct ScreenCardMemory {
+    private let defaults: UserDefaults?
+    private let key: String
+
+    init(hasLimit: Bool, defaults: UserDefaults?) {
+        self.defaults = defaults
+        key = "screen.credit." + EntryStore.stableID(hasLimit ? "available and limit" : "two columns")
+    }
+
+    func choice(startingFrom id: PersistentIdentifier?, among cards: [CreditSnapshot],
+                in context: ModelContext) throws -> ScreenCardChoice {
+        if let id {
+            guard cards.contains(where: { $0.id == id }) else { throw CreditError.missing }
+            return .existing(id)
+        }
+        guard let saved = defaults?.stringArray(forKey: key), saved.count == 1,
+              let remembered = saved.first else { return .unselected }
+        let query = FetchDescriptor<StoredCredit>(predicate: #Predicate { $0.reminderID == remembered })
+        let matches = try context.fetch(query)
+        guard matches.count == 1, let match = matches.first,
+              cards.contains(where: { $0.id == match.persistentModelID }) else { return .unselected }
+        return .existing(match.persistentModelID)
+    }
+
+    func record(_ id: PersistentIdentifier, in context: ModelContext) {
+        guard let defaults else { return }
+        // A single ID means exclusive use. An empty array stays ambiguous, as do legacy last-choice strings.
+        guard let savedID = try? CreditStore.find(id, in: context).reminderID,
+              defaults.object(forKey: key) == nil || defaults.stringArray(forKey: key) == [savedID] else {
+            defaults.set([String](), forKey: key)
+            return
+        }
+        defaults.set([savedID], forKey: key)
+    }
+}
+
 private struct DebtConfirmation: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
@@ -157,7 +204,7 @@ private struct DebtConfirmation: View {
     private enum Field: Hashable { case name, amount, limit, bill }
     @FocusState private var focus: Field?
     @State private var cards: [CreditSnapshot] = []
-    @State private var selection: PersistentIdentifier?
+    @State private var selection = ScreenCardChoice.unselected
     @State private var name = ""
     @State private var amount = ""
     @State private var ceiling = ""
@@ -166,10 +213,10 @@ private struct DebtConfirmation: View {
     @State private var loaded = false
     @State private var error: String?
 
-    private var selected: CreditSnapshot? { cards.first { $0.id == selection } }
+    private var selected: CreditSnapshot? { cards.first { $0.id == selection.id } }
     private var calendar: Calendar { LedgerFormat.calendar }
-    private var preference: String {
-        "screen.credit." + EntryStore.stableID(limit == nil ? "two columns" : "available and limit")
+    private var memory: ScreenCardMemory {
+        ScreenCardMemory(hasLimit: limit != nil, defaults: owed != nil && !BackupEnvironment.demo ? .standard : nil)
     }
 
     private var cycleDue: Date? {
@@ -195,25 +242,23 @@ private struct DebtConfirmation: View {
             ScrollView {
                 if loaded {
                     VStack(alignment: .leading, spacing: 12) {
-                        if !cards.isEmpty {
-                            Picker("Thẻ tín dụng", selection: $selection) {
-                                ForEach(cards) { card in
-                                    Text(card.name).tag(Optional(card.id))
-                                }
-                                Text("Thêm thẻ mới").tag(nil as PersistentIdentifier?)
+                        Picker("Thẻ tín dụng", selection: $selection) {
+                            Text("Chọn thẻ").tag(ScreenCardChoice.unselected)
+                            ForEach(cards) { card in
+                                Text(card.name).tag(ScreenCardChoice.existing(card.id))
                             }
-                            .pickerStyle(.menu)
-                            .frame(minHeight: 44)
-                            .onChange(of: selection) { _, _ in fill() }
+                            Text("Thêm thẻ mới").tag(ScreenCardChoice.new)
                         }
+                        .pickerStyle(.menu)
+                        .frame(minHeight: 44)
+                        .onChange(of: selection) { _, _ in fill() }
                         if let selected {
                             let previous = LedgerFormat.displayAmount(selected.status.owed)
                             Text("Dư nợ hiện tại: \(previous)")
                                 .font(AppFont.body)
                                 .foregroundStyle(LedgerColors.secondaryText)
                                 .accessibilityLabel(LedgerFormat.spoken("Dư nợ hiện tại, \(previous)"))
-                        } else {
-                            Text("Thêm thẻ mới").font(AppFont.sectionHeading)
+                        } else if selection == .new {
                             TextField("Tên thẻ", text: $name)
                                 .focused($focus, equals: .name)
                                 .frame(minHeight: 44)
@@ -238,6 +283,7 @@ private struct DebtConfirmation: View {
                         }
                         Divider()
                         DatePicker("Ngày đến hạn", selection: $date, displayedComponents: .date)
+                            .disabled(!selection.canSave)
                             .font(AppFont.rowTitle)
                             .frame(minHeight: 44)
                         if let selected, selected.schedule != schedule {
@@ -265,7 +311,7 @@ private struct DebtConfirmation: View {
                     Button("Hủy") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Lưu") { save() }.disabled(!loaded)
+                    Button("Lưu") { save() }.disabled(!loaded || !selection.canSave)
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
@@ -300,6 +346,7 @@ private struct DebtConfirmation: View {
         return layout {
             Text(title).font(AppFont.rowTitle).fixedSize(horizontal: !stacked, vertical: true)
             TextField(masked ? LedgerFormat.maskedAmount : "Nhập số tiền", text: displayed)
+                .disabled(!selection.canSave)
                 .focused($focus, equals: field)
                 .keyboardType(.numberPad)
                 .multilineTextAlignment(stacked ? .leading : .trailing)
@@ -315,16 +362,7 @@ private struct DebtConfirmation: View {
         do {
             try ScreenCapture.requireAvailable()
             cards = try EntryStore.creditCards(in: context)
-            if let initialCreditID {
-                guard cards.contains(where: { $0.id == initialCreditID }) else { throw CreditError.missing }
-                selection = initialCreditID
-            } else if owed != nil, !BackupEnvironment.demo,
-                      let last = UserDefaults.standard.string(forKey: preference),
-                      let match = try cards.first(where: { try CreditStore.find($0.id, in: context).reminderID == last }) {
-                selection = match.id
-            } else {
-                selection = cards.first?.id
-            }
+            selection = try memory.choice(startingFrom: initialCreditID, among: cards, in: context)
             fill()
             loaded = true
         } catch {
@@ -342,6 +380,7 @@ private struct DebtConfirmation: View {
     }
 
     private func save() {
+        guard loaded, selection.canSave else { return }
         focus = nil
         do {
             try ScreenCapture.requireAvailable()
@@ -357,17 +396,17 @@ private struct DebtConfirmation: View {
                     error = "Dư nợ hoặc lịch trả đã thay đổi. Hãy mở lại ảnh để kiểm tra."
                     return
                 }
-            } else {
+            } else if selection == .new {
                 draft = CreditDraft(kind: .card, name: name, remindersOn: false)
+            } else {
+                throw CreditError.missing
             }
             draft.amount = amount
             draft.limit = Int64(ceiling)
             draft.billed = Int64(bill)
             draft.schedule = schedule
-            let id = try CreditStore.save(draft, editing: selection, fromScreen: true, in: context)
-            if owed != nil, !BackupEnvironment.demo, let card = try? CreditStore.find(id, in: context) {
-                UserDefaults.standard.set(card.reminderID, forKey: preference)
-            }
+            let id = try CreditStore.save(draft, editing: selection.id, fromScreen: true, in: context)
+            memory.record(id, in: context)
             loaded = false
             dismiss()
         } catch {

@@ -32,7 +32,58 @@ enum SyncCheck {
         return rows
     }
 
+    private static func checkScreenCardChoice() throws {
+        step = "screen card choice"
+        let suite = "screen-check." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw SyncError.invalidRecord }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = try DemoScreen.empty.makeContainer()
+        let context = store.mainContext
+        let columns = ScreenCardMemory(hasLimit: false, defaults: defaults)
+        let summary = ScreenCardMemory(hasLimit: true, defaults: defaults)
+        @MainActor
+        func choice(_ memory: ScreenCardMemory, from id: PersistentIdentifier? = nil) throws -> ScreenCardChoice {
+            let cards = try EntryStore.creditCards(in: context)
+            return try memory.choice(startingFrom: id, among: cards, in: context)
+        }
+
+        try expect(try choice(columns) == .unselected, "no cards requires explicit creation")
+        let first = try CreditStore.save(CreditDraft(kind: .card, name: "Thẻ một", amount: 100, remindersOn: false),
+                                         editing: nil, in: context)
+        try expect(try choice(columns) == .unselected, "only card is not an implicit choice")
+        try expect(!ScreenCardChoice.unselected.canSave && ScreenCardChoice.new.canSave &&
+                   ScreenCardChoice.existing(first).canSave, "save requires a card choice")
+        columns.record(first, in: context)
+        columns.record(first, in: context)
+        let second = try CreditStore.save(CreditDraft(kind: .card, name: "Thẻ hai", amount: 200, remindersOn: false),
+                                          editing: nil, in: context)
+        try expect(try choice(columns) == .existing(first), "one remembered card despite repeated saves")
+        try expect(try choice(summary) == .unselected, "separate screen shapes")
+        try expect(try choice(columns, from: second) == .existing(second), "detail wins over remembered card")
+        summary.record(first, in: context)
+        columns.record(second, in: context)
+        columns.record(first, in: context)
+        let reopened = ScreenCardMemory(hasLimit: false, defaults: defaults)
+        try expect(try choice(reopened) == .unselected, "shared shape stays ambiguous after another save")
+        try expect(try choice(reopened, from: second) == .existing(second), "detail wins on shared shape")
+        try CreditStore.delete(id: first, in: context)
+        try expect(try choice(summary) == .unselected, "deleted remembered card has no fallback")
+        try expect(try choice(reopened) == .unselected, "deletion cannot resolve a shared shape")
+        do {
+            _ = try choice(reopened, from: first)
+            try expect(false, "deleted detail card must stop")
+        } catch CreditError.missing {}
+
+        let legacyKey = "screen.credit." + EntryStore.stableID("two columns")
+        defaults.set(try CreditStore.find(second, in: context).reminderID, forKey: legacyKey)
+        try expect(try choice(columns) == .unselected, "legacy last choice cannot prove exclusive use")
+        columns.record(second, in: context)
+        try expect(try choice(columns) == .unselected, "legacy history stays ambiguous")
+    }
+
     private static func check() async throws {
+        try checkScreenCardChoice()
+        step = "load Apps Script"
         let script = try Script()
         let phone = try DemoScreen.goldTrades.makeContainer()
         let pad = try DemoScreen.empty.makeContainer()
