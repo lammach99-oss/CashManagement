@@ -1,0 +1,138 @@
+import CashCore
+import Foundation
+import SwiftData
+import SwiftUI
+
+struct NoticePageSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
+    @Environment(\.dynamicTypeSize) private var size
+    let notices: [ScreenReading.Notice]
+    @State private var page: [ScreenNotice] = []
+    @State private var selected = Set<String>()
+    @State private var error: String?
+
+    private var hasBankRows: Bool { page.contains { $0.state == .bank } }
+
+    var body: some View {
+        let covered = AppLock.shared.isLocked || AppLock.shared.isCovered
+        NavigationStack {
+            List {
+                if notices.isEmpty {
+                    Text("Không đọc được giao dịch nào. Hãy chọn ảnh có đủ thời gian và nội dung thông báo.")
+                        .font(AppFont.body)
+                } else {
+                    Text("Đã chọn \(selected.count) giao dịch")
+                        .font(AppFont.sectionHeading)
+                        .listRowSeparator(.hidden)
+                    ForEach(page) { item in
+                        if item.state == .add {
+                            Button {
+                                if !selected.insert(item.id).inserted { selected.remove(item.id) }
+                            } label: {
+                                row(item)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityValue(selected.contains(item.id) ? "Đã chọn" : "Chưa chọn")
+                        } else {
+                            row(item)
+                        }
+                    }
+                    .listRowSeparatorTint(LedgerColors.separator)
+                    if hasBankRows {
+                        Text("Thông báo đã tính theo Techcombank sẽ được lưu cùng lúc, không cộng hoặc trừ tiền lần nữa.")
+                            .font(AppFont.label)
+                            .foregroundStyle(LedgerColors.secondaryText)
+                    }
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(LedgerColors.canvas)
+            .readableColumn()
+            .safeAreaInset(edge: .bottom) {
+                if !page.isEmpty {
+                    Button(selected.isEmpty && hasBankRows ? "Lưu thông báo" : "Thêm \(selected.count) giao dịch") {
+                        save()
+                    }
+                    .font(AppFont.strong)
+                    .frame(minHeight: 44)
+                    .disabled(selected.isEmpty && !hasBankRows)
+                }
+            }
+            .navigationTitle("Thông báo MoMo")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Đóng") { dismiss() } }
+            }
+        }
+        .holdsSync()
+        .opacity(covered ? 0 : 1)
+        .accessibilityHidden(covered)
+        .disabled(covered)
+        .onAppear { if page.isEmpty && !notices.isEmpty { load() } }
+        .alert("Chưa lưu giao dịch", isPresented: Binding(
+            get: { error != nil }, set: { if !$0 { error = nil } }
+        )) {
+            Button("Đóng", role: .cancel) { if page.isEmpty { dismiss() } }
+        } message: {
+            Text(error ?? "")
+        }
+    }
+
+    private func row(_ item: ScreenNotice) -> some View {
+        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+        let date = LedgerFormat.detailDateTime(item.notice.date, calendar: LedgerFormat.calendar)
+        return HStack(alignment: .top, spacing: 12) {
+            Image(systemName: selected.contains(item.id) ? "checkmark.circle" : "circle")
+                .foregroundStyle(item.state == .add ? Color.primary : LedgerColors.secondaryText)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                layout {
+                    let name = LedgerFormat.displayNote(item.memo ?? item.notice.title)
+                    Text(name).font(AppFont.rowTitle)
+                        .accessibilityLabel(LedgerFormat.spoken(name))
+                    if let amount = item.amount, let direction = item.direction {
+                        if !size.isAccessibilitySize { Spacer() }
+                        let value = LedgerFormat.signedAmount(amount, direction: direction)
+                        let label = direction == .incoming ? "Tiền vào" : "Tiền ra"
+                        Text(value).font(AppFont.strong).monospacedDigit()
+                            .accessibilityLabel("\(label), \(LedgerFormat.spoken(value))")
+                    }
+                }
+                Text(date).font(AppFont.label).foregroundStyle(LedgerColors.secondaryText)
+                switch item.state {
+                case .existing: Text("Đã có").font(AppFont.labelStrong)
+                case .bank: Text("Đã tính theo Techcombank").font(AppFont.labelStrong)
+                case .unreadable: Text("Không đọc được").font(AppFont.labelStrong)
+                case .add: EmptyView()
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private func load() {
+        do {
+            page = try NoticeStore.preview(notices, in: context)
+            selected = Set(page.filter { $0.state == .add }.map(\.id))
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func save() {
+        do {
+            try NoticeStore.record(page, selected: selected, in: context)
+            dismiss()
+        } catch NoticeError.pageChanged {
+            self.error = NoticeError.pageChanged.localizedDescription
+            load()
+            selected.removeAll()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}

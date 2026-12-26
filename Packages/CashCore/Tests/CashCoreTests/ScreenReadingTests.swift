@@ -15,6 +15,116 @@ final class ScreenReadingTests: XCTestCase {
         Prices.calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
     }
 
+    private var noticeHeader: [Line] {
+        [line("Thông báo", 0.04), line("Ưu đãi / Tương tác / Tin doanh nghiệp", 0.09),
+         line("Quan trọng", 0.14)]
+    }
+
+    func testNoticePageUsesCaptureTimeAndKeepsWrappedItemsSeparate() {
+        let taken = date(1, 1, 2027, 0, 1)
+        let lines = noticeHeader + [
+            line("phần cuối của mục trước.", 0.18),
+            line("Chuyển tiền • 2 phút trước", 0.23), line("•••", 0.23, 0.9, 0.06),
+            line("Chuyển tiền thành công", 0.27),
+            line("Bạn đã chuyển thành công số tiền", 0.31),
+            line("20.000 đ đến NGUYEN VAN A (Techcombank),", 0.35),
+            line("số tài khoản ***1234.", 0.39),
+            line("Nhận tiền", 0.46), line("• 20:35 Hôm qua", 0.46, 0.53),
+            line("Nhận tiền chuyển khoản từ", 0.50), line("VND-TGTT-MAU", 0.54),
+            line("Số tiền 35.000 đ, kèm lời nhắn:", 0.58), line("\"Mẫu\".", 0.62),
+            line("Thanh toán • 17:05 24/12", 0.70),
+            line("Mẫu chưa hỗ trợ", 0.74), line("Nội dung khác.", 0.78),
+            line("Chuyển tiền • 12:00 23/12", 0.89),
+            line("Chuyển tiền thành công", 0.93), line("Bạn đã chuyển", 0.98)
+        ]
+        let expected: [ScreenReading.Notice] = [
+            .init(title: "Chuyển tiền thành công",
+                  body: "Bạn đã chuyển thành công số tiền 20.000 đ đến NGUYEN VAN A (Techcombank), số tài khoản ***1234.",
+                  date: date(31, 12, 2026, 23, 59)),
+            .init(title: "Nhận tiền chuyển khoản từ VND-TGTT-MAU",
+                  body: "Số tiền 35.000 đ, kèm lời nhắn: \"Mẫu\".", date: date(31, 12, 2026, 20, 35)),
+            .init(title: "Mẫu chưa hỗ trợ", body: "Nội dung khác.", date: date(24, 12, 2026, 17, 5))
+        ]
+        for input in [lines, lines.shuffled(), Array(lines.reversed())] {
+            XCTAssertEqual(ScreenReading.read(input, capturedAt: taken), .notices(expected))
+        }
+        for item in expected.prefix(2) {
+            guard case .parsed = BankParser.parse(item.input) else { return XCTFail("wrapped notice") }
+        }
+    }
+
+    func testNoticePageRejectsInvalidTimesAndPartialItems() {
+        let taken = date(26, 12, 2026, 10, 30)
+        func read(_ time: String, body: String = "Mẫu.") -> ScreenReading? {
+            let lines = noticeHeader + [line("Chuyển tiền • " + time, 0.28), line("Tiêu đề", 0.33),
+                                        line(body, 0.38)]
+            return ScreenReading.read(lines.shuffled(), capturedAt: taken)
+        }
+        for time in ["", "??:30", "25:00 Hôm qua", "11:00 26/12", "10:00 27/12",
+                     "10:00 31/11", "10:00 29/02", "10:00 01/01/2027", "1 phút sau"] {
+            XCTAssertEqual(read(time), .notices([]), time)
+        }
+        XCTAssertEqual(read("1 phút trước", body: ""), .notices([]))
+        for (stamp, slack) in [("1 phút trước", 0.0), ("2 giờ trước", 3600)] {
+            guard case let .notices(items)? = read(stamp, body: "Nội dung.") else { return XCTFail(stamp) }
+            XCTAssertEqual(items.map(\.slack), [slack])
+        }
+        XCTAssertEqual(read("1 phút trước", body: "Bạn đã chuyển…"), .notices([]))
+        XCTAssertEqual(read("1 phut truoc"), .notices([
+            .init(title: "Tiêu đề", body: "Mẫu.", date: date(26, 12, 2026, 10, 29))
+        ]))
+        XCTAssertEqual(ScreenReading.read(noticeHeader), .notices([]))
+        XCTAssertNil(ScreenReading.read([line("Thông báo", 0.65)]))
+    }
+
+    func testUnreadableStampDoesNotJoinTwoItems() {
+        let lines = noticeHeader + [
+            line("Chuyển tiền • 1 phút trước •••", 0.21), line("Mục đầu", 0.25), line("Nội dung.", 0.29),
+            line("Chuyển tiền", 0.36), line("Thiếu thời gian", 0.40), line("Nội dung.", 0.44),
+            line("Chuyển tiền • 25:10 Hôm qua", 0.50), line("Sai giờ", 0.54), line("Nội dung.", 0.58),
+            line("Nạp tiền • 16:05 24/12", 0.66), line("Thiếu nội dung", 0.70),
+            line("Chuyển tiền • 12:00 23/12", 0.80), line("Chuyển tiền thành công", 0.84),
+            line("Bạn đã chuyển thành công số tiền", 0.88), line("20.000 đ đến MAU", 0.92)
+        ]
+        XCTAssertEqual(ScreenReading.read(lines.shuffled(), capturedAt: date(26, 12, 2026, 11)),
+                       .notices([.init(title: "Mục đầu", body: "Nội dung.", date: date(26, 12, 2026, 10, 59))]))
+    }
+
+    func testMoMoPageMatchesExistingNoticesOnlyOnce() throws {
+        typealias Ledger = Posting<Int>
+        let now = date(1, 1, 2027, 12)
+        func row(_ id: Int, _ offset: Int, _ direction: Direction = .outgoing,
+                 source: BankSource = .momo, body: String = "Mẫu") -> Ledger.Row {
+            let time = now.addingTimeInterval(Double(offset))
+            var value = Ledger.Row(id: id, date: time, amount: 20_000, direction: direction)
+            value.notice = BankNotice(source: source, title: "Mẫu", subtitle: "", body: body, receivedAt: time)
+            value.arrivedAt = time
+            return value
+        }
+        let page = [row(1, -120), row(2, 0)]
+        var ledger = Ledger(cards: [.init(id: 20, role: .cash, typed: 100_000,
+                                          updatedAt: now.addingTimeInterval(-60))])
+        XCTAssertTrue(ledger.existingMoMo(in: page).isEmpty)
+        try ledger.apply(.notices(page), now: now)
+        XCTAssertEqual(ledger.wallet(20)?.amount, 80_000)
+        XCTAssertEqual(ledger.rows[1]?.arrivedAt, page[0].date)
+        XCTAssertEqual(ledger.existingMoMo(in: page), [1, 2])
+        XCTAssertEqual(ledger.existingMoMo(in: [row(3, -90), row(4, 30), row(5, 900)]), [3, 4])
+        let push = Ledger(rows: [row(6, 70)])
+        XCTAssertEqual(push.existingMoMo(in: page), [2])
+        XCTAssertEqual(push.existingMoMo(in: [row(7, 70, body: "Khác"), row(8, 60)]), [8])
+        XCTAssertTrue(push.existingMoMo(in: [row(7, 671), row(8, 70, .incoming)]).isEmpty)
+        XCTAssertTrue(Ledger(rows: [row(9, 0, source: .techcombank)]).existingMoMo(in: page).isEmpty)
+        // The first item can use either push. Only the later push fits the second item.
+        let overlapping = Ledger(rows: [row(6, -590), row(7, 0)])
+        XCTAssertEqual(overlapping.existingMoMo(in: [row(1, 0), row(2, 590)]), [1, 2])
+        // Saved 50 minutes before the hour that "2 giờ trước" computes: known only with its slack.
+        let earlier = Ledger(rows: [row(6, -3000)])
+        XCTAssertTrue(earlier.existingMoMo(in: [row(1, 0)]).isEmpty)
+        XCTAssertEqual(earlier.existingMoMo(in: [row(1, 0)], slack: [1: 3600]), [1])
+        XCTAssertTrue(Ledger(rows: [row(6, 700)]).existingMoMo(in: [row(1, 0)], slack: [1: 3600]).isEmpty)
+    }
+
     private var summary: [Line] {
         [line("Số dư khả dụng", 0.1), line("đ12.500.000", 0.15),
          line("Tổng hạn mức 20.000.000 >", 0.23), line("Hóa đơn cần thanh toán", 0.32),

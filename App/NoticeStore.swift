@@ -6,9 +6,12 @@ import SwiftData
 
 enum NoticeError: LocalizedError {
     case openStore, rawSave, resultSave, deletion, restorePending, restoring, sender
+    case pageChanged, manualOverlap
 
     var errorDescription: String? {
         switch self {
+        case .pageChanged: return "Danh sách giao dịch đã thay đổi. Hãy kiểm tra lại trước khi lưu."
+        case .manualOverlap: return "Nhiều giao dịch cùng số tiền khớp với một mục nhập tay. Hãy bỏ chọn các giao dịch này rồi kiểm tra riêng."
         case .openStore: return "Không mở được kho dữ liệu trên iPhone. Hãy mở khóa máy rồi thử lại."
         case .rawSave: return "Không lưu được thông báo gốc. Hãy kiểm tra dung lượng rồi chạy lại tác vụ."
         case .resultSave: return "Đã lưu thông báo gốc. Hãy mở chi tiết trong ứng dụng và chọn Phân tích lại."
@@ -58,6 +61,17 @@ private enum MoMoSenders {
         }
         guard status == errSecSuccess else { throw NoticeError.sender }
     }
+}
+
+struct ScreenNotice: Identifiable, Equatable {
+    enum State { case add, existing, bank, unreadable }
+
+    let id: String
+    let notice: ScreenReading.Notice
+    var state: State = .unreadable
+    var memo: String?
+    var amount: Int64?
+    var direction: Direction?
 }
 
 @MainActor
@@ -220,9 +234,72 @@ enum NoticeStore {
         try parse([record], in: context)
     }
 
-    private static func parse(_ records: [StoredNotice], in context: ModelContext) throws {
+    private static func row(_ record: StoredNotice, input: BankNotice, transaction: CashCore.Transaction) -> Money.Row {
+        var value = Money.Row(id: record.persistentModelID, date: record.receivedAt,
+                              amount: transaction.amount, direction: transaction.direction)
+        value.syncID = record.syncID
+        value.notice = input
+        value.arrivedAt = record.arrivedAt
+        value.balance = transaction.balance
+        value.account = transaction.accountLast4
+        return value
+    }
+
+    static func preview(_ notices: [ScreenReading.Notice], in context: ModelContext) throws -> [ScreenNotice] {
+        // IDs survive confirmation, but a relative timestamp cannot identify an event across scans.
+        try review(notices.map { ScreenNotice(id: UUID().uuidString, notice: $0) }, in: context)
+    }
+
+    private static func review(_ page: [ScreenNotice], in context: ModelContext) throws -> [ScreenNotice] {
+        try ScreenCapture.requireAvailable()
+        var session = try PostingSession(in: context)
+        var items = page.map { ScreenNotice(id: $0.id, notice: $0.notice) }
+        var candidates = [(Int, Money.Row)]()
+        for index in items.indices {
+            let input = items[index].notice.input
+            guard input.receivedAt <= Date(), case .parsed(let transaction) = BankParser.parse(input) else { continue }
+            let record = StoredNotice(input)
+            record.syncID = items[index].id
+            candidates.append((index, row(record, input: input, transaction: transaction)))
+            items[index].memo = transaction.description
+            items[index].amount = transaction.amount
+            items[index].direction = transaction.direction
+        }
+        let rows = candidates.map { $0.1 }
+        let slack = Dictionary(uniqueKeysWithValues: candidates.map { ($0.1.id, items[$0.0].notice.slack) })
+        let existing = session.result.existingMoMo(in: rows, slack: slack)
+        try session.propose(.notices(rows.filter { !existing.contains($0.id) }))
+        for (index, candidate) in candidates {
+            if existing.contains(candidate.id) {
+                items[index].state = .existing
+            } else if let posted = session.result.rows[candidate.id] {
+                items[index].state = posted.matchesEntry ? .existing : posted.possibleDuplicate ? .bank : .add
+            } else {
+                throw NoticeError.pageChanged
+            }
+        }
+        return items
+    }
+
+    static func record(_ page: [ScreenNotice], selected: Set<String>, in context: ModelContext) throws {
+        guard !context.hasChanges, try review(page, in: context) == page else { throw NoticeError.pageChanged }
+        let saving = page.filter { $0.state == .bank || ($0.state == .add && selected.contains($0.id)) }
+        guard !saving.isEmpty else { return }
+        var expected = [String: Bool]()
+        let records = saving.map { item in
+            let record = StoredNotice(item.notice.input)
+            record.syncID = item.id
+            expected[item.id] = item.state == .bank
+            return record
+        }
+        // Detached records enter SwiftData only when the whole posting has been checked.
+        try parse(records, expected: expected, in: context)
+    }
+
+    private static func parse(_ records: [StoredNotice], expected: [String: Bool]? = nil,
+                              in context: ModelContext) throws {
         try AfterSave.begin(in: context, including: records.first)
-        try AfterSave.attempt(in: context, failure: NoticeError.resultSave) {
+        try AfterSave.attempt(in: context, failure: expected == nil ? NoticeError.resultSave : nil) {
             var parsed: [(StoredNotice, Money.Row)] = []
             var senders = Set<String>()
             for record in records {
@@ -230,6 +307,7 @@ enum NoticeStore {
                 let profile = input.source.profile
                 switch BankParser.parse(input) {
                 case .needsReview(let reason):
+                    guard expected == nil else { throw NoticeError.pageChanged }
                     record.processed = true
                     record.missingTemplate = reason == .noTemplate
                     switch reason {
@@ -237,13 +315,7 @@ enum NoticeStore {
                     case .invalidTitle: record.reviewReason = "Tiêu đề không khớp mẫu số tiền có dấu của \(profile.name)."
                     }
                 case .parsed(let transaction):
-                    var value = Money.Row(id: record.persistentModelID, date: record.receivedAt,
-                                          amount: transaction.amount, direction: transaction.direction)
-                    value.syncID = record.syncID
-                    value.notice = input
-                    value.arrivedAt = record.arrivedAt
-                    value.balance = transaction.balance
-                    value.account = transaction.accountLast4
+                    let value = row(record, input: input, transaction: transaction)
                     if input.source == .techcombank, let phone = transaction.momoSenderPhone { senders.insert(phone) }
                     parsed.append((record, value))
                     record.memo = transaction.description
@@ -263,6 +335,16 @@ enum NoticeStore {
                 var session = try PostingSession(in: context, confirmedSenders: senders)
                 let notices = parsed.map { $0.0 }
                 try session.propose(.notices(parsed.map { $0.1 }), including: notices)
+                if let expected {
+                    for (_, row) in parsed {
+                        guard let key = row.syncID, let posted = session.result.rows[row.id] else {
+                            throw NoticeError.pageChanged
+                        }
+                        // Omitting a matched item can free its manual entry to cover a second payment.
+                        if posted.matchesEntry { throw NoticeError.manualOverlap }
+                        guard expected[key] == posted.possibleDuplicate else { throw NoticeError.pageChanged }
+                    }
+                }
                 session.apply(in: context)
                 try CategoryRuleStore.apply(to: notices, in: context)
             }

@@ -1,4 +1,5 @@
 import CashCore
+import Photos
 import PhotosUI
 import SwiftData
 import SwiftUI
@@ -12,6 +13,8 @@ struct ScreenReadingSheet: View {
 
     var body: some View {
         switch reading {
+        case .notices(let items):
+            NoticePageSheet(notices: items)
         case .payment:
             QuickEntrySheet(target: target)
         case .debt(let owed, let limit, let toPay, let due):
@@ -69,7 +72,7 @@ struct CardScreenshotSheet: View {
                                 ScrollView { explanation(issue) }
                             }
                             .padding(.horizontal, 20)
-                            PhotosPicker(selection: $photo, matching: .images) {
+                            PhotosPicker(selection: $photo, matching: .images, photoLibrary: .shared()) {
                                 Text("Chọn ảnh dư nợ")
                             }
                             .photosPickerStyle(.inline)
@@ -118,10 +121,7 @@ struct CardScreenshotSheet: View {
             try ScreenCapture.requireAvailable()
             let capture: ScreenCapture
             if let item {
-                guard let data = try? await item.loadTransferable(type: Data.self) else {
-                    throw ScreenCaptureError.unavailable
-                }
-                capture = await ScreenCapture.recognize(data)
+                capture = try await ScreenCapture.recognize(item)
             } else {
                 capture = try await ScreenCapture.latestScreenshot()
             }
@@ -130,6 +130,7 @@ struct CardScreenshotSheet: View {
             if let problem = capture.cardIssue { throw problem }
             switch capture.reading {
             case .debt: reading = capture.reading
+            case .notices: throw ScreenCaptureError.notices
             case .payment: throw ScreenCaptureError.receipt
             case nil: throw ScreenCaptureError.unreadable
             }

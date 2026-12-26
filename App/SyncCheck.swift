@@ -81,7 +81,113 @@ enum SyncCheck {
         try expect(try choice(columns) == .unselected, "legacy history stays ambiguous")
     }
 
+    private static func checkNoticePage() throws {
+        step = "notice page"
+        typealias Item = ScreenReading.Notice
+        let store = try DemoScreen.empty.makeContainer()
+        let context = store.mainContext
+        _ = try AssetStore.load(in: context)
+        guard let cash = try context.fetch(FetchDescriptor<StoredAsset>()).first(where: { $0.role == .cash })
+        else { throw SyncError.invalidRecord }
+        let now = Date().addingTimeInterval(-60)
+        cash.amount = 500_000
+        cash.updatedAt = now.addingTimeInterval(-100)
+        try context.save()
+        func payment(_ seconds: Double, _ amount: String = "20.000") -> Item {
+            Item(title: "Thanh toán Quầy mẫu thành công",
+                 body: "Bạn đã thực hiện thanh toán thành công cho Quầy mẫu với số tiền \(amount) đ. Nhấn để kiểm tra giao dịch ngay bạn nhé.",
+                 date: now.addingTimeInterval(seconds))
+        }
+        let incoming = Item(title: "Nhận tiền chuyển khoản từ VND-TGTT-MAU",
+                            body: "Số tiền 35.000 đ, kèm lời nhắn: \"Mẫu\".", date: now)
+        let deposit = Item(title: "Nạp tiền thành công",
+                           body: "Quý Khách đã nạp thành công số tiền 50.000 đ từ Ngân hàng Techcombank vào Ví MoMo.",
+                           date: now)
+        let unknown = Item(title: "Mẫu khác", body: "Chưa hỗ trợ.", date: now)
+        let input = [payment(-200), payment(-10), incoming, deposit, unknown]
+        let page = try NoticeStore.preview(input, in: context)
+        try expect(page.map(\.state) == [.add, .add, .add, .bank, .unreadable], "page decisions")
+        let previewCount = try context.fetchCount(FetchDescriptor<StoredNotice>())
+        try expect(!context.hasChanges && previewCount == 0, "preview writes nothing")
+        let revision = AfterSave.revision
+        try NoticeStore.record(page, selected: Set(page.map(\.id)), in: context)
+        try expect(AfterSave.revision == revision + 1, "one commit for the page")
+        let saved = try context.fetch(FetchDescriptor<StoredNotice>())
+        try expect(saved.count == 4 && saved.allSatisfy { $0.arrivedAt == $0.receivedAt && $0.enteredAt == $0.receivedAt },
+                   "only parsed rows saved at event time")
+        try expect(saved.first { $0.amount == 50_000 }?.possibleDuplicate == true, "top up held")
+        try expect(saved.first { $0.amount == 20_000 }?.memo == "Quầy mẫu", "shop memo")
+        try expect(cash.wallet(bank: nil).amount == 515_000, "typed balance excludes the older payment")
+        try expect(try NoticeStore.preview(input, in: context).map(\.state) ==
+                   [.existing, .existing, .existing, .existing, .unreadable], "rescan page")
+        let overlap = try NoticeStore.preview([payment(-5), payment(-180), payment(-3600)], in: context)
+        try expect(overlap.map(\.state) == [.existing, .existing, .add], "overlap and relative drift")
+        try NoticeStore.record(overlap, selected: [], in: context)
+        try expect(try context.fetchCount(FetchDescriptor<StoredNotice>()) == 4, "unchecked payment skipped")
+
+        let manual = EntryDraft(amount: 30_000, content: "Nhập tay", card: .asset(cash.persistentModelID))
+        try EntryStore.save(manual, editing: nil, accepting: [], in: context)
+        try expect(try NoticeStore.preview([payment(0, "30.000")], in: context).first?.state == .existing,
+                   "manual duplicate")
+        let ambiguous = try NoticeStore.preview([payment(0, "30.000"), payment(-90, "30.000")], in: context)
+        do {
+            try NoticeStore.record(ambiguous, selected: Set(ambiguous.map(\.id)), in: context)
+            try expect(false, "manual match must not shift to a selected payment")
+        } catch NoticeError.manualOverlap {}
+        let pending = try NoticeStore.preview([payment(0, "40.000"), payment(0, "60.000")], in: context)
+        try NoticeStore.record(payment(-140, "40.000").input, in: context)
+        do {
+            try NoticeStore.record(pending, selected: Set(pending.map(\.id)), in: context)
+            try expect(false, "late push invalidates review")
+        } catch NoticeError.pageChanged {}
+        try expect(try context.fetchCount(FetchDescriptor<StoredNotice>()) == 6, "no partial page after late push")
+        let pushed = try NoticeStore.preview([payment(0, "40.000"), payment(-10, "40.000")], in: context)
+        try expect(pushed.filter { $0.state == .existing }.count == 1 &&
+                   pushed.filter { $0.state == .add }.count == 1, "one push explains one payment")
+
+        let bank = BankNotice(source: .techcombank, title: "+ VND 70,000", subtitle: "",
+                              body: "1-0000000000-MAU chuyen tien qua MoMo", receivedAt: now)
+        try NoticeStore.record(bank, in: context)
+        guard let credit = try context.fetch(FetchDescriptor<StoredNotice>()).first(where: { $0.amount == 70_000 })
+        else { throw SyncError.invalidRecord }
+        try NoticeStore.markMove(credit.persistentModelID, otherCard: cash.persistentModelID, in: context)
+        let transfer = Item(title: "Chuyển tiền thành công",
+                            body: "Bạn đã chuyển thành công số tiền 70.000 đ đến MAU (Techcombank), số tài khoản ***1234.",
+                            date: now)
+        let held = try NoticeStore.preview([transfer], in: context)
+        try expect(held.first?.state == .bank, "own bank credit holds transfer")
+        try NoticeStore.record(held, selected: [], in: context)
+        try NoticeStore.markMove(credit.persistentModelID, otherCard: nil, in: context)
+        let released = try context.fetch(FetchDescriptor<StoredNotice>()).filter { $0.amount == 70_000 }
+        try expect(released.count == 2 && released.allSatisfy { !$0.possibleDuplicate }, "undo bank move releases transfer")
+
+        let debit = BankNotice(source: .techcombank, title: "- VND 100,000", subtitle: "",
+                               body: "Thanh toán", receivedAt: now)
+        try NoticeStore.record(debit, in: context)
+        let equal = [payment(-120, "100.000"), payment(-10, "100.000")]
+        let pair = try NoticeStore.preview(equal, in: context)
+        try expect(pair.map(\.state) == [.bank, .add], "one bank debit covers only one shop payment")
+        try NoticeStore.record(pair, selected: Set(pair.filter { $0.state == .add }.map(\.id)), in: context)
+        try expect(try NoticeStore.preview(equal, in: context).allSatisfy { $0.state == .existing },
+                   "bank-held and counted rows both survive rescan")
+
+        // A missing category fails after posting has staged every row.
+        let broken = CategoryRule(id: UUID().uuidString, words: ["Quầy mẫu"], source: BankSource.momo.rawValue,
+                                  direction: .outgoing, categoryID: UUID().uuidString)
+        context.insert(StoredCategoryRule(broken))
+        try context.save()
+        let before = try context.fetchCount(FetchDescriptor<StoredNotice>())
+        let batch = try NoticeStore.preview([payment(0, "80.000"), payment(0, "90.000")], in: context)
+        do {
+            try NoticeStore.record(batch, selected: Set(batch.map(\.id)), in: context)
+            try expect(false, "missing category must abort the batch")
+        } catch EntryError.category {}
+        let after = try context.fetchCount(FetchDescriptor<StoredNotice>())
+        try expect(before == after && !context.hasChanges, "rollback all staged notices")
+    }
+
     private static func check() async throws {
+        try checkNoticePage()
         try checkScreenCardChoice()
         step = "load Apps Script"
         let script = try Script()

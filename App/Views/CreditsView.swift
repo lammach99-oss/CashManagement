@@ -1,4 +1,5 @@
 import CashCore
+import Photos
 import PhotosUI
 import SwiftData
 import SwiftUI
@@ -275,18 +276,12 @@ struct CreditsView: View {
                 }
             }
         }
-        .photosPicker(isPresented: $pickingPhoto, selection: $photo, matching: .images)
+        .photosPicker(isPresented: $pickingPhoto, selection: $photo, matching: .images, photoLibrary: .shared())
         .task(id: photo) {
             guard let selected = photo else { return }
             defer { if selected == photo { photo = nil } }
             do {
-                try ScreenCapture.requireAvailable()
-                guard let data = try await selected.loadTransferable(type: Data.self) else {
-                    errorMessage = "Không mở được ảnh. Hãy chọn ảnh khác."
-                    return
-                }
-                let capture = await ScreenCapture.recognize(data)
-                try Task.checkCancellation()
+                let capture = try await ScreenCapture.recognize(selected)
                 try QuickEntryRouter.shared.queue(capture)
             } catch is CancellationError {
             } catch {

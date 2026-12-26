@@ -1,3 +1,6 @@
+import CashCore
+import Photos
+import PhotosUI
 import SwiftUI
 
 struct SetupGuideSheet: View {
@@ -5,6 +8,10 @@ struct SetupGuideSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+
+    @State private var photo: PhotosPickerItem?
+    @State private var page: [ScreenReading.Notice]?
+    @State private var error: String?
 
     private static let steps: [String] = [
         "Mở Phím tắt, vào Tự động hóa, tạo tự động hóa mới và chọn Thông báo.",
@@ -101,8 +108,22 @@ struct SetupGuideSheet: View {
                 .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
                 .listRowSeparatorTint(LedgerColors.separator)
                 .listRowBackground(LedgerColors.canvas)
+            }
+            Section {
+                PhotosPicker(selection: $photo, matching: .images, photoLibrary: .shared()) {
+                    Label("Nhập từ ảnh trang Thông báo", systemImage: "photo")
+                        .font(AppFont.rowTitle)
+                        .foregroundStyle(.primary)
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.plain)
+                .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                .listRowSeparatorTint(LedgerColors.separator)
+                .listRowBackground(LedgerColors.canvas)
+            } header: {
+                Text("MoMo").font(AppFont.sectionHeading).foregroundStyle(.primary).textCase(nil)
             } footer: {
-                Text("Ứng dụng tự đọc số tiền khi bạn chuyển tiền, nhận tiền, nạp tiền hoặc thanh toán qua MoMo. Nếu không đọc được, ứng dụng lưu thông báo vào mục Cần xem lại.")
+                Text("Ứng dụng tự đọc số tiền khi bạn chuyển tiền, nhận tiền, nạp tiền hoặc thanh toán qua MoMo. Thông báo từ Phím tắt chưa đọc được sẽ vào mục Cần xem lại. Khi nhập từ ảnh, ứng dụng bỏ qua những mục này.")
                     .font(AppFont.label)
                     .foregroundStyle(LedgerColors.secondaryText)
             }
@@ -113,5 +134,30 @@ struct SetupGuideSheet: View {
         .readableColumn()
         .navigationTitle("Kết nối ngân hàng")
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: photo) {
+            guard let item = photo else { return }
+            defer { if photo == item { photo = nil } }
+            do {
+                let capture = try await ScreenCapture.recognize(item)
+                guard case .notices(let items)? = capture.reading else {
+                    error = "Hãy chọn ảnh trang Thông báo trong MoMo."
+                    return
+                }
+                page = items
+            } catch is CancellationError {
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+        .sheet(isPresented: Binding(get: { page != nil }, set: { if !$0 { page = nil } })) {
+            if let page { NoticePageSheet(notices: page) }
+        }
+        .alert("Không đọc được ảnh", isPresented: Binding(
+            get: { error != nil }, set: { if !$0 { error = nil } }
+        )) {
+            Button("Đóng", role: .cancel) {}
+        } message: {
+            Text(error ?? "")
+        }
     }
 }

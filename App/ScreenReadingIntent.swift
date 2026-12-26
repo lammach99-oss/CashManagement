@@ -2,6 +2,8 @@ import AppIntents
 import CashCore
 import Foundation
 import Photos
+import PhotosUI
+import SwiftUI
 import UniformTypeIdentifiers
 import Vision
 
@@ -15,7 +17,12 @@ struct ScreenReadingIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         try ScreenCapture.requireAvailable()
-        let capture = await ScreenCapture.recognize(image.data)
+        let url = image.fileURL
+        let scoped = url?.startAccessingSecurityScopedResource() == true
+        defer { if scoped { url?.stopAccessingSecurityScopedResource() } }
+        let created = try? url?.resourceValues(forKeys: [.creationDateKey]).creationDate
+        let taken = min(created ?? Date(), Date())
+        let capture = await ScreenCapture.recognize(image.data, capturedAt: taken)
         try QuickEntryRouter.shared.queue(capture)
         return .result()
     }
@@ -78,10 +85,28 @@ struct ScreenCapture: Sendable {
         }
         guard let data else { throw ScreenCaptureError.unavailable }
         try Task.checkCancellation()
-        return await recognize(data)
+        return await recognize(data, capturedAt: date)
     }
 
-    static func recognize(_ data: Data) async -> Self {
+    @MainActor
+    static func recognize(_ item: PhotosPickerItem) async throws -> Self {
+        try requireAvailable()
+        let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        var created: Date?
+        if let id = item.itemIdentifier, access == .authorized || access == .limited {
+            created = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject?.creationDate
+        }
+        let taken = min(created ?? Date(), Date())
+        let data = try? await item.loadTransferable(type: Data.self)
+        try Task.checkCancellation()
+        guard let data else { throw ScreenCaptureError.unavailable }
+        let capture = await recognize(data, capturedAt: taken)
+        try Task.checkCancellation()
+        try requireAvailable()
+        return capture
+    }
+
+    static func recognize(_ data: Data, capturedAt: Date = Date()) async -> Self {
         await Task.detached(priority: .userInitiated) {
             let request = VNRecognizeTextRequest()
             request.recognitionLevel = .accurate
@@ -101,9 +126,9 @@ struct ScreenCapture: Sendable {
                     $0.text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
                         .trimmingCharacters(in: .whitespacesAndNewlines)
                 }
-                var result = Self(reading: ScreenReading.read(lines, calendar: LedgerFormat.calendar))
-                let noticeTitles = ["thong bao", "trung tam thong bao", "notifications", "notification center"]
-                if titles.contains(where: noticeTitles.contains) {
+                var result = Self(reading: ScreenReading.read(lines, capturedAt: capturedAt,
+                                                              calendar: LedgerFormat.calendar))
+                if case .notices? = result.reading {
                     result.cardIssue = .notices
                 } else if titles.contains(where: { $0.hasPrefix("giao dich thanh cong") }) {
                     result.cardIssue = .receipt

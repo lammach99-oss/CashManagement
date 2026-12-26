@@ -5,7 +5,7 @@ import SwiftData
 import UIKit
 
 enum DemoScreen: String {
-    case screenA, screenB, screenUnknown, screenCheck, screenCard
+    case screenA, screenB, screenUnknown, screenCheck, screenCard, screenNotices
     case syncUpdate, syncDamaged, syncTakeOver, syncProgress
     case syncOff, syncOn, syncJoin, syncAgain, syncFailed, syncCheck
     case list, detail, review, duplicate, empty, guide
@@ -105,6 +105,27 @@ enum DemoScreen: String {
                                                    receiver: "NGUYEN VAN A", bank: bank) else {
             fatalError("screenCheck: receipt layout")
         }
+        let list = await ScreenCapture.recognize(picture(921, 2000, [
+            ("Thông báo", 340, 100, 44),
+            ("Ưu đãi", 60, 205, 32), ("Tương tác", 310, 205, 32), ("Tin doanh nghiệp", 580, 205, 32),
+            ("Quan trọng", 50, 305, 36),
+            ("Chuyển tiền • 1 phút trước", 140, 400, 32), ("•••", 820, 400, 30),
+            ("Chuyển tiền thành công", 140, 465, 38),
+            ("Bạn đã chuyển thành công số tiền", 140, 530, 34),
+            ("20.000 đ đến MAU (Techcombank),", 140, 585, 34),
+            ("số tài khoản ***1234.", 140, 640, 34),
+            ("Nạp tiền • 17:05 24/12", 140, 775, 32), ("•••", 820, 775, 30),
+            ("Nạp tiền thành công", 140, 840, 38),
+            ("Quý Khách đã nạp thành công số tiền", 140, 905, 34),
+            ("50.000 VND từ Ngân hàng Techcombank", 140, 960, 34),
+            ("vào Ví MoMo.", 140, 1015, 34)
+        ]), capturedAt: time)
+        guard case .notices(let items)? = list.reading, case .notices? = list.cardIssue, items.count == 2,
+              items[0].date == time.addingTimeInterval(-60), items[0].body.contains("20.000"),
+              items[1].date == calendar.date(from: DateComponents(year: 2026, month: 12, day: 24, hour: 17, minute: 5)),
+              case .parsed(let parsed) = BankParser.parse(items[1].input), parsed.amount == 50_000 else {
+            fatalError("screenCheck: notice list")
+        }
         do {
             let key = EntryStore.stableID("receipt\n100000000001")
             let marker = "Mã giao dịch: #100000000001"
@@ -140,6 +161,26 @@ enum DemoScreen: String {
         try populatePrices(in: context)
         if self == .screenCheck {
             Task { await Self.checkScreen(in: context) }
+            return container
+        }
+        if self == .screenNotices {
+            let now = Date()
+            let items: [ScreenReading.Notice] = [
+                .init(title: "Chuyển tiền thành công",
+                      body: "Bạn đã chuyển thành công số tiền 20.000 đ đến MAU (Techcombank), số tài khoản ***1234.",
+                      date: now.addingTimeInterval(-60)),
+                .init(title: "Nhận tiền chuyển khoản từ VND-TGTT-MAU",
+                      body: "Số tiền 35.000 đ, kèm lời nhắn: \"Tiền ăn\".", date: now.addingTimeInterval(-300)),
+                .init(title: "Thanh toán Quầy mẫu thành công",
+                      body: "Bạn đã thực hiện thanh toán thành công cho Quầy mẫu với số tiền 25.000 đ. Nhấn để kiểm tra giao dịch ngay bạn nhé.",
+                      date: now.addingTimeInterval(-3600)),
+                .init(title: "Nạp tiền thành công",
+                      body: "Quý Khách đã nạp thành công số tiền 50.000 đ từ Ngân hàng Techcombank vào Ví MoMo.",
+                      date: now.addingTimeInterval(-7200)),
+                .init(title: "Thông báo khác", body: "Mẫu chưa hỗ trợ.", date: now.addingTimeInterval(-86400))
+            ]
+            try NoticeStore.record(items[2].input, in: context)
+            try QuickEntryRouter.shared.queue(ScreenCapture(reading: .notices(items)))
             return container
         }
         if [.screenA, .screenB, .screenUnknown, .screenCard].contains(self) {
