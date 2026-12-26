@@ -150,7 +150,7 @@ final class SyncMergeTests: XCTestCase {
         XCTAssertTrue(both.upload.isEmpty)
         XCTAssertTrue(both.apply.isEmpty)
         XCTAssertNil(try SyncMerge.record(base: nil, local: edit, remote: .delete(old.key)))
-        XCTAssertFalse(try SyncMerge(base: [old], local: [old], remote: [.delete(old.key)]).needsRebuild)
+        XCTAssertTrue(try SyncMerge(base: [old], local: [old], remote: [.delete(old.key)]).needsRebuild)
     }
 
     func testDayUsesSheetWheneverPresent() throws {
@@ -255,7 +255,7 @@ final class SyncMergeTests: XCTestCase {
         XCTAssertEqual(plan.apply, [.upsert(asset), .upsert(updated), .delete(second.key)])
         XCTAssertEqual(plan.base, [asset, updated, future])
         XCTAssertTrue(plan.upload.isEmpty)
-        XCTAssertFalse(plan.needsRebuild)
+        XCTAssertTrue(plan.needsRebuild)
         XCTAssertEqual(try SyncMerge.join(local: [first], remote: []).apply, [.delete(first.key)])
     }
 

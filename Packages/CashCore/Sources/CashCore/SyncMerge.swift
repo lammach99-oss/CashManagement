@@ -79,7 +79,7 @@ public struct SyncMerge: Sendable {
         self.apply = apply.sorted { $0.key.precedes($1.key) }
         self.base = sheet.values.sorted { $0.key.precedes($1.key) }
         self.upload = upload.sorted { $0.key.precedes($1.key) }
-        needsRebuild = localNotices && remoteNotices
+        needsRebuild = (localNotices && remoteNotices) || apply.contains { $0.key.kind == .notice }
     }
 
     // Compared only within one key. An older device cannot materialize newer fields.

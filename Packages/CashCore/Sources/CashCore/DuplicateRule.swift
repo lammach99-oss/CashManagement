@@ -20,8 +20,10 @@ enum DuplicateRule {
         let date: Date
         let creditID: String?
         let role: WalletRole?
+        let bankToMoMo: Bool
 
-        init(_ date: Date, creditID: String? = nil, role: WalletRole? = nil) {
+        init(_ date: Date, creditID: String? = nil, role: WalletRole? = nil, bankToMoMo: Bool = false) {
+            self.bankToMoMo = bankToMoMo
             self.role = role
             self.date = date
             self.creditID = creditID
@@ -41,17 +43,20 @@ enum DuplicateRule {
         let matchesEntry: Bool
         var isMove: Bool
         var moveUndone: Bool
-        let event: Transaction.WalletEvent?
+        let transaction: Transaction?
+        var event: Transaction.WalletEvent? { transaction?.walletEvent }
+        let bankToMoMo: Bool
         let protected: Bool
         var hasLink: Bool { creditID != nil || hasTransfer || isMove }
 
         init(_ notice: BankNotice, balance: Int64?, group: String?,
              arrivedAt: Date? = nil, countedByUser: Bool = false, legacyRepeat: Bool = false,
              creditID: String? = nil, hasTransfer: Bool = false, matchesEntry: Bool = false,
-             isMove: Bool = false, key: String? = nil, event: Transaction.WalletEvent? = nil,
+             isMove: Bool = false, key: String? = nil, transaction: Transaction? = nil, bankToMoMo: Bool = false,
              protected: Bool = false, moveUndone: Bool = false) {
             self.moveUndone = moveUndone
-            self.event = event
+            self.transaction = transaction
+            self.bankToMoMo = bankToMoMo
             self.protected = protected
             self.key = key ?? String(describing: notice.receivedAt.timeIntervalSince1970)
             self.notice = notice
@@ -97,10 +102,19 @@ enum DuplicateRule {
         }
         var stored = [String: Int]()
         var previous = [[String]: Int]()
+        var deposits = [String: Int]()
         for i in order {
             let bank = banks[i]
             if let group = bank.group, let last = stored.updateValue(i, forKey: group) {
                 parent[i] = root(last)
+            }
+            // The transaction number and timestamp identify a replay even without a balance.
+            if bank.event == .bankTopUp, let memo = bank.transaction?.description {
+                if let last = deposits.updateValue(i, forKey: memo) {
+                    let a = root(i), b = root(last)
+                    parent[a] = b
+                }
+                continue
             }
             guard bank.balance != nil else { continue }
             if let last = previous.updateValue(i, forKey: content(bank.notice)),
@@ -115,7 +129,7 @@ enum DuplicateRule {
 
     /// One amount and direction. Deleted and user-counted rows link repeats but never match entries.
     static func recount(_ banks: [Bank], entries: [Manual], direction: Direction = .outgoing,
-                        cashDebits: [Date] = [], deleting: Int? = nil) -> [Decision] {
+                        cashDebits: [(date: Date, account: String?)] = [], deleting: Int? = nil) -> [Decision] {
         var banks = banks
         var result = banks.map { Decision(group: "", receivedAt: $0.notice.receivedAt, isRepeat: false) }
         var originals = [Int]()
@@ -170,37 +184,50 @@ enum DuplicateRule {
             guard let deleting, banks[deleting].isMove else { return false }
             return result[i].inheritsLink(hasOwn: banks[i].creditID != nil || banks[i].hasTransfer)
         }
-        var debit = 0
+        var debits = Dictionary(grouping: cashDebits.reversed(), by: { $0.account })
         for i in originals where !isMove(i) {
             let bank = banks[i]
             if bank.event == .momoTopUp {
                 // A top-up belongs to the bank even when its notice is missing or hours late.
                 result[i].isRepeat = true
-            } else if bank.event == .sentToBank, !bank.protected, !bank.hasLink {
+            } else if case let .sentToBank(account)? = bank.event, !bank.protected, !bank.hasLink {
                 let date = result[i].receivedAt
-                while debit < cashDebits.count && date.timeIntervalSince(cashDebits[debit]) > window { debit += 1 }
-                if debit < cashDebits.count && cashDebits[debit].timeIntervalSince(date) <= window {
-                    result[i].isRepeat = true
-                    debit += 1
+                let keys = account == nil ? debits.keys.sorted { ($0 ?? "") < ($1 ?? "") } : [account, nil]
+                for key in keys {
+                    while let oldest = debits[key]?.last, date.timeIntervalSince(oldest.date) > window {
+                        debits[key]?.removeLast()
+                    }
+                    if let next = debits[key]?.last, next.date.timeIntervalSince(date) <= window {
+                        debits[key]?.removeLast()
+                        result[i].isRepeat = true
+                        break
+                    }
                 }
             }
         }
-        var paired = Set<Int>()
-        // Only a debit can fund a payment. Equal credits can belong to different wallets.
+        // Both lists are chronological. Each funding debit is visited at most once.
+        var cursor = 0
         for i in originals where direction == .outgoing {
             guard !result[i].isRepeat, !banks[i].protected, !banks[i].hasLink, !isMove(i),
-                  let source = banks[i].notice.source.profile.mayRepeat,
-                  let other = originals.first(where: { j in
-                      !paired.contains(j) && !isMove(j) && banks[j].notice.source == source &&
-                      abs(result[j].receivedAt.timeIntervalSince(result[i].receivedAt)) <= window
-                  }) else { continue }
-            paired.insert(other)
-            result[i].isRepeat = true
+                  let source = banks[i].notice.source.profile.mayRepeat else { continue }
+            let date = result[i].receivedAt
+            while cursor < originals.count {
+                let j = originals[cursor]
+                if result[j].receivedAt.timeIntervalSince(date) > window { break }
+                cursor += 1
+                guard banks[j].notice.source == source, !isMove(j),
+                      !banks[j].bankToMoMo || banks[j].moveUndone,
+                      date.timeIntervalSince(result[j].receivedAt) <= window else { continue }
+                result[i].isRepeat = true
+                break
+            }
         }
         let order = entries.indices.sorted { entries[$0].date < entries[$1].date }
         var used = Set<Int>()
         var start = 0
-        for i in originals where !result[i].isRepeat && !isMove(i) {
+        for i in originals where !result[i].isRepeat {
+            let move = isMove(i)
+            if move && !banks[i].bankToMoMo { continue }
             let date = result[i].receivedAt
             while start < order.count && (used.contains(order[start]) ||
                 date.timeIntervalSince(entries[order[start]].date) > manualWindow) { start += 1 }
@@ -210,6 +237,7 @@ enum DuplicateRule {
             }
             for j in order.dropFirst(start) {
                 if entries[j].date.timeIntervalSince(date) > manualWindow { break }
+                if (move || (banks[i].bankToMoMo && entries[j].role != nil)) && !entries[j].bankToMoMo { continue }
                 if let role = entries[j].role, creditID != nil || role != banks[i].notice.source.profile.wallet { continue }
                 guard !used.contains(j), compatible(entries[j].creditID, creditID) else { continue }
                 used.insert(j)
