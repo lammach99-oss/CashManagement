@@ -128,7 +128,8 @@ enum GoldTradeStore {
             if asset.name.caseInsensitiveCompare("Vàng") == .orderedSame { candidate = asset }
         }
         if candidate == nil, let book, !book.isAutomatic, book.amount == 0,
-           (book.entries ?? []).isEmpty, (book.otherEntries ?? []).isEmpty, try book.holdings().isEmpty {
+           (book.entries ?? []).isEmpty, (book.otherEntries ?? []).isEmpty, try book.holdings().isEmpty,
+           try !context.fetch(FetchDescriptor<StoredRecurring>()).contains(where: { $0.asset === book }) {
             candidate = book
         }
         // Seed and link in the first trade's save, after all throwing reads.

@@ -639,6 +639,9 @@ function journal_(book, props) {
       if (mark.head !== undefined && !matches(mark) && !matches(mark.next)) {
         return { sheet, first, sync: { epoch: mark.epoch || epoch, damaged: true } };
       }
+      // Settle on the header before anything else is staged. An abandoned intention must not stay valid.
+      const settled = JSON.stringify({ epoch, first, head });
+      if (raw !== settled) props.setProperty(EPOCH_KEY, settled);
       return { sheet, first, sync: { epoch, salt, check, format: 1, head } };
     }
   }
@@ -741,17 +744,13 @@ function appendJournal_(book, props, journal, data) {
   const previous = { epoch: sync?.epoch ?? null, first: sync?.head == null ? null : journal.first,
     head: sync?.head ?? null };
   props.setProperty(EPOCH_KEY, JSON.stringify({ ...previous, next }));
-  const watermark = JSON.stringify(next);
   try {
     sheet.getRange(1, 1, 1, 7).setValues([header]);
     SpreadsheetApp.flush();
-    props.setProperty(EPOCH_KEY, watermark);
+    props.setProperty(EPOCH_KEY, JSON.stringify(next));
   } catch (error) {
-    // A service can fail after applying the commit. Only the header can tell us which epoch won.
-    const saved = journal_(book, props);
-    if (saved.sync?.epoch === epoch && saved.first === first && saved.sync.head === head) {
-      props.setProperty(EPOCH_KEY, watermark);
-    }
+    // A service can fail after applying the commit. Reading settles on the header that won.
+    try { journal_(book, props); } catch (_) {}
     throw error;
   }
   if (start) {

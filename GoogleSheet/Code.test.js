@@ -1406,14 +1406,50 @@ test('an interrupted commit accepts only its old and intended header positions',
     assert.deepEqual(mark(), { ...old, next: { epoch: request.epoch, first: tab.rows[0][5], head: tab.rows[0][6] } });
   }
   interruptFinalWrite(push(1, ['Yg==', 'Yw==']));
-  assert.equal(post(info).sync.head, 3);
+  const committed = tab.rows[0].slice();
   tab.rows[0][6] = 2;
   assert.equal(post(pull()).code, 'syncLayout');
-  tab.rows[0] = header;
+  tab.rows[0] = committed;
+  assert.equal(post(info).sync.head, 3);
+  assert.deepEqual(mark(), { epoch, first: 2, head: 3 });
+  tab.rows[0] = header.slice();
+  assert.equal(post(pull()).code, 'syncLayout');
+  props.setProperty('sync:epoch', JSON.stringify({ ...old, next: { epoch, first: 2, head: 3 } }));
   assert.equal(post(info).sync.head, 1);
+  assert.deepEqual(mark(), old);
   interruptFinalWrite(begin(['ZA=='], 'second', epoch));
   assert.equal(post({ ...pull(), epoch: 'second' }).rows.length, 1);
   assert.ok(post(push(1, ['YQ=='], { epoch: 'second' })).ok);
+});
+
+test('an abandoned intention or a legacy watermark cannot authorize rows staged later', () => {
+  for (const legacy of [false, true]) {
+    const { app, book, post, sheet } = setup();
+    const props = app.PropertiesService.getScriptProperties();
+    assert.ok(post(begin(['YQ=='])).ok);
+    if (legacy) props.setProperty('sync:epoch', epoch);
+    else {
+      const tab = sheet('Đồng bộ');
+      props.setProperty('sync:epoch', JSON.stringify({ epoch, first: 2, head: 1, next: { epoch, first: 2, head: 3 } }));
+      tab.rows.push(['2', randomUUID(), 'Yg=='], ['3', randomUUID(), 'Yw==']);
+    }
+    assert.ok(post(push(1, ['ZA=='], { done: false })).ok);
+    sheet('Đồng bộ').rows[0][6] = legacy ? 2 : 3;
+    const reply = post(pull());
+    assert.equal(reply.code, 'syncLayout');
+    assert.equal(reply.rows, undefined);
+  }
+});
+
+test('a first history committed without its final property write is still known after its tab is lost', () => {
+  const { app, book, post, sheet } = setup();
+  const props = app.PropertiesService.getScriptProperties();
+  assert.ok(post(begin(['YQ=='])).ok);
+  props.setProperty('sync:epoch', JSON.stringify({ epoch: null, first: null, head: null,
+    next: { epoch, first: 2, head: 1 } }));
+  assert.equal(post(info).sync.head, 1);
+  book.deleteSheet(sheet('Đồng bộ'));
+  assert.deepEqual(post(info).sync, { epoch, damaged: true });
 });
 
 for (const [cell, column, value] of [['G1 lowered', 6, 1], ['F1 changed', 5, 3]]) {

@@ -138,7 +138,9 @@ enum SheetSyncError: LocalizedError {
     }
 
     private var needsRejoin: Bool {
-        (try? StoredSyncState.read(in: store())?.again) == true
+        guard let stored = try? StoredSyncState.read(in: store()) else { return false }
+        // An interrupted take-over must first find out whether its history won.
+        return stored.again && stored.starting == nil
     }
 
     func schedule() {

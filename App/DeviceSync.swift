@@ -143,7 +143,7 @@ final class DeviceSync {
     func retry() async throws {
         if case .failed = state, historyFound {
             let context = try sheet.store()
-            if let stored = try StoredSyncState.read(in: context), !isOn || stored.again {
+            if let stored = try StoredSyncState.read(in: context), stored.starting == nil, !isOn || stored.again {
                 try save(context) { stored.failure = nil }
                 display(stored)
                 return
@@ -168,8 +168,8 @@ final class DeviceSync {
         if sheet.status == .disconnected { state = .notConnected }
         else if (isOn || historyFound) && (stored?.version ?? 4) < 4 { state = .needsUpdate }
         else if let failure = stored?.failure { state = .failed(failure) }
-        else if stored?.again == true { state = .joinAgain }
         else if stored?.starting != nil { state = .failed(SheetSyncError.interrupted.localizedDescription) }
+        else if stored?.again == true { state = .joinAgain }
         else if isOn { state = .on(lastSuccess: lastSuccess) }
         else if historyFound { state = .join }
         else if sheet.waitingForRestore || stored?.version == nil { state = .off }

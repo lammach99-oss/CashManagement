@@ -511,6 +511,9 @@ enum SyncCheck {
                 try await expectExpiredTakeOver(second, script: script, name: "join takeover bound to prepared epoch")
             }
         }
+        step = "lost take-over reply while a rejoin was due"
+        try StoredSyncState.read(in: a)?.again = true
+        try a.save()
         try await first.device.prepareTakeOver()
         script.loseCommit = true
         do {
@@ -518,8 +521,11 @@ enum SyncCheck {
             try expect(false, "lost replacement reply expected")
         } catch SheetSyncError.network {}
         first.device = DeviceSync(sheet: first)
-        try await first.device.syncNow()
-        try expect(try StoredSyncState.read(in: a)?.starting == nil && first.device.isOn, "start recovered by header")
+        try expect(first.device.state != .joinAgain, "unresolved start is shown before rejoin")
+        try await first.device.retry()
+        let recovered = try StoredSyncState.read(in: a)
+        try expect(recovered?.starting == nil && recovered?.again == false && first.device.isOn,
+                   "start recovered by header")
         let kept = try contents(a)
         try first.device.leave()
         let priorWrites = script.writes
@@ -794,6 +800,16 @@ enum SyncCheck {
         try GoldTradeStore.linkCard(in: context)
         try expect(named.usesGoldTrades, "empty unused book is the fallback")
         named.usesGoldTrades = false
+        let rule = StoredRecurring()
+        context.insert(rule)
+        rule.asset = named
+        try context.save()
+        try GoldTradeStore.linkCard(in: context)
+        let added = try asset("Vàng", in: context)
+        try expect(added.usesGoldTrades && !named.usesGoldTrades, "recurring rule prevents book reuse")
+        context.delete(rule)
+        context.delete(added)
+        try context.save()
         let row = StoredNotice(manualAt: Date())
         context.insert(row)
         row.otherCard = named
