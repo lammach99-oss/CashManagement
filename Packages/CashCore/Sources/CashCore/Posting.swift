@@ -187,7 +187,7 @@ public struct Posting<ID: Hashable & Comparable> {
     public private(set) var rows: [ID: Row]
     public private(set) var warnings: [Warning] = []
     public private(set) var preview: WalletPreview?
-    private let cards: [ID: Card]
+    let cards: [ID: Card]
     private let confirmedSender: (String) -> Bool
     private let creditBalances: [String: (typed: Int64, date: Date)]
 

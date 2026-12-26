@@ -80,13 +80,14 @@ private extension String {
         var value = screenKey
         if value.hasSuffix(">") { value.removeLast() }
         value = value.trimmingCharacters(in: .whitespaces)
-        let before = value.count
         for token in ["vnd", "d", "₫"] {
             if value.hasPrefix(token) { value.removeFirst(token.count); break }
             if value.hasSuffix(token) { value.removeLast(token.count); break }
         }
-        // Vision reads the zero in "VND 0" as the letter O. Trust that only next to a currency.
-        if value.count < before { value = value.replacingOccurrences(of: "o", with: "0") }
+        // Vision reads the zero in "VND 0" as the letter O. Trust that only next to a currency, never in a word like "đó".
+        if matches(#"^ *(?:(?:VND|vnd) *[0-9Oo.,]+|[₫đĐ] *[0-9O.,]+|[0-9][0-9O.,]* *(?:VND|vnd|₫|đ)) *>? *$"#) {
+            value = value.replacingOccurrences(of: "o", with: "0")
+        }
         value = value.trimmingCharacters(in: .whitespaces)
         guard value.matches(#"^(0|[1-9][0-9]*|[1-9][0-9]{0,2}([.,])[0-9]{3}(?:\2[0-9]{3})*)$"#),
               let amount = Int64(value.filter(\.isNumber)), amount <= Portfolio.maximumAmount else { return nil }
@@ -317,7 +318,9 @@ private struct Reader {
         var header = field("giao dich thanh cong", at: success, until: from, block: true).filter {
             $0.contains(where: \.isNumber) || ["d", "₫", "vnd"].contains($0.screenKey)
         }
-        guard let amount = takeMoney(&header), amount > 0 else { return nil }
+        guard let amount = takeMoney(&header), amount > 0, !lines.contains(where: {
+            success.box.midY < $0.box.midY && $0.box.midY < from.box.midY && $0.text.money.map { $0 != amount } == true
+        }) else { return nil }
         let details = header.joined(separator: " ").screenKey
         guard details.matches(#"^[0-9]{1,2}:[0-9]{2} *- *[0-9]{1,2}/[0-9]{1,2}/[0-9]{4} *- *ma giao dich: *# *[0-9]+ *>?$"#)
         else { return nil }
@@ -326,7 +329,7 @@ private struct Reader {
               let time = date(digits[2...4].joined(separator: "/"), hour: hour, minute: minute) else { return nil }
         let target = field("toi", at: to, block: true)
         guard let receiver = target.first, receiver.contains(where: \.isLetter),
-              !receiver.screenKey.matches(#"^(luu|chia se|chuyen them|chia tien)\b"#),
+              !receiver.screenKey.matches(#"^(luu( nguoi nhan.*)?|chia se|chuyen them|chia tien)$"#),
               receiver.filter(\.isNumber).count < 6, receiver.money == nil else { return nil }
         let bank = target.dropFirst().first.flatMap { text -> String? in
             guard let suffix = text.range(of: #"\s*[-–]\s*[0-9][0-9 ]*$"#, options: .regularExpression) else { return nil }
@@ -340,8 +343,9 @@ extension Posting {
     /// Match only against saved rows. A push can explain one item, never its equal neighbour.
     public func moMoMatches(in page: [Row], slack: [ID: TimeInterval] = [:]) -> (existing: Set<ID>, possible: Set<ID>) {
         let saved = rows.values.filter { $0.notice?.source == .momo }
+        // Incoming money names the sender only in the title. A payment names the shop in the body.
         func body(_ row: Row) -> String {
-            (row.notice?.body ?? "").screenKey.filter { $0.isLetter || $0.isNumber }
+            ((row.direction == .incoming ? row.notice?.title ?? "" : "") + (row.notice?.body ?? "")).screenKey.filter { $0.isLetter || $0.isNumber }
         }
         func rank(_ item: Row, _ prior: Row) -> (TimeInterval, ID) {
             (abs(item.date.timeIntervalSince(prior.date)), prior.id)
@@ -411,6 +415,7 @@ extension Posting {
                           abs($0.date.timeIntervalSince(date)) <= DuplicateRule.window
                   }) else { return false }
         }
-        return true
+        // A MoMo page never moves the bank wallet, whatever it covers.
+        return cards.values.allSatisfy { $0.role != .automatic || wallet($0.id)?.amount == before.wallet($0.id)?.amount }
     }
 }

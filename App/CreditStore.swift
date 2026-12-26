@@ -185,6 +185,7 @@ enum CreditStore {
                            (draft.plan != nil && previous != nil && amount < 0)),
               range.contains(limit ?? 1), range.contains(installment ?? 1) else { throw CreditError.amount }
         var bill: Int64?
+        var settled: Int?
         if let screenDue {
             guard draft.kind == .card, amount >= 0, (0...amount).contains(draft.billed ?? 0) else { throw CreditError.amount }
             if draft.billed != nil && dueDay == nil { throw CreditError.schedule }
@@ -198,6 +199,7 @@ enum CreditStore {
                 if let start = previous.status.statementKey, Credit.dayKey(old.typedAt, calendar: LedgerFormat.calendar) >= start {
                     if case .toPay(let remaining, _) = previous.status.state { bill = remaining } else { bill = 0 }
                     guard (bill ?? 0) <= amount else { throw CreditError.amount }
+                    if previous.status.state == .settled { settled = start }
                 } else {
                     bill = nil
                 }
@@ -218,7 +220,7 @@ enum CreditStore {
         }
         let reclassify = credit.paymentsAreSpending != spending || credit.spendingCategoryID != category?.id
         if retype || credit.dueDateKey != dueKey || credit.dueDay != dueDay || credit.statementDay != statement {
-            credit.settledStatement = nil
+            credit.settledStatement = settled
         }
         if retype, draft.plan != nil, let previous, previous.plan != nil {
             // Change principal by the repricing difference. Payments stay live, including later edits/deletions.

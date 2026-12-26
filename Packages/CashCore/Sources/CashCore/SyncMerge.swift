@@ -138,7 +138,7 @@ public struct SyncMerge: Sendable {
             }
             for name in group { merged.fields[name] = here[name] }
         }
-        if key.kind == .credit, cleared || reading["dueDay"] != merged.fields["dueDay"] ||
+        if key.kind == .credit, reading["dueDay"] != merged.fields["dueDay"] ||
             reading["statementDay"] != merged.fields["statementDay"] {
             merged.fields["billed"] = nil
         }

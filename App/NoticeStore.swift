@@ -357,7 +357,8 @@ enum NoticeStore {
                         }
                         // Omitting a matched item can free its manual entry to cover a second payment.
                         if posted.matchesEntry { throw NoticeError.manualOverlap }
-                        guard expected[key] == posted.possibleDuplicate else { throw NoticeError.pageChanged }
+                        // Leaving out a possible match can hand its bank row to this one, which then costs nothing extra.
+                        guard posted.possibleDuplicate || expected[key] == false else { throw NoticeError.pageChanged }
                     }
                 }
                 session.apply(in: context)
