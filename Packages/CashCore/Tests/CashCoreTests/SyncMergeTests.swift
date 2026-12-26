@@ -49,6 +49,33 @@ final class SyncMergeTests: XCTestCase {
         XCTAssertTrue(SyncMerge.latest([]).isEmpty)
     }
 
+    func testLocalRetryDoesNotOverwriteRemoteHandCompletion() throws {
+        let base = row(.notice, [
+            "processed": .bool(true), "reviewReason": .string("Chưa có mẫu thông báo MoMo."),
+            "isManual": .bool(false), "amount": .null, "templateVersion": .integer(0)
+        ])
+        var typed = base
+        typed.fields["reviewReason"] = .null
+        typed.fields["isManual"] = .bool(true)
+        typed.fields["amount"] = .integer(40_000)
+        typed.fields["memo"] = .string("Nhập tay")
+        var retried = base
+        retried.fields["reviewReason"] = .null
+        retried.fields["amount"] = .integer(50_000)
+        retried.fields["templateVersion"] = .integer(1)
+        retried.fields["memo"] = .string("Mẫu")
+        retried.fields["possibleDuplicate"] = .bool(true)
+        for (local, remote) in [(typed, retried), (retried, typed)] {
+            XCTAssertEqual(try SyncMerge.record(base: base, local: local, remote: .upsert(remote)), typed)
+            let merge = try SyncMerge(base: [base], local: [local], remote: [.upsert(remote)])
+            XCTAssertEqual(merge.apply, local == typed ? [] : [.upsert(typed)])
+            XCTAssertEqual(merge.upload, remote == typed ? [] : [.upsert(typed)])
+        }
+        var other = typed
+        other.fields["amount"] = .integer(60_000)
+        XCTAssertEqual(try SyncMerge.record(base: base, local: other, remote: .upsert(typed)), other)
+    }
+
     func testWholeSetTracksOnlyWhatTheSheetHasConfirmed() throws {
         let old = row(.asset, ["amount": .integer(5), "name": .string("A")])
         var local = old

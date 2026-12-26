@@ -334,7 +334,11 @@ extension PostingTests {
         XCTAssertFalse(source.feedsAutomatic)
         XCTAssertEqual(source.wallet, .cash)
         XCTAssertEqual(source.mayRepeat, .techcombank)
-        XCTAssertFalse(source.shouldRetry(version: nil, missingTemplate: true))
+        XCTAssertEqual(source.templateVersion, 1)
+        XCTAssertTrue(source.shouldRetry(version: nil, missingTemplate: true))
+        XCTAssertTrue(source.shouldRetry(version: 0, missingTemplate: true))
+        XCTAssertFalse(source.shouldRetry(version: 1, missingTemplate: true))
+        XCTAssertFalse(source.shouldRetry(version: 0, missingTemplate: false))
         let input = BankNotice(source: .momo, title: "+ VND 123", subtitle: "", body: "", receivedAt: now)
         guard case .needsReview(.noTemplate) = BankParser.parse(input) else { return XCTFail("Unexpected parser") }
         let bank = BankSource.techcombank.profile
@@ -344,6 +348,694 @@ extension PostingTests {
         XCTAssertTrue(bank.shouldRetry(version: 0, missingTemplate: true))
         XCTAssertFalse(bank.shouldRetry(version: bank.templateVersion, missingTemplate: true))
         XCTAssertFalse(bank.shouldRetry(version: 0, missingTemplate: false))
+    }
+
+    private func parsed(_ id: String, _ seconds: Double, _ source: BankSource, _ title: String, _ body: String) throws -> Row {
+        let input = BankNotice(source: source, title: title, subtitle: "", body: body, receivedAt: time(seconds))
+        guard case let .parsed(tx) = BankParser.parse(input) else { throw Book.Failure.unavailable }
+        var row = Row(id: id, date: input.receivedAt, amount: tx.amount, direction: tx.direction)
+        row.syncID = "sync-" + id
+        row.notice = input
+        row.arrivedAt = input.receivedAt
+        row.balance = tx.balance
+        row.account = tx.accountLast4
+        return row
+    }
+
+    private func debit(_ id: String = "debit", _ seconds: Double = 10,
+                       memo: String = "NAP VI MOMO 000000000000 50000 VND 26/12/2026 10:52:00") throws -> Row {
+        try parsed(id, seconds, .techcombank, "- VND 50,000", "TK: 000000001234\nSố dư: VND 950,000\n" + memo)
+    }
+
+    private func topUp(_ id: String = "topUp", _ seconds: Double = 20) throws -> Row {
+        try parsed(id, seconds, .momo, "Nạp tiền thành công",
+                   "Quý Khách đã nạp thành công số tiền 50.000 ₫ từ Ngân hàng Techcombank vào Ví MoMo.")
+    }
+
+    private func totals(_ book: Book) -> PeriodTotals {
+        Ledger.summary(book.rows.values.map(\.item), month: time(10), calendar: Calendar(identifier: .gregorian))
+    }
+
+    func testBankTopUpAloneNeedsASelectableWalletAndOutgoingMemo() throws {
+        let bank = Book.Card(id: "bank", role: .automatic)
+        let blocked = Book.Card(id: "blocked", role: .cash, selectable: false)
+        for cards in [[bank], [bank, blocked], [Book.Card]()] {
+            var book = Book(cards: cards)
+            try book.apply(.notice(debit()), now: now)
+            XCTAssertEqual(book.rows["debit"]?.item.isCounted, true)
+            XCTAssertNil(book.rows["debit"]?.otherCard)
+            try book.apply(.notice(topUp()), now: now)
+            XCTAssertEqual(book.rows["topUp"]?.possibleDuplicate, true)
+            XCTAssertNil(book.rows["topUp"]?.card)
+            XCTAssertNil(book.rows["debit"]?.joinID)
+        }
+        for row in [try debit(memo: "khác NAP VI MOMO"), try debit(memo: "NAP VI MOMOX"),
+                    try parsed("credit", 10, .techcombank, "+ VND 50,000", "NAP VI MOMO")] {
+            var book = Book(cards: wallets())
+            try book.apply(.notice(row), now: now)
+            XCTAssertNil(book.rows[row.id]?.transfer)
+        }
+        var book = Book(cards: wallets())
+        try book.apply(.notice(debit()), now: now)
+        XCTAssertEqual(book.rows["debit"]?.transfer, .betweenCards)
+        XCTAssertEqual(book.rows["debit"]?.otherCard, "cash")
+        XCTAssertNil(book.rows["debit"]?.joinID)
+        XCTAssertEqual(book.wallet("cash")?.amount, 50_500)
+        XCTAssertEqual(book.wallet("bank")?.amount, 950_000)
+        XCTAssertFalse(totals(book).hasCountedItems)
+    }
+
+    private func received(_ message: String) throws -> Row {
+        try parsed("received", 20, .momo, "Nhận tiền chuyển khoản từ VND-TGTT-NGUYEN VAN A",
+                   "Số tiền 50.000 ₫, kèm lời nhắn: \"\(message)\".")
+    }
+
+    private func sent(to bank: String) throws -> Row {
+        try parsed("sent", 20, .momo, "Chuyển tiền thành công",
+                   "Bạn đã chuyển thành công số tiền 50.000 đ đến NGUYEN VAN A (\(bank)), số tài khoản ***1234.")
+    }
+
+    private func purchase() throws -> Row {
+        try parsed("shop", 20, .momo, "Thanh toán Techcombank thành công",
+                   "Bạn đã thực hiện thanh toán thành công cho Techcombank với số tiền 50.000đ. Nhấn để kiểm tra giao dịch ngay bạn nhé.")
+    }
+
+    private var cards: [Book.Card] { wallets(500_000, cash: 200_000) }
+
+    private func bank(_ id: String, _ at: Double,
+                      _ memo: String = "NAP VI MOMO 000000000000 50000 VND 26/12/2026 10:52:00",
+                      incoming: Bool = false) throws -> Row {
+        try parsed(id, at, .techcombank, incoming ? "+ VND 50,000" : "- VND 50,000",
+                   "TK: 000000000000\nSố dư: VND 450,000\n" + memo)
+    }
+
+    private func fromFriend(_ id: String, _ at: Double) throws -> Row {
+        try bank(id, at, "\(Int(at))-0000000000-X chuyen tien qua MoMo", incoming: true)
+    }
+
+    private func posted(_ rows: [Row]) throws -> Book {
+        var book = Book(cards: cards)
+        for r in rows { try book.apply(.notice(r), now: now) }
+        try book.apply(.rebuild, now: now)
+        let rebuilt = book.rows
+        try book.apply(.rebuild, now: now)
+        XCTAssertTrue(book.rows == rebuilt)
+        return book
+    }
+
+    func testDifferentDestinationCannotHideIncomeAndExpense() throws {
+        let book = try posted([fromFriend("credit", 10), sent(to: "Techcombank")])
+        XCTAssertEqual(book.rows.values.filter { $0.item.isCounted }.count, 2)
+    }
+
+    func testAutomaticJoinCannotTeachFriendAsOwner() throws {
+        let a = try sent(to: "Techcombank"), b = try fromFriend("credit", 10), c = try fromFriend("next", 900)
+        for order in [[a,b,c], [a,c,b], [b,a,c], [b,c,a], [c,a,b], [c,b,a]] {
+            let book = try posted(order)
+            XCTAssertEqual(book.rows["next"]?.item.isCounted, true)
+            XCTAssertEqual(book.wallet("cash")?.amount, 150_000)
+            XCTAssertEqual(totals(book).incoming, 100_000)
+            XCTAssertEqual(totals(book).outgoing, 50_000)
+        }
+    }
+
+    func testReferenceInsideMessageIsNotProofOfWalletOwnership() throws {
+        let receipt = try parsed("receipt", 20, .momo, "Nhận tiền chuyển khoản từ VND-TGTT-X",
+            "Số tiền 50.000 ₫, kèm lời nhắn: \"Quà FT00000000000000\".")
+        let purchase = try bank("purchase", 10, "Mua hàng")
+        for order in [[purchase, receipt], [receipt, purchase]] {
+            let book = try posted(order)
+            XCTAssertEqual(book.rows.values.filter { $0.item.isCounted }.count, 2)
+            XCTAssertEqual(book.suggestions(for: "receipt"), ["purchase"])
+        }
+    }
+
+    func testLateTopUpCannotCreditCashTwice() throws {
+        let a = try bank("debit", 10), b = try topUp("topUp", 611)
+        for order in [[a, b], [b, a]] {
+            let book = try posted(order)
+            XCTAssertEqual(book.wallet("cash")?.amount, 250_000)
+        }
+    }
+
+    func testTopUpAndUnrelatedPurchaseAcrossAllOrders() throws {
+        let a = try bank("debit", 10), b = try bank("purchase", 15, "Mua hàng"), c = try topUp()
+        for order in [[a,b,c], [b,a,c], [a,c,b], [c,a,b], [b,c,a], [c,b,a]] {
+            let book = try posted(order)
+            XCTAssertEqual(book.wallet("cash")?.amount, 250_000)
+            XCTAssertEqual(book.rows["purchase"]?.item.isCounted, true)
+            XCTAssertEqual(book.rows["topUp"]?.item.isCounted, false)
+        }
+    }
+
+    func testCashAnchorBetweenNoticesDoesNotRecreditIncludedTopUp() throws {
+        let first = try posted([bank("debit", 10)])
+        XCTAssertEqual(first.wallet("cash")?.amount, 250_000)
+        let updated = Book.Card(id: "cash", role: .cash, typed: 250_000, updatedAt: time(15))
+        var book = Book(rows: Array(first.rows.values), cards: [cards[0], updated])
+        try book.apply(.notice(topUp()), now: now)
+        XCTAssertEqual(book.wallet("cash")?.amount, 250_000)
+        try book.apply(.join("topUp", "debit"), now: now)
+        XCTAssertEqual(book.wallet("cash")?.amount, 250_000)
+        try book.apply(.delete("debit"), now: now)
+        XCTAssertEqual(book.rows["topUp"]?.possibleDuplicate, true)
+        XCTAssertEqual(book.wallet("cash")?.amount, 250_000)
+    }
+
+    func testUndoSurvivesEarlierCopyOfSameBankAlert() throws {
+        var book = try posted([bank("original", 20)])
+        try book.apply(.unmark("original"), now: now)
+        try book.apply(.notice(bank("earlier", 10)), now: now)
+        try book.apply(.rebuild, now: now)
+        XCTAssertEqual(book.wallet("cash")?.amount, 200_000)
+        XCTAssertEqual(book.rows.values.filter { $0.item.isCounted }.count, 1)
+    }
+
+    func testUndoSurvivesPromotionAfterDeletion() throws {
+        var book = try posted([bank("original", 10), bank("copy", 15)])
+        try book.apply(.unmark("original"), now: now)
+        try book.apply(.delete("original"), now: now)
+        try book.apply(.notice(topUp()), now: now)
+        XCTAssertNil(book.rows["copy"]?.joinID)
+        try book.apply(.notice(bank("earlier", 5)), now: now)
+        XCTAssertEqual(book.wallet("cash")?.amount, 200_000)
+        XCTAssertTrue(book.rows.values.allSatisfy { $0.transfer == nil })
+    }
+
+    func testLegacyUndoCannotBeRejoinedByTemplateRetry() throws {
+        var book = try posted([bank("original", 10)])
+        try book.apply(.unmark("original"), now: now)
+        var legacy = try XCTUnwrap(book.rows["original"])
+        legacy.otherEnteredAt = nil  // Parent device clears this on undo.
+        book = Book(rows: [legacy], cards: cards)
+        try book.apply(.rebuild, now: now)
+        try book.apply(.notice(topUp()), now: now)
+        XCTAssertNil(book.rows["original"]?.joinID)
+    }
+
+    func testTypedMoveAfterBankTopUpCannotSilentlyDoubleCredit() throws {
+        var book = try posted([bank("debit", 10)])
+        var move = Row(id: "typed", date: time(15), amount: 50_000, direction: .outgoing)
+        move.card = "bank"
+        move.otherCard = "cash"
+        try book.apply(.entry(move), now: now)
+        XCTAssertTrue(book.warnings.contains(.duplicate("debit")))
+    }
+
+    func testUnrelatedBankPurchaseCannotCancelCreditRepayment() throws {
+        for before in [true, false] {
+            var book = try posted([sent(to: "Techcombank")])
+            let link = Book.Change.link("sent", Book.Link("loan", kind: .loan))
+            if before { try book.apply(link, now: now) }
+            try book.apply(.notice(bank("purchase", 10, "Mua hàng")), now: now)
+            if !before { try book.apply(link, now: now) }
+            XCTAssertNotNil(book.rows["sent"]?.item.creditEntry(for: .loan, since: time(20)))
+            XCTAssertEqual(book.wallet("cash")?.amount, 150_000)
+        }
+    }
+
+    func testControlLowBalanceBlocksManualMarkOnly() throws {
+        let low = Book.Card(id: "cash", role: .cash, typed: 50_000, updatedAt: time(0))
+        var book = Book(cards: [cards[0], low])
+        try book.apply(.notice(fromFriend("approved", 10)), now: now)
+        try book.apply(.mark("approved", other: "cash"), now: now)
+        book = Book(rows: Array(book.rows.values), cards: [cards[0], low], confirmedSenders: ["0000000000"])
+        try book.apply(.notice(fromFriend("later", 900)), now: now)
+        XCTAssertEqual(book.wallet("cash")?.isNegative, true)
+        try book.apply(.unmark("later"), now: now)
+        XCTAssertThrowsError(try book.apply(.mark("later", other: "cash"), now: now))
+    }
+
+    func testIndependentDevicePostingsCannotDoubleCreditOnRebuild() throws {
+        let phone = try posted([bank("debit", 10)])
+        let tablet = try posted([topUp()])
+        var merged = Book(rows: Array(phone.rows.values) + Array(tablet.rows.values), cards: cards)
+        try merged.apply(.rebuild, now: now)
+        XCTAssertEqual(merged.wallet("cash")?.amount, 250_000)
+    }
+
+    func testCategoryAppliedBetweenNoticesCannotProduceTwoWalletCredits() throws {
+        var first = try posted([topUp()])
+        var categorized = try XCTUnwrap(first.rows["topUp"])
+        categorized.categoryID = "income"
+        first = Book(rows: [categorized], cards: cards)
+        try first.apply(.notice(bank("debit", 10)), now: now)
+        XCTAssertEqual(first.wallet("cash")?.amount, 250_000)
+        XCTAssertEqual(first.rows["topUp"]?.item.categoryID, "income")
+    }
+
+    func testAutoMarkedSuccessorCannotKeepTeachingAfterOriginalUndo() throws {
+        var book = try posted([fromFriend("first", 10)])
+        try book.apply(.mark("first", other: "cash"), now: now)
+        book = Book(rows: Array(book.rows.values), cards: cards, confirmedSenders: ["0000000000"])
+        try book.apply(.notice(fromFriend("second", 20)), now: now)
+        XCTAssertEqual(book.rows["second"]?.otherCard, "cash")
+        try book.apply(.unmark("first"), now: now)
+        book = Book(rows: Array(book.rows.values), cards: cards)
+        try book.apply(.rebuild, now: now)
+        try book.apply(.notice(fromFriend("third", 30)), now: now)
+        XCTAssertEqual(book.rows["third"]?.item.isCounted, true)
+    }
+
+    func testControlCountOverrideAndReplayKeepExplicitChoice() throws {
+        var book = try posted([bank("purchase", 10, "Mua hàng"), sent(to: "Techcombank")])
+        XCTAssertEqual(book.rows["sent"]?.possibleDuplicate, true)
+        try book.apply(.count("sent", true), now: now)
+        try book.apply(.notice(sent(to: "Techcombank")), now: now)
+        try book.apply(.notice(fromFriend("friend", 30)), now: now)
+        try book.apply(.rebuild, now: now)
+        XCTAssertEqual(book.rows["sent"]?.countedByUser, true)
+        XCTAssertEqual(book.rows.values.filter { $0.item.isCounted }.count, 3)
+    }
+
+    func testControlHandCompletedIncomingStillMatchesBank() throws {
+        var book = Book(cards: cards)
+        let completed = Row(id: "typed", date: time(10), amount: 50_000, direction: .incoming)
+        try book.apply(.entry(completed), now: now)
+        try book.apply(.notice(bank("credit", 20, "Quà", incoming: true)), now: now)
+        try book.apply(.rebuild, now: now)
+        XCTAssertEqual(book.rows["credit"]?.matchesEntry, true)
+        XCTAssertEqual(book.rows.values.filter { $0.item.isCounted }.count, 1)
+    }
+
+    func testWeakEvidenceLeavesTheSuggestionAndSameDirectionStillCountsOnce() throws {
+        let credit = try parsed("credit", 10, .techcombank, "+ VND 50,000", "")
+        let plain = try debit(memo: "Thanh toán")
+        for (a, b) in [(credit, try sent(to: "Bank B")), (credit, try purchase()),
+                       (plain, try received("Techcombank")), (plain, try received("GIFT00000000000000"))] {
+            var book = Book(cards: wallets())
+            try book.apply(.notice(a), now: now)
+            try book.apply(.notice(b), now: now)
+            XCTAssertEqual(book.suggestions(for: a.id), [b.id])
+            XCTAssertEqual(totals(book).incoming, 50_000)
+            XCTAssertEqual(totals(book).outgoing, 50_000)
+        }
+        let shop = try purchase()
+        for order in [[plain, shop], [shop, plain]] {
+            var book = Book(cards: wallets())
+            for row in order { try book.apply(.notice(row), now: now) }
+            XCTAssertEqual(book.rows["shop"]?.possibleDuplicate, true)
+            XCTAssertEqual(totals(book).outgoing, 50_000)
+            XCTAssertEqual(book.wallet("cash")?.amount, 500)
+            XCTAssertEqual(book.wallet("bank")?.amount, 950_000)
+        }
+    }
+
+    func testCategoryCreditCountAndManualMatchesBlockAutomaticMoves() throws {
+        let bank = try debit(memo: "A")
+        let cash = try received("Quà")
+        for (row, peer) in [(bank, cash), (cash, bank)] {
+            var category = row
+            category.categoryID = "test"
+            var legacy = row
+            legacy.categoryName = "Đã chọn"
+            var credit = row
+            credit.creditID = "credit"
+            credit.creditKind = .loan
+            var counted = row
+            counted.countedByUser = true
+            for protected in [category, legacy, credit, counted] {
+                for order in [[protected, peer], [peer, protected]] {
+                    var book = Book(cards: wallets())
+                    for value in order { try book.apply(.notice(value), now: now) }
+                    XCTAssertTrue(book.rows.values.allSatisfy { $0.transfer == nil })
+                }
+            }
+            let manual = entry("entry", 5, 50_000, row.direction)
+            for order in [[row, peer], [peer, row]] {
+                var book = Book(rows: [manual], cards: wallets())
+                for value in order { try book.apply(.notice(value), now: now) }
+                XCTAssertEqual(book.rows[row.id]?.matchesEntry, true)
+                XCTAssertNil(book.rows[peer.id]?.joinID)
+            }
+        }
+        var book = Book(rows: [entry("entry", 5, 50_000)], cards: wallets())
+        try book.apply(.notice(debit()), now: now)
+        XCTAssertEqual(book.rows["debit"]?.matchesEntry, true)
+        XCTAssertNil(book.rows["debit"]?.transfer)
+        XCTAssertEqual(book.wallet("cash")?.amount, 500)
+    }
+
+    func testHoldingTopUpDoesNotAlterBankReadingsOrHideAGap() throws {
+        func gaps(_ book: Book) -> [MissingNotices.Gap] {
+            let readings = book.rows.values.compactMap { row -> MissingNotices.Reading? in
+                guard let reading = row.reading else { return nil }
+                return .init(id: row.id, date: reading.date, amount: row.direction == .incoming ? row.amount : -row.amount,
+                             balance: reading.balance, isRepeat: false)
+            }
+            return MissingNotices.gaps(account: "1234", readings: readings)
+        }
+        let earlier = try parsed("previous", 1, .techcombank, "+ VND 1,000", "TK: 000000001234\nSố dư: VND 1,010,000")
+        var book = Book(cards: wallets())
+        try book.apply(.notice(earlier), now: now)
+        try book.apply(.notice(debit()), now: now)
+        let before = gaps(book)
+        XCTAssertEqual(before.map(\.difference), [-10_000])
+        let reading = book.bank
+        try book.apply(.notice(topUp()), now: now)
+        XCTAssertEqual(gaps(book), before)
+        XCTAssertNil(book.rows["topUp"]?.reading)
+        XCTAssertEqual(book.bank, reading)
+        XCTAssertEqual(book.rows["debit"]?.reading?.account, "1234")
+    }
+
+    func testRepeatedBankAlertDoesNotPostASecondTopUp() throws {
+        var book = Book(cards: wallets())
+        try book.apply(.notice(debit()), now: now)
+        try book.apply(.notice(debit("copy", 11)), now: now)
+        XCTAssertEqual(book.rows["copy"]?.possibleDuplicate, true)
+        XCTAssertEqual(book.wallet("cash")?.amount, 50_500)
+        try book.apply(.notice(topUp()), now: now)
+        try book.apply(.rebuild, now: now)
+        XCTAssertNil(book.rows["debit"]?.joinID)
+        XCTAssertNil(book.rows["copy"]?.joinID)
+        XCTAssertFalse(totals(book).hasCountedItems)
+        XCTAssertEqual(book.wallet("cash")?.amount, 50_500)
+        try book.apply(.unmark("debit"), now: now)
+        try book.apply(.rebuild, now: now)
+        XCTAssertEqual(book.suggestions(for: "debit"), ["topUp"])
+        XCTAssertEqual(totals(book).incoming, 0)
+        XCTAssertEqual(totals(book).outgoing, 50_000)
+    }
+
+    func testEqualBankCreditDoesNotHideMoMoReceiptInAnyDeliveryOrder() throws {
+        let credit = try parsed("credit", 10, .techcombank, "+ VND 50,000", "Số dư: VND 1,000,000")
+        let bank = try debit("bank", 190, memo: "NGUYEN VAN A chuyen tien. Ma tham chieu 000000")
+        let cash = try parsed("cash", 195, .momo, "Nhận tiền chuyển khoản từ VND-TGTT-NGUYEN VAN A",
+                              "Số tiền 50.000 ₫, kèm lời nhắn: \"NGUYEN VAN A chuyen tien FT00000000000000\".")
+        var first: [String: Row]?
+        for order in [[credit, bank, cash], [credit, cash, bank], [bank, credit, cash],
+                      [bank, cash, credit], [cash, bank, credit], [cash, credit, bank]] {
+            var book = Book(cards: wallets())
+            for row in order { try book.apply(.notice(row), now: now) }
+            try book.apply(.rebuild, now: now)
+            XCTAssertNil(book.rows["bank"]?.joinID)
+            XCTAssertNil(book.rows["cash"]?.joinID)
+            XCTAssertEqual(book.suggestions(for: "cash"), ["bank"])
+            XCTAssertEqual(book.rows["credit"]?.item.isCounted, true)
+            XCTAssertEqual(totals(book).incoming, 100_000)
+            XCTAssertEqual(totals(book).outgoing, 50_000)
+            XCTAssertEqual(book.wallet("bank")?.amount, 950_000)
+            XCTAssertEqual(book.wallet("cash")?.amount, 50_500)
+            if let first { XCTAssertEqual(book.rows, first) }
+            first = book.rows
+        }
+    }
+
+    private func fromMoMo(_ id: String, _ seconds: Double, phone: String = "0900000001",
+                          name: String = "NGUYEN VAN A", amount: String = "50,000") throws -> Row {
+        try parsed(id, seconds, .techcombank, "+ VND " + amount,
+                   "TK: 000000001234\nSố dư: VND 1,050,000\n\(100_000_000_000 + Int(seconds))-\(phone)-\(name) chuyen tien qua MoMo")
+    }
+
+    func testOnlyConfirmedSenderPhoneMarksLaterCredits() throws {
+        var book = Book(cards: wallets(cash: 200_000))
+        try book.apply(.notice(fromMoMo("first", 10)), now: now)
+        XCTAssertEqual(book.rows["first"]?.item.isCounted, true)
+        try book.apply(.mark("first", other: "cash"), now: now)
+        book = Book(rows: Array(book.rows.values), cards: cards, confirmedSenders: ["0900000001"])
+        try book.apply(.notice(fromMoMo("friend", 20, phone: "0900000002")), now: now)
+        XCTAssertEqual(book.rows["friend"]?.item.isCounted, true)
+        try book.apply(.notice(fromMoMo("own", 30, name: "B", amount: "30,000")), now: now)
+        XCTAssertEqual(book.rows["own"]?.transfer, .betweenCards)
+        XCTAssertEqual(book.rows["own"]?.otherCard, "cash")
+        XCTAssertNil(book.rows["own"]?.joinID)
+        XCTAssertEqual(book.wallet("cash")?.amount, 120_000)
+        XCTAssertEqual(totals(book).incoming, 50_000)
+        XCTAssertEqual(totals(book).outgoing, 0)
+    }
+
+    func testPhoneMustBeInTheExactMoMoSenderField() throws {
+        var book = Book(cards: wallets(cash: 500_000))
+        try book.apply(.notice(fromMoMo("first", 10)), now: now)
+        try book.apply(.mark("first", other: "cash"), now: now)
+        book = Book(rows: Array(book.rows.values), cards: wallets(cash: 500_000), confirmedSenders: ["0900000001"])
+        for (i, memo) in [
+            "100000000002-0900000002-0900000001 chuyen tien qua MoMo",
+            "100000000002-09000000010-B chuyen tien qua MoMo",
+            "100000000002-0900000001 -B chuyen tien qua MoMo",
+            "100000000002-090 000 0001-B chuyen tien qua MoMo",
+            "100000000002-0900000001-B chuyen tien",
+            "Ghi chu 100000000002-0900000001-B chuyen tien qua MoMo",
+            "100000000002-0900000001-B chuyen tien qua MoMo them"
+        ].enumerated() {
+            let row = try parsed("other-\(i)", 20, .techcombank, "+ VND 10,000", memo)
+            try book.apply(.notice(row), now: now)
+            XCTAssertEqual(book.rows[row.id]?.item.isCounted, true)
+        }
+        XCTAssertEqual(book.wallet("cash")?.amount, 450_000)
+    }
+
+    func testKnownPhoneDoesNotOverrideClassificationOrManualMatch() throws {
+        var book = Book(cards: wallets(cash: 500_000))
+        try book.apply(.notice(fromMoMo("first", 10)), now: now)
+        try book.apply(.mark("first", other: "cash"), now: now)
+        book = Book(rows: Array(book.rows.values), cards: wallets(cash: 500_000), confirmedSenders: ["0900000001"])
+        var category = try fromMoMo("category", 20)
+        category.categoryID = "test"
+        var credit = try fromMoMo("credit", 30)
+        credit.creditID = "credit"
+        credit.creditKind = .loan
+        var counted = try fromMoMo("counted", 40)
+        counted.countedByUser = true
+        for row in [category, credit, counted] {
+            try book.apply(.notice(row), now: now)
+            XCTAssertNil(book.rows[row.id]?.transfer)
+        }
+        try book.apply(.entry(entry("typed", 50, 20_000, .incoming)), now: now)
+        try book.apply(.notice(fromMoMo("matched", 60, amount: "20,000")), now: now)
+        XCTAssertEqual(book.rows["matched"]?.matchesEntry, true)
+        XCTAssertNil(book.rows["matched"]?.transfer)
+        XCTAssertEqual(book.wallet("cash")?.amount, 450_000)
+    }
+
+    func testKnownPhoneStillMovesWhenTheWalletIsRecordedTooLow() throws {
+        var book = Book(cards: wallets(cash: 100_000))
+        try book.apply(.notice(fromMoMo("first", 1, amount: "40,000")), now: now)
+        try book.apply(.mark("first", other: "cash"), now: now)
+        book = Book(rows: Array(book.rows.values), cards: wallets(cash: 100_000), confirmedSenders: ["0900000001"])
+        try book.apply(.notice(fromMoMo("large", 30, amount: "70,000")), now: now)
+        XCTAssertEqual(book.rows["large"]?.transfer, .betweenCards)
+        XCTAssertEqual(book.rows["large"]?.item.isCounted, false)
+        XCTAssertEqual(book.wallet("cash")?.amount, 0)
+        XCTAssertEqual(book.wallet("cash")?.isNegative, true)
+        try book.apply(.unmark("large"), now: now)
+        XCTAssertEqual(book.wallet("cash")?.amount, 60_000)
+        XCTAssertThrowsError(try book.apply(.mark("large", other: "cash"), now: now)) { error in
+            guard case Book.Failure.insufficientFunds = error else { return XCTFail() }
+        }
+    }
+
+    func testUndoReachesAnotherDeviceThroughSyncAndSurvivesRebuild() throws {
+        func record(_ row: Row) -> SyncRecord {
+            SyncRecord(kind: .notice, id: row.id, fields: [
+                "transferKind": row.transfer.map { .string($0.rawValue) } ?? .null,
+                "otherCard": row.otherCard.map(SyncValue.string) ?? .null,
+                "otherEnteredAt": row.otherEnteredAt.map(SyncValue.date) ?? .null
+            ])
+        }
+        let cards = wallets(cash: 200_000)
+        var phone = Book(cards: cards)
+        try phone.apply(.notice(fromMoMo("first", 1, amount: "40,000")), now: now)
+        try phone.apply(.mark("first", other: "cash"), now: now)
+        phone = Book(rows: Array(phone.rows.values), cards: cards, confirmedSenders: ["0900000001"])
+        try phone.apply(.notice(fromMoMo("second", 10)), now: now)
+        let first = try XCTUnwrap(phone.rows["first"])
+        var second = try XCTUnwrap(phone.rows["second"])
+        let wallet = SyncRecord(kind: .asset, id: "cash", fields: ["walletRole": .string("cash")])
+        let base = [wallet, record(first), record(second)]
+        try phone.apply(.unmark("second"), now: now)
+        let undone = try XCTUnwrap(phone.rows["second"])
+        let push = try SyncMerge(base: base, local: [wallet, record(first), record(undone)], remote: [])
+        let wire = try push.upload.map { try SyncChange(decoding: $0.encoded()) }
+        let pull = try SyncMerge(base: base, local: Array(base.reversed()), remote: wire)
+        XCTAssertEqual(pull.apply.count, 1)
+        let fields = try XCTUnwrap(pull.apply.first?.record?.fields)
+        XCTAssertEqual(fields["otherCard"], .null)
+        XCTAssertEqual(fields["transferKind"], .null)
+        second.otherCard = nil
+        second.transfer = nil
+        second.otherEnteredAt = try XCTUnwrap(fields["otherEnteredAt"]?.dateValue)
+        var tablet = Book(rows: [second, first], cards: cards)
+        try tablet.apply(.rebuild, now: now)
+        XCTAssertEqual(tablet.wallet("cash")?.amount, 160_000)
+        try tablet.apply(.notice(fromMoMo("third", 800)), now: now)
+        XCTAssertEqual(tablet.rows["third"]?.item.isCounted, true)
+        try tablet.apply(.notice(sent(to: "Techcombank")), now: now)
+        XCTAssertEqual(tablet.suggestions(for: "second"), ["sent"])
+        XCTAssertNil(tablet.rows["second"]?.joinID)
+    }
+
+    func testMarkFromAnotherWalletDoesNotConfirmMoMo() throws {
+        var cards = wallets(cash: 200_000)
+        cards.append(.init(id: "other", typed: 200_000, updatedAt: time(0)))
+        var book = Book(cards: cards)
+        try book.apply(.notice(fromMoMo("first", 10)), now: now)
+        try book.apply(.mark("first", other: "other"), now: now)
+        try book.apply(.notice(fromMoMo("next", 20)), now: now)
+        XCTAssertEqual(book.rows["next"]?.item.isCounted, true)
+        XCTAssertEqual(book.wallet("cash")?.amount, 200_000)
+    }
+
+    func testOnlyFullMatchingTopUpMemoCanMoveMoney() throws {
+        for memo in ["NAP VI MOMO", "NAP VI MOMO 123 50000 VND", "NAP VI MOMO 123 50001 VND 26/12/26 10:52",
+                     "NAP VI MOMO ABC 50000 VND 26/12/26 10:52", "NAP VI MOMO 123 50,000 VND 26/12/26 10:52",
+                     "NAP VI MOMO 123 50000 VND quà tặng"] {
+            let book = try posted([bank("b", 10, memo)])
+            XCTAssertEqual(book.rows["b"]?.item.isCounted, true)
+        }
+        let book = try posted([bank("b", 10, "NAP  VI\tMOMO  123 50000 VND 2026-12-26 10:52")])
+        XCTAssertEqual(book.rows["b"]?.otherCard, "cash")
+    }
+
+    func testLostBankNoticeRequiresExplicitCountAndJoiningIsManual() throws {
+        var book = try posted([topUp()])
+        XCTAssertEqual(book.rows["topUp"]?.possibleDuplicate, true)
+        XCTAssertEqual(book.wallet("cash")?.amount, 200_000)
+        XCTAssertFalse(totals(book).hasCountedItems)
+        try book.apply(.count("topUp", true), now: now)
+        try book.apply(.rebuild, now: now)
+        XCTAssertEqual(book.wallet("cash")?.amount, 250_000)
+        XCTAssertEqual(totals(book).incoming, 50_000)
+        try book.apply(.count("topUp", false), now: now)
+        try book.apply(.notice(bank("bank", 10)), now: now)
+        XCTAssertEqual(book.suggestions(for: "bank"), ["topUp"])
+        XCTAssertNil(book.rows["topUp"]?.joinID)
+        try book.apply(.join("bank", "topUp"), now: now)
+        XCTAssertEqual(book.rows["topUp"]?.possibleDuplicate, false)
+        XCTAssertEqual(book.wallet("cash")?.amount, 250_000)
+        try book.apply(.unmark("topUp"), now: now)
+        XCTAssertEqual(book.rows["topUp"]?.possibleDuplicate, true)
+        XCTAssertEqual(book.wallet("cash")?.amount, 200_000)
+    }
+
+    func testOwnPhoneTransferHoldsOnlyOneMatchingDebitInEveryOrder() throws {
+        let a = try fromMoMo("bank", 10)
+        let b = try sent(to: "Techcombank")
+        let c = try parsed("second", 21, .momo, "Chuyển tiền thành công",
+                           "Bạn đã chuyển thành công số tiền 50.000 đ đến Y (Techcombank), số tài khoản ***1111.")
+        for order in [[a,b], [b,a], [a,b,c], [a,c,b], [b,a,c], [b,c,a], [c,a,b], [c,b,a]] {
+            var book = Book(cards: cards, confirmedSenders: ["0900000001"])
+            for row in order { try book.apply(.notice(row), now: now) }
+            XCTAssertEqual(book.rows["sent"]?.possibleDuplicate, true)
+            XCTAssertEqual(book.wallet("cash")?.amount, order.count == 2 ? 150_000 : 100_000)
+            XCTAssertEqual(totals(book).outgoing, order.count == 2 ? 0 : 50_000)
+            let merged = Array(book.rows.values)
+            book = Book(rows: merged, cards: cards)
+            try book.apply(.rebuild, now: now)
+            XCTAssertEqual(book.rows["sent"]?.possibleDuplicate, true)
+            try book.apply(.delete("bank"), now: now)
+            XCTAssertEqual(book.rows["sent"]?.item.isCounted, true)
+        }
+        for other in [try sent(to: "Bank B"), try purchase()] {
+            var book = Book(cards: cards, confirmedSenders: ["0900000001"])
+            try book.apply(.notice(a), now: now)
+            try book.apply(.notice(other), now: now)
+            XCTAssertEqual(book.rows[other.id]?.item.isCounted, true)
+        }
+        var late = Book(cards: cards, confirmedSenders: ["0900000001"])
+        try late.apply(.notice(b), now: now)
+        try late.apply(.notice(fromMoMo("late", 621)), now: now)
+        XCTAssertEqual(late.rows["sent"]?.item.isCounted, true)
+    }
+
+    func testOnlyHandPickedCategoriesProtectPayments() throws {
+        var shop = try purchase()
+        shop.categoryID = "food"
+        let debit = try bank("bank", 10, "Mua hàng")
+        for learned in [false, true] {
+            shop.categoryFromRule = learned
+            for order in [[shop, debit], [debit, shop]] {
+                let book = try posted(order)
+                XCTAssertEqual(book.rows["shop"]?.possibleDuplicate, learned)
+            }
+        }
+    }
+
+    func testTwoTopUpsHoursApartHaveStableTotalsAcrossShuffles() throws {
+        let rows = try [bank("a", 10), topUp("receipt", 12_000), topUp("other", 12_100),
+                        bank("b", 4000, "NAP VI MOMO 987 50000 VND 26/12/2026 11:58:00"),
+                        bank("purchase", 15, "Mua hàng"), received("Quà FT00000000000000")]
+        for _ in 0..<32 {
+            let order = rows.shuffled()
+            let book = try posted(order)
+            var batch = Book(cards: cards)
+            try batch.apply(.notices(order), now: now)
+            XCTAssertEqual(totals(batch), totals(book))
+            XCTAssertEqual(batch.wallet("cash")?.amount, book.wallet("cash")?.amount)
+            XCTAssertEqual(totals(book).incoming, 50_000)
+            XCTAssertEqual(totals(book).outgoing, 50_000)
+            XCTAssertEqual(book.wallet("cash")?.amount, 350_000)
+            XCTAssertEqual(book.rows.values.filter(\.possibleDuplicate).count, 2)
+        }
+    }
+
+    func testUndoBeatsSeparatelyMarkedCopyOnMergeUntilExplicitRemark() throws {
+        var phone = try posted([bank("original", 20)])
+        try phone.apply(.unmark("original"), now: now)
+        let tablet = try posted([bank("early", 10)])
+        var merged = Book(rows: Array(phone.rows.values) + Array(tablet.rows.values), cards: cards)
+        try merged.apply(.rebuild, now: now)
+        let once = merged.rows
+        try merged.apply(.rebuild, now: now)
+        XCTAssertTrue(merged.rows == once)
+        XCTAssertEqual(merged.wallet("cash")?.amount, 200_000)
+        XCTAssertEqual(totals(merged).outgoing, 50_000)
+        try merged.apply(.mark("early", other: "cash"), now: now)
+        try merged.apply(.rebuild, now: now)
+        XCTAssertEqual(merged.wallet("cash")?.amount, 250_000)
+    }
+
+    func testExplicitJoinCanConfirmAndForgetSenderFromEitherSide() throws {
+        for (id, peer) in [("bank", "sent"), ("sent", "bank")] {
+            var book = try posted([fromFriend("bank", 10), sent(to: "Techcombank")])
+            XCTAssertNil(book.momoSender(for: id))
+            try book.apply(.join(id, peer), now: now)
+            XCTAssertTrue(book.momoSender(for: id) == "0000000000")
+            XCTAssertTrue(book.momoSender(for: peer) == "0000000000")
+            try book.apply(.unmark(peer), now: now)
+            XCTAssertNil(book.momoSender(for: id))
+            XCTAssertNil(book.momoSender(for: peer))
+        }
+    }
+
+    func testMissingWalletPaymentStillCountsWithoutPosting() throws {
+        var book = Book(cards: [cards[0]])
+        try book.apply(.notice(purchase()), now: now)
+        XCTAssertEqual(totals(book).outgoing, 50_000)
+        XCTAssertNil(book.rows["shop"]?.card)
+        XCTAssertEqual(book.wallet("bank")?.amount, 500_000)
+    }
+
+    func testOnlyThisDevicesConfirmationCanMarkWithoutHistory() throws {
+        let credit = try fromMoMo("credit", 10)
+        var phone = Book(cards: cards, confirmedSenders: ["0900000001"])
+        var tablet = Book(cards: cards)
+        try phone.apply(.notice(credit), now: now)
+        try tablet.apply(.notice(credit), now: now)
+        XCTAssertEqual(phone.rows["credit"]?.otherCard, "cash")
+        XCTAssertTrue(totals(tablet).hasCountedItems)
+        try phone.apply(.delete("credit"), now: now)
+        try phone.apply(.notice(fromMoMo("next", 900)), now: now)
+        XCTAssertEqual(phone.rows["next"]?.otherCard, "cash")
+    }
+
+    func testOwnPhoneMatchRespectsExplicitChoicesOnTheMoMoDebit() throws {
+        let bank = try fromMoMo("bank", 10)
+        var categorized = try sent(to: "Techcombank")
+        categorized.categoryName = "Đã chọn"
+        var linked = try sent(to: "Techcombank")
+        linked.creditID = "loan"
+        linked.creditKind = .loan
+        var counted = try sent(to: "Techcombank")
+        counted.countedByUser = true
+        for row in [categorized, linked, counted] {
+            for order in [[bank, row], [row, bank]] {
+                var book = Book(cards: cards, confirmedSenders: ["0900000001"])
+                for part in order { try book.apply(.notice(part), now: now) }
+                XCTAssertEqual(book.rows["sent"]?.possibleDuplicate, false)
+            }
+        }
     }
 
     func testSyntheticParsedWalletRowsPairOnceInEitherOrder() throws {

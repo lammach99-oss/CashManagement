@@ -83,7 +83,6 @@ final class EdgeCaseTests: XCTestCase {
     // MARK: - U+2212 (Unicode minus)
 
     func testUnicodeMinusOutgoingAndDashRejections() {
-        // Outgoing "-" / U+2212 title format is an assumption until a real outgoing Techcombank sample is observed.
         let valid = BankParser.parse(makeNotice(
             title: "\u{2212} VND 125,000",
             body: "Tài khoản: 19000000002468\nSố dư: VND 1,000,000\nThanh toan gia lap"
@@ -127,7 +126,6 @@ final class EdgeCaseTests: XCTestCase {
         XCTAssertEqual(txMax.amount, Int64.max)
         XCTAssertEqual(txMax.balance, Int64.max)
 
-        // Outgoing grouped Int64.max (assumption for "-" / U+2212).
         let maxOutgoing = BankParser.parse(makeNotice(title: "\u{2212} VND 9,223,372,036,854,775,807"))
         guard case let .parsed(txOutMax) = maxOutgoing else {
             return XCTFail("Expected outgoing Int64.max to parse")

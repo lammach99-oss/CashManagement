@@ -102,7 +102,7 @@ struct SetupGuideSheet: View {
                 .listRowSeparatorTint(LedgerColors.separator)
                 .listRowBackground(LedgerColors.canvas)
             } footer: {
-                Text("MoMo hiện chỉ lưu thông báo gốc, chưa tự đọc số tiền.")
+                Text("Ứng dụng tự đọc số tiền khi bạn chuyển tiền, nhận tiền, nạp tiền hoặc thanh toán qua MoMo. Nếu không đọc được, ứng dụng lưu thông báo vào mục Cần xem lại.")
                     .font(AppFont.label)
                     .foregroundStyle(LedgerColors.secondaryText)
             }

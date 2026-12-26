@@ -60,6 +60,22 @@ public struct Posting<ID: Hashable & Comparable> {
         public var possibleDuplicate = false
         public var categoryID: String?
         public var categoryName: String?
+
+        // MoMo has no balance-based repeat chains. Its singleton key can preserve the
+        // rule assignment across sync without mistaking a later hand selection for it.
+        public var categoryFromRule: Bool {
+            get { group == learnedGroup && learnedGroup != nil }
+            set {
+                if newValue, let learnedGroup { group = learnedGroup }
+                else if self.categoryFromRule { group = key }
+            }
+        }
+
+        private var learnedGroup: String? {
+            guard notice?.source == .momo, direction == .outgoing, let categoryID else { return nil }
+            return "rule:\(key):\(categoryID)"
+        }
+
         public var creditID: String?
         public var creditKind: CreditKind?
         public var creditAt: Date?
@@ -95,8 +111,10 @@ public struct Posting<ID: Hashable & Comparable> {
 
         fileprivate func posting(on id: ID) -> (Date, Int64)? {
             guard !isHistoryOnly else { return nil }
+            // A confirmed pair keeps the bank's posting date, even across a typed wallet balance.
+            if joinID != nil && notice?.source == .momo { return nil }
             if id == card, let enteredAt { return (enteredAt, delta) }
-            if id == otherCard, let otherEnteredAt, joinID == nil {
+            if id == otherCard, let otherEnteredAt {
                 return (otherEnteredAt, direction == .outgoing ? amount : -amount)
             }
             return nil
@@ -120,8 +138,21 @@ public struct Posting<ID: Hashable & Comparable> {
             delta = 0
         }
 
-        fileprivate var canMark: Bool {
-            creditID == nil && !possibleDuplicate && joinID == nil && (transfer == nil || transfer == .betweenCards)
+        fileprivate var hasUserChoice: Bool {
+            countedByUser || creditID != nil || creditKind != nil ||
+                (!categoryFromRule && (categoryID != nil || categoryName != nil))
+        }
+
+        fileprivate var canJoin: Bool {
+            guard creditID == nil, joinID == nil, transfer == nil || transfer == .betweenCards else { return false }
+            if !possibleDuplicate { return true }
+            return !matchesEntry && notice?.source == .momo && transaction?.walletEvent != nil
+        }
+
+        fileprivate var transaction: Transaction? {
+            guard let notice, case let .parsed(tx) = BankParser.parse(notice),
+                  tx.direction == direction, tx.amount == amount else { return nil }
+            return tx
         }
 
         fileprivate var key: String { syncID ?? String(describing: id) }
@@ -135,6 +166,7 @@ public struct Posting<ID: Hashable & Comparable> {
     public enum Change {
         case entry(Row, payment: Link? = nil)
         case notice(Row)
+        case notices([Row])
         case delete(ID)
         case link(ID, Link?)
         case removeCredit(String)
@@ -156,9 +188,12 @@ public struct Posting<ID: Hashable & Comparable> {
     public private(set) var warnings: [Warning] = []
     public private(set) var preview: WalletPreview?
     private let cards: [ID: Card]
+    private let confirmedSenders: Set<String>
     private let creditBalances: [String: (typed: Int64, date: Date)]
 
-    public init(rows: [Row] = [], cards: [Card] = [], creditBalances: [String: (typed: Int64, date: Date)] = [:]) {
+    public init(rows: [Row] = [], cards: [Card] = [], creditBalances: [String: (typed: Int64, date: Date)] = [:],
+                confirmedSenders: Set<String> = []) {
+        self.confirmedSenders = confirmedSenders
         self.rows = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
         self.cards = Dictionary(uniqueKeysWithValues: cards.map { ($0.id, $0) })
         self.creditBalances = creditBalances
@@ -185,13 +220,24 @@ public struct Posting<ID: Hashable & Comparable> {
         self = next
     }
 
-    private mutating func update(_ change: Change, before: Self, now: Date) throws {
+    private mutating func update(_ change: Change, before: Self, now: Date, bankConfirmed: Bool = false) throws {
         var affected = Set<ID>()
+        var incomingNotices = [Row]()
         var deleting: Row?
         var proposed: ID?
         func put(_ row: Row) {
             affected.insert(row.id)
             rows[row.id] = row
+        }
+        func putMove(_ row: Row) {
+            if !bankConfirmed, let group = row.group {
+                for var peer in before.rows.values
+                    where peer.group == group && peer.otherCard == nil && peer.otherEnteredAt != nil {
+                    peer.otherEnteredAt = nil
+                    put(peer)
+                }
+            }
+            put(row)
         }
         switch change {
         case .entry(var row, let payment):
@@ -202,15 +248,10 @@ public struct Posting<ID: Hashable & Comparable> {
             try prepare(&row, old: old, payment: payment, now: now)
             put(row)
             if !row.isHistoryOnly { proposed = row.id }
-        case .notice(var row):
-            guard let source = row.notice?.source, row.amount > 0 else { throw Failure.unavailable }
-            if !source.profile.carriesBalance {
-                guard let card = self.card(for: source), card.selectable else { throw Failure.unavailable }
-                row.card = card.id
-                row.enteredAt = row.arrivedAt ?? row.date
-                row.delta = row.direction == .incoming ? row.amount : -row.amount
-            }
-            put(row)
+        case .notice(let row):
+            incomingNotices = [row]
+        case .notices(let batch):
+            incomingNotices = batch
         case .delete(let id):
             guard let row = rows[id] else { return }
             deleting = row
@@ -266,18 +307,21 @@ public struct Posting<ID: Hashable & Comparable> {
             row.countedByUser = counted
             put(row)
         case .mark(let id, let other):
+            guard rows[id]?.possibleDuplicate == false else { throw Failure.invalidMove }
             let row = try marked(id, other: other)
-            if row.direction == .incoming, let source = cards[other], source.role != .automatic {
+            // The money has already moved, so a wallet recorded too low must not turn it into income.
+            if !bankConfirmed, row.direction == .incoming, let source = cards[other], source.role != .automatic {
                 let wallet = source.wallet(rows.values.filter { $0.id != id }, bank: nil)
                 if row.date > wallet.anchor && wallet.amount < row.amount { throw Failure.insufficientFunds }
             }
-            put(row)
+            putMove(row)
         case .unmark(let id):
             guard let row = rows[id], row.notice != nil, row.transfer == .betweenCards else { throw Failure.invalidMove }
             for var part in before.rows.values where part.id == id || (row.joinID != nil && part.joinID == row.joinID) {
                 part.transfer = nil
                 part.otherCard = nil
-                part.otherEnteredAt = nil
+                // With no other card this timestamp never posts, but remembers the user's undo after reload.
+                part.otherEnteredAt = part.otherEnteredAt ?? part.date
                 part.joinID = nil
                 put(part)
             }
@@ -289,10 +333,21 @@ public struct Posting<ID: Hashable & Comparable> {
             var y = try marked(peer, other: left.id)
             x.joinID = a.key
             y.joinID = a.key
-            put(x)
-            put(y)
+            putMove(x)
+            putMove(y)
         case .rebuild:
             affected = Set(rows.keys)
+        }
+
+        for var row in incomingNotices {
+            guard let source = row.notice?.source, row.amount > 0 else { throw Failure.unavailable }
+            guard rows[row.id] == nil else { continue }
+            if !source.profile.carriesBalance, let card = self.card(for: source), card.selectable {
+                row.card = card.id
+                row.enteredAt = row.arrivedAt ?? row.date
+                row.delta = row.direction == .incoming ? row.amount : -row.amount
+            }
+            put(row)
         }
 
         var directions = [Int64: Set<Direction>]()
@@ -306,16 +361,34 @@ public struct Posting<ID: Hashable & Comparable> {
         for (amount, group) in groups {
             let ordered = group.sorted(by: Row.ordered)
             let removed = deleting?.amount == amount ? deleting : nil
-            for direction in [Direction.outgoing, .incoming] {
-                guard directions[amount]?.contains(direction) == true else { continue }
-                match(ordered, direction: direction, removing: removed, proposed: proposed)
+            // Reconcile bank credits before matching the corresponding MoMo debits.
+            if directions[amount]?.contains(.incoming) == true {
+                match(ordered, direction: .incoming, removing: removed, proposed: proposed)
+            }
+            if directions[amount]?.contains(.outgoing) == true ||
+                ordered.contains(where: { $0.notice?.source == .momo && $0.direction == .outgoing }) {
+                match(ordered, direction: .outgoing, removing: removed, proposed: proposed)
+            }
+        }
+        // Match manual entries and duplicate groups before marking new bank notices.
+        for row in incomingNotices where before.rows[row.id] == nil && row.notice?.source == .techcombank {
+            if let move = automaticMove(for: row.id) {
+                let posted = self
+                try update(move, before: posted, now: now, bankConfirmed: true)
             }
         }
         if let deleting {
             rows.removeValue(forKey: deleting.id)
             if let join = deleting.joinID {
                 let remaining = rows.values.filter { $0.joinID == join }
-                if remaining.count == 1, let survivor = remaining.first { rows[survivor.id]?.joinID = nil }
+                if remaining.count == 1, let survivor = remaining.first {
+                    if survivor.transaction?.walletEvent == .momoTopUp {
+                        let detached = self
+                        try update(.unmark(survivor.id), before: detached, now: now)
+                    } else {
+                        rows[survivor.id]?.joinID = nil
+                    }
+                }
             }
         }
         if let id = proposed, var row = rows[id] {
@@ -324,17 +397,36 @@ public struct Posting<ID: Hashable & Comparable> {
         }
     }
 
+    private func automaticMove(for id: ID) -> Change? {
+        guard let row = rows[id], row.notice?.source == .techcombank,
+              !row.hasUserChoice, !row.possibleDuplicate, !row.matchesEntry, row.transfer == nil,
+              row.otherEnteredAt == nil, row.joinID == nil, let tx = row.transaction,
+              tx.walletEvent == .bankTopUp || tx.momoSenderPhone.map(confirmedSenders.contains) == true,
+              let wallet = card(for: .momo), wallet.selectable,
+              card(for: .techcombank)?.selectable == true else { return nil }
+        return .mark(id, other: wallet.id)
+    }
+
+    public func momoSender(for id: ID) -> String? {
+        guard let row = rows[id], row.transfer == .betweenCards else { return nil }
+        let bank = row.notice?.source == .techcombank ? row : rows.values.first {
+            row.joinID != nil && $0.joinID == row.joinID && $0.notice?.source == .techcombank
+        }
+        guard let bank, let other = bank.otherCard, cards[other]?.role == .cash else { return nil }
+        return bank.transaction?.momoSenderPhone
+    }
+
     private func card(for source: BankSource) -> Card? {
         cards.values.first { $0.role == source.profile.wallet }
     }
 
     public func suggestions(for id: ID) -> [ID] {
         guard let row = rows[id], let source = row.notice?.source, let own = card(for: source),
-              row.canMark else { return [] }
+              row.canJoin else { return [] }
         return rows.values.filter { peer in
             guard let other = peer.notice?.source, let card = self.card(for: other),
                   card.id != own.id, own.selectable, card.selectable,
-                  peer.canMark,
+                  peer.canJoin,
                   peer.amount == row.amount, peer.direction != row.direction,
                   row.otherCard == nil || row.otherCard == card.id,
                   peer.otherCard == nil || peer.otherCard == own.id else { return false }
@@ -345,7 +437,7 @@ public struct Posting<ID: Hashable & Comparable> {
     private func marked(_ id: ID, other: ID) throws -> Row {
         guard var row = rows[id], let source = row.notice?.source, let own = card(for: source),
               own.id != other, cards[other]?.selectable == true, own.selectable,
-              row.canMark else { throw Failure.invalidMove }
+              row.canJoin else { throw Failure.invalidMove }
         row.clearInheritedPosting()
         guard row.card != other else { throw Failure.invalidMove }
         row.transfer = .betweenCards
@@ -420,6 +512,12 @@ public struct Posting<ID: Hashable & Comparable> {
             return row.transfer == .betweenCards ? role(row, direction) != nil : row.direction == direction
         }
         let notices = group.filter { $0.notice != nil && $0.direction == direction }
+        let cashDebits = direction == .outgoing ? group.compactMap { item -> Date? in
+            guard item.id != deleted?.id, let bank = rows[item.id], bank.direction == .incoming,
+                  bank.notice?.source == .techcombank, !bank.possibleDuplicate, bank.joinID == nil,
+                  momoSender(for: bank.id) != nil else { return nil }
+            return bank.date
+        }.sorted() : []
         let banks = notices.compactMap { row -> DuplicateRule.Bank? in
             guard let input = row.notice else { return nil }
             let notice = BankNotice(source: input.source, title: input.title, subtitle: input.subtitle,
@@ -428,7 +526,10 @@ public struct Posting<ID: Hashable & Comparable> {
                          countedByUser: row.countedByUser,
                          legacyRepeat: row.group == nil && row.possibleDuplicate && !row.matchesEntry,
                          creditID: row.creditID, hasTransfer: row.transfer != nil,
-                         matchesEntry: row.matchesEntry, isMove: row.transfer == .betweenCards, key: row.key)
+                         matchesEntry: row.matchesEntry, isMove: row.transfer == .betweenCards, key: row.key,
+                         event: input.source == .momo ? row.transaction?.walletEvent : nil,
+                         protected: row.hasUserChoice,
+                         moveUndone: row.otherCard == nil && row.otherEnteredAt != nil && row.transfer == nil)
         }
         func inputs(_ entries: [Row]) -> [DuplicateRule.Manual] {
             entries.map { .init($0.date, creditID: $0.creditID,
@@ -436,11 +537,12 @@ public struct Posting<ID: Hashable & Comparable> {
         }
         var formerGroup: String?
         if let index = manual.firstIndex(where: { $0.id == deleted?.id }) {
-            formerGroup = DuplicateRule.recount(banks, entries: inputs(manual)).first { $0.matchedEntry == index }?.group
+            formerGroup = DuplicateRule.recount(banks, entries: inputs(manual), direction: direction, cashDebits: cashDebits)
+                .first { $0.matchedEntry == index }?.group
         }
         let entries = manual.filter { $0.id != deleted?.id }
-        let decisions = DuplicateRule.recount(banks, entries: inputs(entries),
-                                              deleting: notices.firstIndex { $0.id == deleted?.id })
+        let decisions = DuplicateRule.recount(banks, entries: inputs(entries), direction: direction,
+                                              cashDebits: cashDebits, deleting: notices.firstIndex { $0.id == deleted?.id })
         var coverage = [Int: Date]()
         for (i, decision) in decisions.enumerated() {
             if let index = decision.coveredEntry { coverage[index] = decision.receivedAt }
@@ -454,6 +556,13 @@ public struct Posting<ID: Hashable & Comparable> {
             row.arrivedAt = row.arrivedAt ?? row.date
             row.date = decision.receivedAt
             row.group = decision.group
+            if decision.moveUndone, row.joinID == nil {
+                if row.transfer == .betweenCards {
+                    row.transfer = nil
+                    row.otherCard = nil
+                }
+                row.otherEnteredAt = row.otherEnteredAt ?? row.date
+            }
             row.matchesEntry = decision.matchesEntry
             row.possibleDuplicate = decision.possibleDuplicate
             rows[row.id] = row
@@ -473,7 +582,9 @@ public struct Posting<ID: Hashable & Comparable> {
         let fallback = notices.indices.filter { i in
             let row = notices[i]
             return !row.countedByUser && (!row.possibleDuplicate || row.matchesEntry) &&
-                row.transfer != .betweenCards && (entry.transfer != .betweenCards || row.creditID == nil) &&
+                (row.transfer != .betweenCards || (entry.transfer == .betweenCards &&
+                    row.otherCard == (direction == .outgoing ? entry.otherCard : entry.card))) &&
+                (entry.transfer != .betweenCards || row.creditID == nil) &&
                 (entry.transfer != .betweenCards || row.notice?.source.profile.wallet == role(entry, direction)) &&
                 DuplicateRule.compatible(entry.creditID, row.creditID) &&
                 abs(row.date.timeIntervalSince(entry.date)) <= DuplicateRule.manualWindow
