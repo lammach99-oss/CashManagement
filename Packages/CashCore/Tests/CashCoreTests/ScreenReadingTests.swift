@@ -193,6 +193,10 @@ final class ScreenReadingTests: XCTestCase {
                      "50.00đ", "1.000,000", "10 200.000đ", "Số dư 10 200.000đ", "-10.000đ", "9999999999999đ"] {
             XCTAssertTrue(ScreenReading.amounts([line(text, 0.3)]).isEmpty, text)
         }
+        for text in ["Số dư: - 50.000đ", "Số dư − 50.000đ", "STK: 123.456.789", "TK 123.456.789"] {
+            XCTAssertTrue(ScreenReading.amounts([line(text, 0.3)]).isEmpty, text)
+        }
+        XCTAssertTrue(line("Giao dịch thành công", 0.5).isReceiptTitle)
         XCTAssertTrue(ScreenReading.amounts([line("1.234", 0.3), line("%", 0.3, 0.46)]).isEmpty)
         XCTAssertTrue(ScreenReading.amounts([line("+84", 0.3), line("100.000.000", 0.3, 0.46)]).isEmpty)
         XCTAssertTrue(ScreenReading.amounts([line("10", 0.3), line("200.000đ", 0.3, 0.46)]).isEmpty)

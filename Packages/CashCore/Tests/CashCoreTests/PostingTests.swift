@@ -408,7 +408,7 @@ extension PostingTests {
                 XCTAssertEqual(book.wallet("wallet")?.amount, anchor == 10 ? 246_000 : 400_000)
             }
         }
-        for ending in ["Mây 12.000đ thành công", "Mây 12.000 ₫ thành công", "Mây 20 VND thành công",
+        for ending in ["Mây 12.000đ thành công", "Mây, phí 500 đồng thành công", "Mây 12.000 ₫ thành công", "Mây 20 VND thành công",
                        "Mây bị từ chối", "Mây không thành công", "Mây đang xử lý", "Mây đang chờ thành công"] {
             let body = "Giao dịch thanh toán 154.000 ₫ bằng quỹ \(ending)."
             XCTAssertThrowsError(try parsed("fund", 20, .momo, title, body))

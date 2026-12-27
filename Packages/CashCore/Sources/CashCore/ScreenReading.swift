@@ -56,7 +56,7 @@ public enum ScreenReading: Equatable, Sendable {
                         break
                     }
                 }
-                if let label, label.screenKey.matches(#"\b(so the|so tai khoan|dien thoai|sdt|phone|card number)\b"#) { continue }
+                if let label, label.screenKey.matches(#"\b(so the|so tai khoan|stk|dien thoai|sdt|phone|card number)\b|^tk$"#) { continue }
                 let amount = Amount(label: label, value: candidate.value)
                 if !result.contains(amount) { result.append(amount) }
                 if result.count == 12 { return result }
@@ -100,6 +100,9 @@ public enum ScreenReading: Equatable, Sendable {
             self.box = box
         }
 
+        /// A cropped receipt still carries its title. Its amount is never a balance.
+        public var isReceiptTitle: Bool { tail(after: "giao dich thanh cong") != nil }
+
         fileprivate func tail(after label: String) -> String? {
             let words = text.split(whereSeparator: \.isWhitespace)
             func match(_ value: String) -> String? {
@@ -142,7 +145,7 @@ private extension String {
         let token = String(text[range])
         guard token.matches(#"(?i)[.,₫đ]|VND"#), let value = token.money else { return nil }
         let prefix = String(text[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
-        if prefix.last?.isNumber == true { return nil }
+        if let last = prefix.last, last.isNumber || "-−–+".contains(last) { return nil }
         let label = prefix.amountLabel
         // Do not salvage a suffix of a phone, card number, or broken digit run.
         guard label != nil || range.lowerBound == text.startIndex else { return nil }

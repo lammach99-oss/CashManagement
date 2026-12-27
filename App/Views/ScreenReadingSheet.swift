@@ -296,6 +296,7 @@ private struct ConfirmationPage<Fields: View>: View {
     @Environment(\.dismiss) private var dismiss
     let title: String
     let capturedAt: Date?
+    var backTitle = "Chọn ảnh khác"
     let chooseAnother: (() -> Void)?
     let loaded: Bool
     let canSave: Bool
@@ -315,7 +316,7 @@ private struct ConfirmationPage<Fields: View>: View {
                                 .foregroundStyle(LedgerColors.secondaryText)
                         }
                         if let chooseAnother {
-                            Button(action: chooseAnother) { Text("Chọn ảnh khác").tapArea() }
+                            Button(action: chooseAnother) { Text(backTitle).tapArea() }
                         }
                         fields()
                     }
@@ -607,7 +608,8 @@ private struct AmountChoices: View {
     var body: some View {
         if let chosen {
             BalanceConfirmation(value: chosen, capturedAt: capture.capturedAt, fromMoMo: false,
-                                initialID: initialID, chooseAnother: chooseAnother)
+                                initialID: initialID, backTitle: "Chọn số khác",
+                                chooseAnother: { self.chosen = nil })
         } else {
             NavigationStack {
                 ScrollView {
@@ -665,8 +667,11 @@ private struct BalanceConfirmation: View {
     let capturedAt: Date?
     let fromMoMo: Bool
     var initialID: PersistentIdentifier?
+    var backTitle = "Chọn ảnh khác"
     var chooseAnother: (() -> Void)?
 
+    // Without a capture time the balance stands from when it was read, so a payment that arrives meanwhile still counts.
+    @State private var openedAt = Date()
     @FocusState private var focus: ConfirmationField?
     @State private var cards: [AssetSnapshot] = []
     @State private var selection = ScreenCardChoice.unselected
@@ -677,13 +682,14 @@ private struct BalanceConfirmation: View {
     @State private var issue: String?
 
     private var selected: AssetSnapshot? { cards.first { $0.id == selection.id } }
+    private var asOf: Date { min(capturedAt ?? openedAt, openedAt) }
 
     var body: some View {
-        ConfirmationPage(title: "Kiểm tra số dư", capturedAt: capturedAt, chooseAnother: chooseAnother,
+        ConfirmationPage(title: "Kiểm tra số dư", capturedAt: capturedAt, backTitle: backTitle, chooseAnother: chooseAnother,
                          loaded: loaded, canSave: selected != nil && preview != nil,
                          error: $error, save: save, finishEditing: { focus = nil }) {
-            if capturedAt == nil || (capturedAt ?? .distantPast) > Date() {
-                Text("Không xác định được giờ chụp. Số dư sẽ tính từ lúc lưu.")
+            if asOf == openedAt {
+                Text("Không xác định được giờ chụp. Số dư được tính từ lúc mở ảnh này.")
                     .font(AppFont.label)
                     .foregroundStyle(LedgerColors.secondaryText)
             }
@@ -748,7 +754,7 @@ private struct BalanceConfirmation: View {
             guard let value = Int64(amount), (0...Portfolio.maximumAmount).contains(value) else {
                 throw AssetError.invalidAmount
             }
-            preview = try AssetStore.pictureBalance(value, id: selected.id, asOf: capturedAt, in: context)
+            preview = try AssetStore.pictureBalance(value, id: selected.id, asOf: asOf, in: context)
         } catch {
             issue = error.localizedDescription
         }
@@ -759,14 +765,14 @@ private struct BalanceConfirmation: View {
         focus = nil
         do {
             try ScreenCapture.requireAvailable()
-            let fresh = try AssetStore.pictureBalance(value, id: selected.id, asOf: capturedAt, in: context)
+            let fresh = try AssetStore.pictureBalance(value, id: selected.id, asOf: asOf, in: context)
             guard preview.entryCount == fresh.entryCount, preview.amount == fresh.amount,
                   try EntryStore.cards(in: context).first(where: { $0.id == selected.id }) == selected else {
                 load()
                 error = "Số dư hoặc giao dịch đã thay đổi. Hãy kiểm tra lại trước khi lưu."
                 return
             }
-            try AssetStore.setAmount(value, id: selected.id, asOf: capturedAt, fromMoMo: fromMoMo, in: context)
+            try AssetStore.setAmount(value, id: selected.id, asOf: asOf, fromMoMo: fromMoMo, in: context)
             loaded = false
             dismiss()
         } catch {

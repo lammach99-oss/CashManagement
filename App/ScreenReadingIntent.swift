@@ -116,11 +116,12 @@ struct ScreenCapture: Sendable {
         return capture
     }
 
-    private static func imageDate(_ data: Data) -> Date? {
+    private static func imageDate(_ data: Data, absolute: Bool) -> Date? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] else { return nil }
         let exif = properties[kCGImagePropertyExifDictionary as String] as? [String: Any]
         let png = properties[kCGImagePropertyPNGDictionary as String] as? [String: Any]
+        if absolute, exif?[kCGImagePropertyExifOffsetTimeOriginal as String] == nil { return nil }
         return imageDate(original: exif?[kCGImagePropertyExifDateTimeOriginal as String] as? String,
                          offset: exif?[kCGImagePropertyExifOffsetTimeOriginal as String] as? String,
                          png: png?[kCGImagePropertyPNGCreationTime as String] as? String)
@@ -146,7 +147,8 @@ struct ScreenCapture: Sendable {
 
     static func recognize(_ data: Data, capturedAt: Date? = nil, shortcutTime: Date? = nil) async -> Self {
         await Task.detached(priority: .userInitiated) {
-            let taken = imageDate(data) ?? capturedAt
+            // A clock without a time zone is only right where the picture was taken. The photo library knows better.
+            let taken = imageDate(data, absolute: true) ?? capturedAt ?? imageDate(data, absolute: false)
             let request = VNRecognizeTextRequest()
             request.recognitionLevel = .accurate
             request.usesLanguageCorrection = false
@@ -173,6 +175,7 @@ struct ScreenCapture: Sendable {
                     result.cardIssue = .receipt
                 }
                 if reading == nil {
+                    if result.cardIssue == nil, lines.contains(where: { $0.isReceiptTitle }) { result.cardIssue = .receipt }
                     result.recognizedLines = lines.sorted { $0.box.midY < $1.box.midY }.map(\.text)
                     // A partial debt page must not offer a credit limit as a wallet balance.
                     if result.cardIssue == nil, lines.contains(where: { line in

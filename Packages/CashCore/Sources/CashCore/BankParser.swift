@@ -173,7 +173,7 @@ public enum BankParser {
                #/Giao dịch thanh toán ([0-9.]+) ?(?:đ|₫|VND) bằng quỹ ([\p{L}\p{P}0-9 +]+) thành công ?\./#) {
             let fund = receipt.2
             guard payer.1.contains(where: \.isLetter), fund.contains(where: { $0.isLetter || $0.isNumber }),
-                  fund.lowercased().firstMatch(of: #/[0-9] ?(?:đ\b|vnd\b)|\bvnd ?[0-9]|[0-9][.,][0-9]{3}/#) == nil,
+                  fund.lowercased().firstMatch(of: #/[0-9] ?(?:đ(?:ồng)?\b|vnd\b)|\bvnd ?[0-9]|[0-9][.,][0-9]{3}/#) == nil,
                   (title + " " + body).lowercased().firstMatch(of: #/đang chờ|chờ xử lý|chờ xác nhận|từ chối|chưa thành công/#) == nil
             else { return .needsReview(.noTemplate) }
             return payment(.outgoing, receipt.1, "\(payer.1), quỹ \(fund)")

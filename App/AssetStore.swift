@@ -3,12 +3,13 @@ import Foundation
 import SwiftData
 
 enum AssetError: LocalizedError {
-    case linkedGold, olderPicture
+    case linkedGold, olderPicture, partialExpense
     case emptyName, duplicateName, invalidAmount, invalidHoldings, automatic, missing, save
 
     var errorDescription: String? {
         switch self {
         case .olderPicture: return "Số dư trên thẻ mới hơn ảnh này. Hãy chụp ảnh mới."
+        case .partialExpense: return "Có khoản chi sau lúc chụp chưa được trừ đủ vào thẻ. Hãy chụp ảnh mới."
         case .linkedGold: return "Thẻ này đang dùng sổ vàng. Hãy chỉnh giao dịch trong sổ vàng."
         case .emptyName: return "Hãy nhập tên thẻ."
         case .duplicateName: return "Tên thẻ này đã có. Hãy chọn tên khác."
@@ -141,6 +142,12 @@ enum AssetStore {
         if asset.isAutomatic, let bank = try bankBalance(in: context), taken <= bank.date {
             throw AssetError.olderPicture
         }
+        // An expense beyond the old balance kept only the part that was there. It cannot be replayed on a new one.
+        guard !(asset.entries ?? []).compactMap(\.postingRow).contains(where: { row in
+            guard let entered = row.enteredAt, entered > taken else { return false }
+            return row.direction == .outgoing && !row.isHistoryOnly && !row.possibleDuplicate &&
+                row.joinID == nil && -row.delta < row.amount
+        }) else { throw AssetError.partialExpense }
         return taken
     }
 
