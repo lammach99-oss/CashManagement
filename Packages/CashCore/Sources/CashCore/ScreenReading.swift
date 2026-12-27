@@ -103,18 +103,44 @@ public enum ScreenReading: Equatable, Sendable {
         /// A cropped receipt still carries its title. Its amount is never a balance.
         public var isReceiptTitle: Bool { tail(after: "giao dich thanh cong") != nil }
 
+        // Generic wallet pages also use “Số dư khả dụng” and “Số dư hiện tại” on their own.
+        public var isDebtLabel: Bool {
+            ["tong han muc", "hoa don can thanh toan", "ngay den han", "tong phai tra",
+             "han muc kha dung", "thanh toan den han"].contains { tail(after: $0) != nil }
+        }
+
         fileprivate func tail(after label: String) -> String? {
-            let words = text.split(whereSeparator: \.isWhitespace)
-            func match(_ value: String) -> String? {
-                let key = value.screenKey
-                guard key == label || key.hasPrefix(label + ":") || key.hasPrefix(label + " ") else { return nil }
-                return String(value.dropFirst(label.count).drop { $0 == ":" || $0 == " " })
+            let target = label.filter { $0 != " " }
+            let count = target.count
+            let value = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            func match(_ value: Substring) -> String? {
+                var prefix = ""
+                var remainder: Substring?
+                for index in value.indices {
+                    let letter = value[index]
+                    if letter == " " { continue }
+                    // Only letters can participate in an edit. Never consume a digit from the value.
+                    guard letter.isLetter, prefix.count <= count else { break }
+                    prefix.append(letter)
+                    guard prefix.count >= count - 1 else { continue }
+                    let rest = value[value.index(after: index)...]
+                    if let first = rest.first, !first.isNumber, !" :₫đĐ".contains(first),
+                       !rest.lowercased().hasPrefix("vnd") { continue }
+                    let key = prefix.screenKey
+                    if key == target { remainder = rest; break }
+                    if count >= 10, key.oneEdit(from: target) { remainder = rest }
+                }
+                return remainder.map { String($0.drop { $0 == ":" || $0 == " " }) }
             }
-            if let tail = match(words.joined(separator: " ")) { return tail }
-            // An info icon can be a single letter, a circled glyph or punctuation.
-            guard let icon = words.first, icon.count <= 3, !icon.contains(where: \.isNumber),
-                  icon.filter(\.isLetter).count <= 1 else { return nil }
-            return match(words.dropFirst().joined(separator: " "))
+            if let tail = match(value[...]) { return tail }
+            // A digit or bracketed icon can touch the label. A lone letter needs its own space.
+            guard let first = value.first else { return nil }
+            let after = value.dropFirst()
+            if first.isLetter, after.first != " " { return nil }
+            let bracketed = "([【".contains(first) && after.dropFirst().first.map { ")]】".contains($0) } == true
+            let rest = after.dropFirst(bracketed ? 2 : 0).drop { $0 == " " }
+            guard rest.dropFirst().first != " " else { return nil }
+            return match(rest)
         }
     }
 
@@ -130,6 +156,13 @@ private extension String {
         folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "vi_VN"))
             .replacingOccurrences(of: "đ", with: "d")
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    // The caller has already bounded the length difference to one letter.
+    func oneEdit(from target: String) -> Bool {
+        let same = zip(self, target).prefix { $0.0 == $0.1 }.count
+        return dropFirst(same + (count >= target.count ? 1 : 0)) ==
+            target.dropFirst(same + (count <= target.count ? 1 : 0))
     }
 
     func matches(_ pattern: String) -> Bool {
@@ -159,16 +192,21 @@ private extension String {
         return label
     }
 
-    var money: Int64? {
+    var money: Int64? { moneyValue(summary: false) }
+
+    func moneyValue(summary: Bool) -> Int64? {
         var value = screenKey
-        if value.hasSuffix(">") { value.removeLast() }
+        if let last = value.last, last == ">" || (summary && !last.isNumber &&
+            (last.isSymbol || last.isPunctuation) && !"₫$€£¥.,/%+-−–".contains(last)) {
+            value.removeLast()
+        }
         value = value.trimmingCharacters(in: .whitespaces)
         for token in ["vnd", "d", "₫"] {
             if value.hasPrefix(token) { value.removeFirst(token.count); break }
             if value.hasSuffix(token) { value.removeLast(token.count); break }
         }
         // Vision reads the zero in "VND 0" as the letter O. Trust that only next to a currency, never in a word like "đó".
-        if matches(#"^ *(?:(?:VND|vnd) *[0-9Oo.,]+|[₫đĐ] *[0-9O.,]+|[0-9][0-9O.,]* *(?:VND|vnd|₫|đ)) *>? *$"#) {
+        if !summary, matches(#"^ *(?:(?:VND|vnd) *[0-9Oo.,]+|[₫đĐ] *[0-9O.,]+|[0-9][0-9O.,]* *(?:VND|vnd|₫|đ)) *>? *$"#) {
             value = value.replacingOccurrences(of: "o", with: "0")
         }
         value = value.trimmingCharacters(in: .whitespaces)
@@ -203,16 +241,18 @@ private struct Reader {
         guard [summary, card, success].compactMap({ $0 }).count == 1 else { return nil }
         if let success { return receipt(success) }
         if let card { return columns(card) }
-        guard let summary, let limit = label("tong han muc"), let bill = label("hoa don can thanh toan"),
-              let due = label("ngay den han"),
-              summary.box.midY < limit.box.midY, limit.box.midY < bill.box.midY, bill.box.midY < due.box.midY,
-              let available = amount("so du kha dung", at: summary, until: limit),
-              let total = amount("tong han muc", at: limit, until: bill),
-              let toPay = amount("hoa don can thanh toan", at: bill, until: due),
-              total > 0, available <= total, toPay <= total - available else { return nil }
-        let dates = field("ngay den han", at: due)
-        guard let dueDate = date(dates.first), !dates.dropFirst().contains(where: { date($0) != nil }) else { return nil }
-        return .debt(owed: total - available, limit: total, toPay: toPay, due: dueDate)
+        guard let summary, let limit = label("tong han muc"), summary.box.midY < limit.box.midY else { return nil }
+        let bill = label("hoa don can thanh toan").flatMap { $0.box.midY > limit.box.midY ? $0 : nil }
+        let due = label("ngay den han").flatMap { $0.box.midY > limit.box.midY ? $0 : nil }
+        let next = [bill, due].compactMap { $0 }.min { $0.box.midY < $1.box.midY }
+        guard let available = amount("so du kha dung", at: summary, until: limit),
+              let total = amount("tong han muc", at: limit, until: next),
+              total > 0, available <= total else { return nil }
+        let owed = total - available
+        let toPay = bill.flatMap { amount("hoa don can thanh toan", at: $0, until: due) }
+        let dates = due.map { field("ngay den han", at: $0, until: bill) } ?? []
+        let dueDate = dates.dropFirst().contains { date($0) != nil } ? nil : date(dates.first)
+        return .debt(owed: owed, limit: total, toPay: toPay.flatMap { $0 <= owed ? $0 : nil }, due: dueDate)
     }
 
     private func balance(below total: Line) -> ScreenReading? {
@@ -348,8 +388,13 @@ private struct Reader {
 
     private func field(_ key: String, at anchor: Line, until next: Line? = nil, block: Bool = false) -> [String] {
         let box = anchor.box
-        // The save-recipient action follows the name and bank. Never use it as the receiver.
-        let bottom = min(box.maxY + (key == "toi" ? 0.09 : 0.16), next.map { $0.box.minY } ?? 1)
+        let tail = anchor.tail(after: key)
+        // Stop before the save-recipient action, or an orphan bill under an inline limit.
+        let inlineLimit = key == "tong han muc" && tail?.contains(where: \.isNumber) == true &&
+            next?.tail(after: "hoa don can thanh toan") == nil
+        let reach = inlineLimit ? 0.05 : (key == "toi" ? 0.09 : 0.16)
+        let boundary = next.flatMap { $0.box.midY > box.midY ? $0.box.minY : nil }
+        let bottom = min(box.maxY + reach, boundary ?? 1)
         let near = lines.filter {
             let dy = $0.box.midY - box.midY
             guard $0.box.midY < bottom else { return false }
@@ -362,7 +407,7 @@ private struct Reader {
             return $0.box.maxX > box.minX - 0.04 && $0.box.minX < box.maxX + 0.04
         }
         var parts = near
-        if let tail = anchor.tail(after: key), !tail.isEmpty { parts.append(Line(text: tail, box: box)) }
+        if let tail, !tail.isEmpty { parts.append(Line(text: tail, box: box)) }
         let values = baselines(parts)
         let firstValue = block ? values.first(where: { $0.text.contains(where: \.isNumber) }) : values.first
         if !block || key == "giao dich thanh cong", let first = firstValue {
@@ -372,7 +417,7 @@ private struct Reader {
         return values.map(\.text)
     }
 
-    private func takeMoney(_ rows: inout [String]) -> Int64? {
+    private func takeMoney(_ rows: inout [String], summary: Bool = false) -> Int64? {
         guard !rows.isEmpty else { return nil }
         var text = rows.removeFirst()
         let signs = ["d", "₫", "vnd"]
@@ -381,14 +426,16 @@ private struct Reader {
         } else if let next = rows.first, signs.contains(next.screenKey) {
             text += " " + rows.removeFirst()
         }
-        return text.money
+        return text.moneyValue(summary: summary)
     }
 
     private func amount(_ key: String, at anchor: Line, until next: Line? = nil) -> Int64? {
         var values = field(key, at: anchor, until: next)
-        let value = takeMoney(&values)
+        let summary = key == "so du kha dung" || key == "tong han muc" || key == "hoa don can thanh toan"
+        let value = takeMoney(&values, summary: summary)
         for other in values {
             if other.screenKey == ">" { continue }
+            if key == "hoa don can thanh toan", other.screenKey.contains("ngay den han") { break }
             if other.money != nil || other.screenKey.matches(#"^(?:(?:vnd|d|₫) *)?[0-9]"#) { return nil }
             break
         }

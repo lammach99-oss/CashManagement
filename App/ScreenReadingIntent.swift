@@ -163,26 +163,17 @@ struct ScreenCapture: Sendable {
                     return ScreenReading.Line(text: text, box: CGRect(x: box.minX, y: 1 - box.maxY,
                                                                        width: box.width, height: box.height))
                 }
-                let titles = lines.filter { $0.box.midY < 0.3 }.map {
-                    $0.text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                }
                 let reading = ScreenReading.read(lines, capturedAt: taken ?? shortcutTime, calendar: LedgerFormat.calendar)
                 var result = Self(reading: reading, capturedAt: taken)
                 if case .notices? = result.reading {
                     result.cardIssue = .notices
-                } else if titles.contains(where: { $0.hasPrefix("giao dich thanh cong") }) {
+                } else if lines.contains(where: { $0.isReceiptTitle && (reading == nil || $0.box.midY < 0.3) }) {
                     result.cardIssue = .receipt
                 }
                 if reading == nil {
-                    if result.cardIssue == nil, lines.contains(where: { $0.isReceiptTitle }) { result.cardIssue = .receipt }
                     result.recognizedLines = lines.sorted { $0.box.midY < $1.box.midY }.map(\.text)
                     // A partial debt page must not offer a credit limit as a wallet balance.
-                    if result.cardIssue == nil, lines.contains(where: { line in
-                        let key = line.text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-                        return key.contains("tong phai tra") || key.contains("hoa don can thanh toan") ||
-                            key.contains("han muc kha dung")
-                    }) {
+                    if result.cardIssue == nil, lines.contains(where: { $0.isDebtLabel }) {
                         result.cardIssue = .debt
                     }
                     if result.cardIssue == nil { result.amounts = ScreenReading.amounts(lines) }

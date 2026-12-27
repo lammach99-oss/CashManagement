@@ -248,6 +248,265 @@ final class ScreenReadingTests: XCTestCase {
         }
     }
 
+    // Vision boxes in thousandths. Share identical observations across runs, including the unrelated rows.
+    private var visionPages: [(expected: ScreenReading, lines: [Line])] {
+        func box(_ text: String, _ x: CGFloat, _ y: CGFloat, _ right: CGFloat, _ bottom: CGFloat) -> Line {
+            pixels(text, x, y, right, bottom, width: 1000, height: 1000)
+        }
+        let rows = [
+            box("<", 45, 86, 70, 101), box("Số dư khả dụng", 49, 137, 312, 161), box("₫14.081.670", 37, 174, 516, 213),
+            box("Tổng hạn mức 20.000.000", 45, 218, 524, 239), box("DN", 708, 190, 754, 199),
+            box("Quét mã", 762, 182, 912, 199), box("Hóa đơn cần thanh toán", 62, 268, 408, 282),
+            box("₫3.128.632", 58, 291, 337, 318), box("• Ngày đến hạn 12 tháng 01 2027", 62, 329, 570, 347),
+            box("Thanh toán ngay", 608, 299, 891, 318), box("Còn 11 ngày nữa hóa đơn sẽ quá hạn", 129, 375, 750, 395),
+            box("Vui lòng thanh toán sớm nhất có thể để tránh phát sinh", 125, 398, 912, 418),
+            box("phí trả chậm và đảm bảo dịch vụ không bị gián đoạn.", 129, 416, 883, 435),
+            box("Es Hóa đơn của tôi >", 91, 481, 462, 505), box("Giao dịch >", 587, 481, 850, 503),
+            box("Ví mẫu", 62, 590, 216, 610), box("Tiền Nhanh", 58, 607, 229, 626),
+            box("Thanh Toán", 287, 588, 466, 608), box("tại Cửa Hàng", 278, 603, 479, 626),
+            box("Nạp Thẻ &", 537, 590, 692, 611), box("Dịch Vụ", 549, 603, 683, 626),
+            box("CiCH Mới", 820, 545, 966, 574), box("Kiếm tra Điểm", 745, 592, 954, 608),
+            box("tín dụng CIC", 758, 604, 950, 623), box("<", 45, 86, 66, 101), box("ON", 708, 190, 754, 199),
+            box("Quét mã", 758, 182, 912, 199), box("Còn 11 ngày nữa hóa đơn sẽ quá hạn", 129, 376, 750, 395),
+            box("Vui lòng thanh toán sớm nhất có thể để tránh phát sinh", 125, 399, 912, 418),
+            box("Es Hóa đơn của tôi >", 91, 483, 462, 504), box("Ví mẫu", 62, 591, 216, 610),
+            box("Tiền Nhanh", 58, 608, 229, 626), box("Thanh Toán", 287, 589, 466, 608),
+            box("tại Cửa Hàng", 279, 604, 479, 625), box("Nạp Thẻ &", 537, 591, 691, 610),
+            box("Dịch Vụ", 549, 604, 683, 626), box("(ICH Mới", 820, 544, 962, 573),
+            box("Kintra Đim", 745, 593, 954, 608), box("tín dụng CIC", 758, 604, 950, 625),
+            box("Kin tr Đim", 745, 593, 954, 608), box("<", 41, 87, 66, 103), box("Số dư khả dụng", 50, 137, 315, 159),
+            box("₫14.081.670", 44, 175, 517, 212), box("Tổng hạn mức 20.000.000>", 50, 218, 529, 240),
+            box("G Quét mã", 709, 178, 915, 202), box("Hóa đơn cần thanh toán", 59, 268, 406, 283),
+            box("₫3.128.632", 62, 292, 337, 317), box("C Ngày đến hạn 12 tháng 01 2027", 66, 329, 570, 347),
+            box("Thanh toán ngay", 611, 298, 893, 317), box("• Còn 11 ngày nữa hóa đơn sẽ quá hạn", 85, 375, 750, 395),
+            box("Vui lòng thanh toán sớm nhất có thể để tránh phát sinh", 129, 399, 911, 418),
+            box("phí trả chậm và đảm bảo dịch vụ không bị gián đoạn.", 129, 416, 883, 434),
+            box("Es Hóa đơn của tôi >", 94, 483, 460, 504), box("E Giao dịch >", 592, 480, 851, 504),
+            box("Ví mẫu", 62, 592, 214, 609), box("Tiền Nhanh", 59, 608, 224, 623),
+            box("Thanh Toán", 290, 592, 463, 607), box("tại Cửa Hàng", 283, 608, 473, 626),
+            box("Nạp Thẻ &", 539, 591, 694, 609), box("Dịch Vụ", 564, 610, 678, 624), box("Mới", 892, 549, 949, 561),
+            box("Kiểm tra Điếm", 753, 590, 956, 608), box("tin dụng CIC", 769, 610, 946, 626),
+            box("Số dư khả dụng", 50, 137, 315, 160), box("₫14.081.670", 43, 175, 514, 212),
+            box("Tổng hạn mức 20.000.000>", 50, 218, 526, 239), box("Quét mã", 706, 178, 915, 202),
+            box("₫3.128.632", 62, 293, 337, 317), box("Thanh toán ngay", 611, 299, 889, 318),
+            box("Vui lòng thanh toán sớm nhất có thể để tránh phát sinh", 129, 399, 908, 418),
+            box("phí trả chậm và đảm bảo dịch vụ không bị gián đoạn.", 129, 417, 883, 436),
+            box("'Es Hóa đơn của tôi >", 97, 483, 460, 504), box("S Giao dịch >", 593, 483, 848, 504),
+            box("Ví mẫu", 63, 593, 214, 609), box("Nạp Thẻ &", 539, 591, 690, 609), box("Dịch Vụ", 564, 610, 675, 626),
+            box("CiCB MỚi", 826, 547, 952, 571), box("Kiểm tra Điểm", 750, 591, 955, 607),
+            box("tín dụng CIC", 766, 610, 946, 626), box("a Quét mã", 706, 178, 915, 202),
+            box("Trung Tâm Tài Chính", 116, 82, 529, 105), box("Tài sản", 341, 139, 458, 155),
+            box("Phải trả", 529, 139, 654, 155), box("Tổng tài sản hôm nay", 299, 176, 691, 199),
+            box("482.086đ •", 278, 211, 717, 249), box("So với 22/12/2026^* 364.000đ", 50, 285, 541, 303),
+            box("Qu", 124, 335, 183, 353), box("Qu", 125, 397, 183, 412), box("Thu gọn ^", 787, 287, 933, 301),
+            box("469.162đ ›", 712, 335, 920, 355), box("T 364.000đ", 733, 358, 887, 370),
+            box("9.099đ >", 754, 395, 920, 414), box("Túi mẫu", 125, 458, 349, 477), box("2.626đ >", 749, 457, 925, 480),
+            box("Các tài sản còn lại", 70, 523, 408, 545), box("1.199đ >", 758, 523, 920, 545),
+            box("--", 837, 550, 883, 564), box("An tâm Gửi tiết kiệm 9 tháng", 54, 604, 487, 624),
+            box("Lãi suất 8.5%/năm", 54, 625, 391, 647), box("Gửi ngay", 774, 617, 916, 633),
+            box("482.086đ •", 278, 211, 721, 249), box("So với 22/12/2026~ 364.000đ", 50, 285, 541, 303),
+            box("Qu", 125, 335, 187, 353), box("Thu gọn ^", 787, 287, 937, 301), box("T 364.000đ", 733, 358, 891, 370),
+            box("9.099đ ›", 754, 395, 920, 414), box("Túi mẫu", 124, 458, 350, 478), box("2.626đ ›", 749, 455, 929, 482),
+            box("An tâm Gửi tiết kiệm 9 tháng", 54, 604, 487, 623), box("Lãi suất 8.5%/năm", 54, 625, 391, 646),
+            box("Gửi ngay", 774, 617, 920, 633), box("So với 22/12/2026 ~* 364.000đ", 50, 285, 541, 303),
+            box("Trung Tâm Tài Chính", 119, 82, 533, 104), box("Tài sản", 347, 139, 460, 154),
+            box("Phải trả", 532, 139, 653, 154), box("Tổng tài sản hôm nay", 302, 177, 694, 199),
+            box("482.086đ ®", 280, 212, 725, 249), box("So với 22/12/2026 ~ 364.000đ", 53, 286, 539, 303),
+            box("Qu'", 129, 338, 186, 351), box("Qu'", 129, 398, 182, 411), box("Túi mẫu", 126, 456, 353, 476),
+            box("Các tài sản còn lại", 72, 524, 406, 545), box("Thu gọn ^", 791, 288, 937, 301),
+            box("469.162đ>", 719, 333, 937, 355), box("T 364.000đ", 731, 359, 889, 372),
+            box("9.099đ ›", 756, 393, 927, 414), box("--", 851, 422, 892, 434), box("2.626đ›", 753, 458, 924, 480),
+            box("--", 851, 488, 892, 498), box("1.199đ >", 763, 524, 924, 545), box("--", 845, 553, 883, 561),
+            box("An tâm Gửi tiết kiệm 9 tháng", 53, 602, 489, 624), box("Lãi suất 8.5%/năm", 56, 626, 394, 647),
+            box("Gửi ngay", 778, 619, 921, 635), box("Tài sản", 347, 139, 457, 154), box("Phải trả", 533, 139, 652, 154),
+            box("Tổng tài sản hôm nay", 302, 178, 694, 199), box("482.086đ®", 280, 212, 722, 249),
+            box("So với 22/12/2026 ~ 364.000đ", 53, 286, 536, 305), box("Qu", 129, 398, 182, 412),
+            box("Túi mẫu", 126, 457, 350, 477), box("Thu gọn ^", 788, 288, 933, 301),
+            box("469.162đ>", 715, 333, 924, 355), box("T 364.000đ", 728, 360, 889, 372),
+            box("9.099đ >", 753, 395, 924, 414), box("2.626đ›", 753, 459, 924, 479),
+            box("Các tài sản còn lại", 72, 524, 403, 545), box("1.199đ>", 760, 524, 921, 545),
+            box("An tâm Gửi tiết kiệm 9 tháng", 53, 604, 485, 623), box("Lãi suất 8.5%/năm", 56, 627, 391, 646),
+            box("Gửi ngay", 778, 619, 919, 635), box("482.086đ ®", 280, 212, 722, 249), box("--", 851, 486, 892, 499),
+            box("1.199đ >", 760, 524, 921, 545), box("--", 845, 553, 883, 562), box("₫14.081.670", 43, 175, 517, 212),
+            box("B Quét mã", 706, 178, 914, 202), box("\"Es Hóa đơn của tôi >", 97, 484, 460, 504),
+            box("Nạp Thẻ &", 539, 590, 694, 609), box("Mới", 895, 549, 949, 561), box("B, Quét mã", 706, 178, 914, 202),
+            box("$ Giao dịch >", 592, 483, 848, 503), box("CCB", 826, 553, 895, 571), box("Mới", 886, 549, 949, 561),
+            box("482.086d ®", 280, 213, 725, 249), box("469.162đ›", 719, 333, 933, 355),
+            box("2.626đ ›", 753, 459, 924, 479), box("--", 851, 488, 892, 500), box("Phải trả", 532, 138, 653, 154),
+            box("Qu'", 129, 398, 186, 412), box("Thu gọn ^", 788, 289, 933, 301),
+            box("Lãi suất 8.5%/năm", 56, 627, 388, 646), box("482.086₫ ®", 280, 212, 722, 249),
+            box("469.162đ >", 715, 333, 924, 355), box("--", 851, 485, 895, 501),
+        ]
+        let debt = ScreenReading.debt(owed: 5_918_330, limit: 20_000_000, toPay: 3_128_632, due: date(12, 1, 2027))
+        let total = ScreenReading.balance(amount: 482_086)
+        let pages: [(ScreenReading, [Int])] = [
+            (debt, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]),
+            (debt, [24, 1, 2, 3, 25, 26, 6, 7, 8, 9, 27, 28, 12, 29, 14, 30, 31, 32, 33, 34, 35, 36, 37, 38]),
+            (debt, [24, 1, 2, 3, 25, 26, 6, 7, 8, 9, 27, 28, 12, 29, 14, 30, 31, 32, 33, 34, 35, 36, 39, 38]),
+            (debt, [40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62]),
+            (debt, [63, 64, 65, 66, 45, 67, 47, 68, 49, 69, 70, 71, 72, 73, 55, 56, 57, 74, 75, 76, 77, 78]),
+            (debt, [63, 64, 65, 79, 45, 67, 47, 68, 49, 69, 70, 71, 72, 73, 55, 56, 57, 74, 75, 76, 77, 78]),
+            (total, [80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99]),
+            (total, [80, 81, 82, 83, 100, 101, 102, 87, 103, 89, 104, 105, 106, 107, 94, 95, 96, 108, 109, 110]),
+            (total, [80, 81, 82, 83, 100, 111, 102, 87, 103, 89, 104, 105, 106, 107, 94, 95, 96, 108, 109, 110]),
+            (total, [112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133]),
+            (total, [112, 134, 135, 136, 137, 138, 118, 139, 140, 141, 142, 143, 144, 126, 145, 146, 147, 148, 149, 150]),
+            (total, [112, 134, 135, 136, 151, 138, 118, 139, 140, 146, 141, 142, 143, 144, 126, 145, 152, 153, 154, 148, 149, 150]),
+            (debt, [40, 41, 155, 43, 156, 45, 46, 47, 48, 49, 50, 51, 157, 53, 54, 55, 56, 57, 158, 59, 159, 61, 62]),
+            (debt, [63, 64, 65, 160, 45, 67, 47, 68, 49, 69, 70, 71, 161, 54, 55, 56, 57, 74, 75, 162, 163, 77, 78]),
+            (total, [112, 113, 114, 115, 164, 117, 118, 119, 120, 121, 122, 165, 124, 125, 126, 166, 167, 129, 130, 131, 132, 133]),
+            (total, [112, 134, 168, 136, 137, 138, 118, 169, 140, 170, 142, 143, 144, 126, 145, 146, 147, 148, 171, 150]),
+            (total, [112, 134, 168, 136, 172, 138, 118, 169, 140, 146, 170, 173, 143, 144, 126, 166, 174, 153, 154, 148, 171, 150]),
+        ]
+        return pages.map { expected, indices in (expected, indices.map { rows[$0] }) }
+    }
+
+    func testVisionPagesAndEverySingleDroppedLine() {
+        for (expected, lines) in visionPages {
+            XCTAssertEqual(ScreenReading.read(lines), expected)
+            for index in lines.indices {
+                var page = lines
+                let removed = page.remove(at: index).text
+                let result = ScreenReading.read(page)
+                switch expected {
+                case .balance:
+                    let required = removed.hasPrefix("Tổng tài sản") || removed.hasPrefix("482.086")
+                    XCTAssertEqual(result, required ? nil : expected)
+                case .debt(let owed, let limit, let bill, let due):
+                    if removed.hasPrefix("Số dư") || removed.hasPrefix("Tổng hạn") || removed.contains("14.081.670") {
+                        XCTAssertNil(result)
+                    } else {
+                        let lostBill = removed.hasPrefix("Hóa đơn cần") || removed.contains("3.128.632")
+                        XCTAssertEqual(result, .debt(owed: owed, limit: limit, toPay: lostBill ? nil : bill,
+                                                     due: removed.contains("Ngày đến hạn") ? nil : due))
+                    }
+                default: XCTFail("Unexpected fixture")
+                }
+            }
+        }
+    }
+
+    func testVisionSlipsAloneAndInPairs() {
+        let pages = visionPages
+        let (expected, lines) = pages[0]
+        let labels = [(1, "Số dư khả dụng", ""), (3, "Tổng hạn mức", "20.000.000"),
+                      (6, "Hóa đơn cần thanh toán", ""), (8, "Ngày đến hạn", "12 tháng 01 2027")]
+        var changes = [(Int, String)]()
+        for (index, label, tail) in labels {
+            let suffix = tail.isEmpty ? "" : " " + tail
+            for space in label.indices where label[space] == " " {
+                var joined = label
+                joined.remove(at: space)
+                changes.append((index, joined + suffix))
+            }
+            let compact = label.filter { $0 != " " }
+            for variant in [compact, String(label.dropLast()), String(label.dropLast()) + "x", label + "x"] {
+                changes.append((index, variant + tail))
+            }
+            for icon in ["C", "•", "(i)", "©", "1", "[?]"] {
+                changes.append((index, icon + " " + label + suffix))
+            }
+        }
+        changes.append((6, "Hóa đơn cầ thanh toán"))
+        for sign in [">", "›", ")", "", "•", "®"] {
+            changes.append((3, "Tổng hạn mức20.000.000" + sign))
+            changes.append((2, "₫14.081.670 " + sign))
+            changes.append((7, "₫3.128.632" + sign))
+        }
+        for (offset, change) in changes.enumerated() {
+            let (index, text) = change
+            var page = lines
+            page[index] = Line(text: text, box: lines[index].box)
+            XCTAssertEqual(ScreenReading.read(page), expected, "Slip \(offset)")
+            for (other, replacement) in changes.prefix(offset) where index != other {
+                var pair = page
+                pair[other] = Line(text: replacement, box: lines[other].box)
+                XCTAssertEqual(ScreenReading.read(pair), expected, "Slip \(offset) with line \(other)")
+            }
+        }
+    }
+
+    func testSeededLabelEditsNeverChangeFigures() {
+        var seed: UInt64 = 0x51_7A_2D
+        func pick(_ count: Int) -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((seed >> 32) % UInt64(count))
+        }
+        let labels = ["Số dư khả dụng", "Tổng hạn mức", "Hóa đơn cần thanh toán", "Ngày đến hạn", "Tổng tài sản hôm nay"]
+        for (expected, lines) in visionPages {
+            for _ in 0..<20 {
+                let page = lines.map { row -> Line in
+                    guard let label = labels.first(where: { row.text.contains($0) }) else { return row }
+                    var characters = Array(label.filter { $0 != " " || pick(2) == 0 })
+                    let letters = characters.indices.filter { characters[$0].isLetter }
+                    characters[letters[pick(letters.count)]] = "x"
+                    return Line(text: row.text.replacingOccurrences(of: label, with: String(characters)), box: row.box)
+                }
+                XCTAssertEqual(ScreenReading.read(page), expected)
+            }
+        }
+    }
+
+    func testSummaryFieldsFailIndependently() {
+        let noBill = ScreenReading.debt(owed: 7_500_000, limit: 20_000_000, toPay: nil, due: date(11, 1, 2027))
+        let noDate = ScreenReading.debt(owed: 7_500_000, limit: 20_000_000, toPay: 1_250_000, due: nil)
+        XCTAssertEqual(ScreenReading.read(Array(summary.prefix(3))), .debt(owed: 7_500_000, limit: 20_000_000, toPay: nil, due: nil))
+        for text in ["8.000.000", "1.25.000", "1,250.000", "7 1.250.000", "₫1.25O.000"] {
+            var bad = summary
+            bad[4] = line(text, 0.37)
+            XCTAssertEqual(ScreenReading.read(bad), noBill)
+        }
+        for text in ["Hóa đơn của tôi", "Hóa đơn đã thanh toán"] {
+            var page = summary
+            page[3] = line(text, 0.32)
+            XCTAssertEqual(ScreenReading.read(page), noBill)
+            XCTAssertFalse(page[3].isDebtLabel)
+        }
+        var bad = summary
+        bad[5] = line("Ngày đến hạn 31 tháng 02 2027", 0.45)
+        XCTAssertEqual(ScreenReading.read(bad), noDate)
+        XCTAssertEqual(ScreenReading.read(summary + [line("12 tháng 01 2027", 0.49)]), noDate)
+        XCTAssertEqual(ScreenReading.read(summary + [line("900.000", 0.41)]), noBill)
+        XCTAssertEqual(ScreenReading.read(summary + [line("Hóa đơn cầ thanh toán", 0.34)]), noBill)
+        XCTAssertEqual(ScreenReading.read(summary + [line("Ngày đế hạn", 0.48)]), noDate)
+    }
+
+    func testLabelBoundariesAndUncertainRequiredAmounts() {
+        for icon in ["1", "(i)", "•", "©", "[?]"] {
+            var page = summary
+            page[2] = line("\(icon)Tổng hạn mứ20.000.000›", 0.23)
+            page[5] = line("\(icon)Ngàyđến hạ11 tháng 01 2027", 0.45)
+            XCTAssertTrue(page[2].isDebtLabel)
+            XCTAssertEqual(ScreenReading.read(page), .debt(owed: 7_500_000, limit: 20_000_000,
+                                                           toPay: 1_250_000, due: date(11, 1, 2027)))
+        }
+        for text in ["Tổng hạn mức₫20.000.000", "Tổng hạn mứcVND20.000.000", "Tổng hạn mức:20.000.000|"] {
+            XCTAssertEqual(ScreenReading.read([summary[0], summary[1], line(text, 0.23)]),
+                           .debt(owed: 7_500_000, limit: 20_000_000, toPay: nil, due: nil))
+        }
+        XCTAssertNil(ScreenReading.read([line("Số dư khả dụng 0", 0.1), line("Tổng hạn mức 0", 0.2)]))
+        XCTAssertTrue(line("© Giao dịchthành côn", 0.1).isReceiptTitle)
+        XCTAssertFalse(line("Giao dịch thành côngxyz", 0.1).isReceiptTitle)
+        for text in ["Số dư hiện tại", "Số dư khả dụngxyz", "Số dư khá dụ"] {
+            var page = summary
+            page[0] = line(text, 0.1)
+            XCTAssertNil(ScreenReading.read(page))
+        }
+        for text in ["₫12.5O0.000", "₫12.500.000 1", "₫12.500.000>>", "₫12.500.000%"] {
+            var page = summary
+            page[1] = line(text, 0.15)
+            XCTAssertNil(ScreenReading.read(page))
+        }
+        XCTAssertNil(ScreenReading.read(summary + [line("Sốdư khả dụn", 0.11)]))
+        XCTAssertNil(ScreenReading.read(summary + [line("Tổng hạn mứ", 0.24)]))
+        XCTAssertNil(ScreenReading.read(summary + [line("1.000", 0.19)]))
+        for (index, text) in [(3, "Tưx"), (5, "Tô")] {
+            var page = receipt
+            page[index] = line(text, page[index].box.minY)
+            XCTAssertNil(ScreenReading.read(page))
+        }
+    }
+
     func testSummaryWithButtonsAndInfoIcon() {
         var lines = [
             pixels("SPAY PAGE", 366, 170, 556, 206),
@@ -267,7 +526,7 @@ final class ScreenReadingTests: XCTestCase {
         ]
         let expected = ScreenReading.debt(owed: 7_500_000, limit: 20_000_000, toPay: 1_250_000, due: date(11, 1, 2027))
         check(lines, expected)
-        requireEach([1, 2, 4, 5, 6, 8], in: lines)
+        requireEach([1, 2, 4], in: lines)
         lines[4] = pixels("Tổng hạn mức", 50, 440, 240, 472)
         lines.append(pixels("20.000.000 >", 255, 440, 482, 472))
         for icon in ["i", "©", "ⓘ", "O", "(i)"] {
@@ -277,7 +536,7 @@ final class ScreenReadingTests: XCTestCase {
         requireEach([4, lines.count - 1], in: lines)
         for prefix in ["Trước", "i O", "123", "Quảng cáo"] {
             lines[8] = pixels("\(prefix) Ngày đến hạn 11 tháng 01 2027", 60, 660, 522, 690)
-            XCTAssertNil(ScreenReading.read(lines))
+            XCTAssertEqual(ScreenReading.read(lines), .debt(owed: 7_500_000, limit: 20_000_000, toPay: 1_250_000, due: nil))
         }
     }
 
@@ -437,9 +696,6 @@ final class ScreenReadingTests: XCTestCase {
 
     func testContradictionsMalformedNumbersAndAmbiguityStopTheWholeReading() {
         for (input, index, text) in [(summary, 1, "đ21.000.000"), (summary, 1, "812.500.000"),
-                                    (summary, 4, "8.000.000"), (summary, 4, "1.25.000"),
-                                    (summary, 4, "1,250.000"), (summary, 4, "7 1.250.000"),
-                                    (summary, 5, "Ngày đến hạn 31 tháng 02 2027"),
                                     (columns, 5, "VND 900,000"), (columns, 1, "VND -894,000"),
                                     (columns, 6, "31 Apr 2026"), (receipt, 1, "0 đ"),
                                     (receipt, 2, "24:30 - 31/02/2026 - Mã giao dịch: #100000000001")] {
@@ -447,9 +703,7 @@ final class ScreenReadingTests: XCTestCase {
             bad[index] = Line(text: text, box: input[index].box)
             XCTAssertNil(ScreenReading.read(bad))
         }
-        XCTAssertNil(ScreenReading.read(summary + [line("12 tháng 01 2027", 0.49)]))
         XCTAssertNil(ScreenReading.read(summary + [line("5", 0.15, 0.07, 0.025)]))
-        XCTAssertNil(ScreenReading.read(summary + [line("900.000", 0.41)]))
         XCTAssertNil(ScreenReading.read(summary + [line("Tổng hạn mức 21.000.000", 0.28)]))
         XCTAssertNil(ScreenReading.read(columns + [line("VND 123,000", 0.28, 0.55)]))
         XCTAssertNil(ScreenReading.read(receipt + [line("8.000 đ", 0.2)]))

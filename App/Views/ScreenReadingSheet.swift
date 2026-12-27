@@ -19,6 +19,10 @@ struct ScreenReadingSheet: View {
             .disabled(covered)
     }
 
+    private var manualDebt: some View {
+        Button { fallback = .credit } label: { Text("Nhập dư nợ").tapArea() }
+    }
+
     @ViewBuilder private var content: some View {
         switch reading {
         case .notices(let items):
@@ -43,11 +47,14 @@ struct ScreenReadingSheet: View {
                             Label("Không đọc được ảnh", systemImage: "text.viewfinder")
                                 .font(AppFont.sectionHeading)
                                 .accessibilityAddTraits(.isHeader)
-                            Text("Không xác định được giao dịch, dư nợ hoặc số dư. Bạn có thể nhập tay.")
+                            let debt = target.capture?.cardIssue == .debt
+                            Text(debt ? "Đây là trang dư nợ nhưng chưa đọc đủ số. Bạn có thể nhập tay."
+                                      : "Không xác định được giao dịch, dư nợ hoặc số dư. Bạn có thể nhập tay.")
                                 .multilineTextAlignment(.center)
                                 .foregroundStyle(LedgerColors.secondaryText)
+                            if debt { manualDebt }
                             Button { fallback = .entry } label: { Text("Nhập giao dịch").tapArea() }
-                            Button { fallback = .credit } label: { Text("Nhập dư nợ").tapArea() }
+                            if !debt { manualDebt }
                             if let capture = target.capture {
                                 if !capture.amounts.isEmpty {
                                     Button { fallback = .balance } label: { Text("Cập nhật số dư").tapArea() }
@@ -449,6 +456,7 @@ private struct DebtConfirmation: View {
     @State private var date = Date()
     @State private var editedDate = false
     @State private var editedLimit = false
+    @State private var editedBill = false
     @State private var loaded = false
     @State private var error: String?
 
@@ -458,7 +466,12 @@ private struct DebtConfirmation: View {
         ScreenCardMemory(hasLimit: limit != nil, defaults: owed != nil && !BackupEnvironment.demo ? .standard : nil)
     }
 
+    private var keepBill: Bool {
+        owed != nil && toPay == nil && !editedBill && selected != nil
+    }
+
     private var schedule: CreditSchedule {
+        if owed != nil, due == nil, !editedDate, let selected { return selected.schedule }
         let day = calendar.component(.day, from: date)
         if let selected, case .monthly(let prior, let close) = selected.schedule {
             if calendar.isDate(calendar.monthlyDate(day: prior, in: date), inSameDayAs: date) {
@@ -479,7 +492,11 @@ private struct DebtConfirmation: View {
                 }
                 Text("Thêm thẻ mới").tag(ScreenCardChoice.new)
             }
-            .onChange(of: selection) { _, _ in fillDefaults() }
+            .onChange(of: selection) { _, _ in
+                if owed != nil, toPay == nil { editedBill = false }
+                if owed != nil, due == nil { editedDate = false }
+                fillDefaults()
+            }
             if let selected {
                 let previous = LedgerFormat.displayAmount(selected.status.owed)
                 Text("Dư nợ hiện tại: \(previous)")
@@ -505,13 +522,25 @@ private struct DebtConfirmation: View {
                     .accessibilityLabel(LedgerFormat.spoken(message))
             }
             Divider()
-            ConfirmationMoney(title: "Cần trả kỳ này", value: $bill, field: .bill, focus: $focus)
+            if owed != nil, toPay == nil {
+                Text("Không đọc được số cần trả trên ảnh.")
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.secondaryText)
+            }
+            ConfirmationMoney(title: "Cần trả kỳ này", value: $bill, field: .bill, focus: $focus) {
+                editedBill = true
+            }
             if bill.isEmpty {
                 Text("Để trống nếu cần trả toàn bộ dư nợ.")
                     .font(AppFont.label)
                     .foregroundStyle(LedgerColors.secondaryText)
             }
             Divider()
+            if owed != nil, due == nil {
+                Text("Không đọc được ngày đến hạn trên ảnh. Hãy kiểm tra ngày bên dưới.")
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.secondaryText)
+            }
             let stacked = size.isAccessibilitySize
             let row = stacked ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
             row {
@@ -531,7 +560,7 @@ private struct DebtConfirmation: View {
             }
             Text("Khi lưu: \(CreditFormat.scheduleSummary(schedule, calendar: calendar))")
                 .font(AppFont.body)
-            if selection.canSave, !bill.isEmpty,
+            if selection.canSave, !keepBill, !bill.isEmpty,
                !Credit.isCurrentDue(date, schedule: schedule, now: Date(), calendar: calendar) {
                 Text("Số cần trả trên ảnh thuộc kỳ khác nên không được lưu.")
                     .font(AppFont.strong)
@@ -546,7 +575,6 @@ private struct DebtConfirmation: View {
             cards = try EntryStore.creditCards(in: context)
             selection = try memory.choice(startingFrom: initialCreditID, among: cards, in: context)
             amount = owed.map { String($0) } ?? ""
-            bill = toPay.map { String($0) } ?? ""
             fillDefaults()
             loaded = true
         } catch {
@@ -559,6 +587,16 @@ private struct DebtConfirmation: View {
         error = nil
         if !editedLimit { ceiling = (limit ?? selected?.limit).map { String($0) } ?? "" }
         if !editedDate { date = due ?? selected?.status.due ?? Date() }
+        if !editedBill {
+            bill = toPay.map { String($0) } ?? ""
+            if keepBill, let selected, selected.billed != nil {
+                switch selected.status.state {
+                case .toPay(let remaining, _): bill = String(remaining)
+                case .settled, .nothingDue: bill = "0"
+                case .notYet, .open: break
+                }
+            }
+        }
     }
 
     private func save() {
@@ -587,7 +625,12 @@ private struct DebtConfirmation: View {
             draft.limit = Int64(ceiling)
             draft.billed = Int64(bill)
             draft.schedule = schedule
-            let id = try CreditStore.save(draft, editing: selection.id, screenDue: date, in: context)
+            if keepBill, let selected, selected.billed != nil, schedule != selected.schedule {
+                error = "Lịch trả đã thay đổi. Hãy nhập lại số cần trả kỳ này hoặc xóa số cũ."
+                return
+            }
+            // The ordinary edit path retains the active bill after payments without resetting its anchor twice.
+            let id = try CreditStore.save(draft, editing: selection.id, screenDue: keepBill ? nil : date, in: context)
             memory.record(id, in: context)
             loaded = false
             dismiss()
