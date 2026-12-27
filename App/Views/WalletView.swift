@@ -550,6 +550,8 @@ struct WalletView: View {
                 action: onOpenReport
             )
             .padding(.top, hasAnyEntered ? 4 : 18)
+
+            AllocationRing(assets: assets)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

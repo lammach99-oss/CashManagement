@@ -104,16 +104,16 @@ checks)
     grep "syncCheck 5000" "$PWD/app-errors.txt" || true
     ;;
 light)
-    for screen in budgets budgetForm netWorth recurring recurringForm waiting categoryRule categoryRules missingNotice move categoryFilter wallet entry walletEmpty manyAssets cardOpen cardOpenGold goldEntry coinEntry goldHistory goldRing list detail review duplicate empty guide migrate report reportQuarter reportYear sheetOff sheetOn quickEntry quickCalc quickReview entrySaved detailManual reportCategory goldTrades goldTradeForm creditDebts creditLent creditForm creditDetail creditPay installment creditEmpty settings backup backupRestore syncOff syncOn syncJoin syncAgain syncFailed syncUpdate syncDamaged syncTakeOver syncProgress lock walletHidden transactionsHidden creditHidden; do capture "$screen" light; done
+    for screen in budgets budgetForm netWorth recurring recurringForm waiting categoryRule categoryRules missingNotice move categoryFilter wallet entry walletEmpty manyAssets cardOpen cardOpenGold goldEntry coinEntry goldHistory goldRing list detail review duplicate empty guide migrate report reportDay reportPast walletRing reportQuarter reportYear sheetOff sheetOn quickEntry quickCalc quickReview entrySaved detailManual reportCategory goldTrades goldTradeForm creditDebts creditLent creditForm creditDetail creditPay installment creditEmpty settings backup backupRestore syncOff syncOn syncJoin syncAgain syncFailed syncUpdate syncDamaged syncTakeOver syncProgress lock walletHidden transactionsHidden creditHidden; do capture "$screen" light; done
     for screen in screenA screenB screenUnknown screenCard screenNotices; do capture "$screen" light; done
     for screen in walletEmpty manyAssets list detail report goldTrades creditDetail; do capture "$screen" light -demoEnd; done
     ;;
 variants)
     xcrun simctl ui "$udid" appearance dark
-    for screen in budgets netWorth waiting missingNotice move wallet entry walletEmpty cardOpen goldEntry goldHistory list detail report sheetOn quickEntry quickCalc reportCategory goldTrades creditDebts creditDetail installment settings syncOn syncJoin lock walletHidden screenA screenNotices; do capture "$screen" dark; done
+    for screen in budgets netWorth waiting missingNotice move wallet entry walletEmpty cardOpen goldEntry goldHistory list detail report reportDay walletRing sheetOn quickEntry quickCalc reportCategory goldTrades creditDebts creditDetail installment settings syncOn syncJoin lock walletHidden screenA screenNotices; do capture "$screen" dark; done
     xcrun simctl ui "$udid" appearance light
     xcrun simctl ui "$udid" content_size accessibility-large
-    for screen in budgets netWorth waiting recurringForm missingNotice move wallet entry cardOpen goldHistory list detail report quickEntry quickCalc goldTradeForm creditDebts creditForm screenA screenNotices installment settings backup syncOn syncJoin; do capture "$screen" light-accessibility-large; done
+    for screen in budgets netWorth waiting recurringForm missingNotice move wallet entry cardOpen goldHistory list detail report reportDay walletRing quickEntry quickCalc goldTradeForm creditDebts creditForm screenA screenNotices installment settings backup syncOn syncJoin; do capture "$screen" light-accessibility-large; done
     ;;
 ipad)
     prefix="ipad-"

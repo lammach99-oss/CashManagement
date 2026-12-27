@@ -9,8 +9,10 @@ struct ReportChartCard: View {
     let buckets: [ReportBucket]
     let period: ReportPeriod
     let calendar: Calendar
+    let today: Int?
     let chartKey: String
 
+    @ScaledMetric(relativeTo: .caption2) private var columnWidth: CGFloat = 38
     @State private var selectedLabel: String?
 
     private struct ChartBar: Identifiable {
@@ -32,15 +34,7 @@ struct ReportChartCard: View {
     }
 
     private var barWidth: MarkDimension {
-        switch period {
-        case .month: return .ratio(0.62)
-        case .quarter: return .fixed(32)
-        case .year: return .ratio(0.55)
-        }
-    }
-
-    private var barCornerRadius: CGFloat {
-        period == .month ? 2 : 3
+        period == .quarter ? .fixed(32) : .ratio(0.55)
     }
 
     private var maxOutgoing: Int64 {
@@ -52,27 +46,8 @@ struct ReportChartCard: View {
     }
 
     private var xAxisLabels: [String] {
-        guard !bars.isEmpty else { return [] }
-        switch period {
-        case .month:
-            let last = bars.count - 1
-            let candidates = dynamicTypeSize.isAccessibilitySize
-                ? [0, 14, last]
-                : [0, 7, 14, 21, last]
-            var labels: [String] = []
-            for idx in candidates where bars.indices.contains(idx) {
-                let label = bars[idx].label
-                if !labels.contains(label) {
-                    labels.append(label)
-                }
-            }
-            return labels
-        case .quarter:
-            return allLabels
-        case .year:
-            guard dynamicTypeSize.isAccessibilitySize else { return allLabels }
-            return [0, 3, 6, 9].filter(bars.indices.contains).map { bars[$0].label }
-        }
+        guard period == .year, dynamicTypeSize.isAccessibilitySize else { return allLabels }
+        return [0, 3, 6, 9].filter(bars.indices.contains).map { bars[$0].label }
     }
 
     private var selectedBar: ChartBar? {
@@ -84,69 +59,11 @@ struct ReportChartCard: View {
         VStack(alignment: .leading, spacing: 6) {
             selectionReadout
 
-            Chart {
-                ForEach(bars) { bar in
-                    BarMark(
-                        x: .value("Kỳ", bar.label),
-                        y: .value("Tiền ra", Double(bar.bucket.outgoing)),
-                        width: barWidth
-                    )
-                    .foregroundStyle(LedgerColors.moneyOut)
-                    .opacity(selectedBar == nil || selectedBar?.id == bar.id ? 1 : 0.35)
-                    .clipShape(
-                        UnevenRoundedRectangle(
-                            topLeadingRadius: barCornerRadius,
-                            bottomLeadingRadius: 0,
-                            bottomTrailingRadius: 0,
-                            topTrailingRadius: barCornerRadius,
-                            style: .continuous
-                        )
-                    )
-                }
-
-                RuleMark(y: .value("Mốc", 0.0))
-                    .foregroundStyle(LedgerColors.accent)
-                    .lineStyle(StrokeStyle(lineWidth: 1.5))
-
-                if let selectedBar {
-                    RuleMark(x: .value("Kỳ", selectedBar.label))
-                        .foregroundStyle(LedgerColors.accent.opacity(0.25))
-                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                }
-            }
-            .chartLegend(.hidden)
-            .chartXScale(domain: allLabels)
-            .chartYScale(domain: 0...yUpperBound)
-            .chartYAxis(.hidden)
-            .chartXSelection(value: $selectedLabel)
-            .chartXAxis {
-                // A text axis labels every category whatever values it is given, so leave some out here.
-                AxisMarks { value in
-                    if let label = value.as(String.self), xAxisLabels.contains(label) {
-                        AxisValueLabel {
-                            Text(verbatim: label)
-                                .font(AppFont.axis)
-                                .foregroundStyle(LedgerColors.secondaryText)
-                                .monospacedDigit()
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                    }
-                }
-            }
-            .frame(height: dynamicTypeSize.isAccessibilitySize ? 180 : 150)
-            .transaction { $0.animation = nil }
-            .id(chartKey)
-            .transition(.opacity)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: chartKey)
-            .accessibilityRepresentation {
-                VStack {
-                    ForEach(buckets, id: \.start) { bucket in
-                        Text(verbatim: chartAccessibilityLabel(for: bucket))
-                    }
-                }
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("Tiền ra")
+            if period == .month {
+                monthStrip
+                    .id(chartKey)
+            } else {
+                periodChart
             }
         }
         .onChange(of: chartKey) { _, _ in
@@ -154,6 +71,151 @@ struct ReportChartCard: View {
         }
         .sensoryFeedback(.selection, trigger: selectedBar?.id) { _, newValue in
             newValue != nil
+        }
+    }
+
+    private var monthStrip: some View {
+        let strip = MonthStrip(outgoing: buckets.map(\.outgoing), today: today)
+        let peak = CGFloat(max(1, maxOutgoing))
+        let hidden = LedgerFormat.hidesAmounts
+        return ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(alignment: .bottom, spacing: 0) {
+                    ForEach(bars.prefix(strip.count)) { bar in
+                        dayColumn(bar, peak: peak, hidden: hidden)
+                            .id(bar.label)
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
+            .contentMargins(.horizontal, 20, for: .scrollContent)
+            .padding(.horizontal, -20)
+            .onAppear {
+                var transaction = Transaction(animation: nil)
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    proxy.scrollTo(String(strip.openingDay), anchor: .trailing)
+                    #if DEBUG
+                    if DemoScreen.variant == .reportDay, let today,
+                       buckets.indices.contains(today - 1), buckets[today - 1].outgoing > 0 {
+                        selectedLabel = String(today)
+                    }
+                    #endif
+                }
+            }
+        }
+    }
+
+    private func dayColumn(_ bar: ChartBar, peak: CGFloat, hidden: Bool) -> some View {
+        let amount = bar.bucket.outgoing
+        let weekday = calendar.component(.weekday, from: bar.bucket.start)
+        let selected = selectedLabel == bar.label
+        return Button {
+            selectedLabel = selected ? nil : bar.label
+        } label: {
+            VStack(spacing: 0) {
+                VStack(spacing: 4) {
+                    if !hidden {
+                        Text(verbatim: amount > 0 ? MonthStrip.shortAmount(amount) : " ")
+                            .font(AppFont.axis.weight(.medium))
+                            .foregroundStyle(LedgerColors.action)
+                            .fixedSize()
+                            .padding(.horizontal, 1)
+                    }
+                    UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4)
+                        .fill(LedgerColors.moneyOut)
+                        .frame(width: 24, height: 118 * CGFloat(amount) / peak)
+                        .opacity(selectedLabel == nil || selected ? 1 : 0.35)
+                }
+                .padding(.top, 118 * (1 - CGFloat(amount) / peak))
+                .frame(minWidth: columnWidth)
+                .padding(.bottom, 1.5)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(LedgerColors.accent).frame(height: 1.5)
+                }
+
+                Text(verbatim: bar.label)
+                    .foregroundStyle(amount > 0 ? LedgerColors.action : LedgerColors.secondaryText)
+                    .padding(.top, 5)
+                Text(verbatim: weekday == 1 ? "CN" : "T\(weekday)")
+                    .foregroundStyle(LedgerColors.secondaryText)
+                    .padding(.top, 2)
+            }
+            .font(AppFont.axis)
+            .monospacedDigit()
+            .lineLimit(1)
+            .fixedSize()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(chartAccessibilityLabel(for: bar.bucket))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var periodChart: some View {
+        Chart {
+            ForEach(bars) { bar in
+                BarMark(
+                    x: .value("Kỳ", bar.label),
+                    y: .value("Tiền ra", Double(bar.bucket.outgoing)),
+                    width: barWidth
+                )
+                .foregroundStyle(LedgerColors.moneyOut)
+                .opacity(selectedBar == nil || selectedBar?.id == bar.id ? 1 : 0.35)
+                .clipShape(
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: 3,
+                        bottomLeadingRadius: 0,
+                        bottomTrailingRadius: 0,
+                        topTrailingRadius: 3,
+                        style: .continuous
+                    )
+                )
+            }
+
+            RuleMark(y: .value("Mốc", 0.0))
+                .foregroundStyle(LedgerColors.accent)
+                .lineStyle(StrokeStyle(lineWidth: 1.5))
+
+            if let selectedBar {
+                RuleMark(x: .value("Kỳ", selectedBar.label))
+                    .foregroundStyle(LedgerColors.accent.opacity(0.25))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            }
+        }
+        .chartLegend(.hidden)
+        .chartXScale(domain: allLabels)
+        .chartYScale(domain: 0...yUpperBound)
+        .chartYAxis(.hidden)
+        .chartXSelection(value: $selectedLabel)
+        .chartXAxis {
+            // A text axis labels every category whatever values it is given, so leave some out here.
+            AxisMarks { value in
+                if let label = value.as(String.self), xAxisLabels.contains(label) {
+                    AxisValueLabel {
+                        Text(verbatim: label)
+                            .font(AppFont.axis)
+                            .foregroundStyle(LedgerColors.secondaryText)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+            }
+        }
+        .frame(height: dynamicTypeSize.isAccessibilitySize ? 180 : 150)
+        .transaction { $0.animation = nil }
+        .id(chartKey)
+        .transition(.opacity)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: chartKey)
+        .accessibilityRepresentation {
+            VStack {
+                ForEach(buckets, id: \.start) { bucket in
+                    Text(verbatim: chartAccessibilityLabel(for: bucket))
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Tiền ra")
         }
     }
 

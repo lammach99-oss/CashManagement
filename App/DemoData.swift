@@ -14,6 +14,7 @@ enum DemoScreen: String {
     case wallet, entry, walletEmpty, manyAssets, migrate, cardOpen, cardOpenGold
     case goldEntry, coinEntry, goldHistory, goldRing
     case goldTrades, goldTradeForm
+    case reportDay, reportPast, walletRing
     case report, reportQuarter, reportYear, sheetOff, sheetOn
     case creditDebts, creditLent, creditForm, creditDetail, creditPay, installment, creditEmpty
     case settings, backup, backupRestore, lock, walletHidden, transactionsHidden, creditHidden
@@ -27,7 +28,16 @@ enum DemoScreen: String {
         }
     }
 
+    // Reuse the base screen's tab routing and setup for screenshot variants.
     static var current: DemoScreen? {
+        switch variant {
+        case .reportDay, .reportPast: return .report
+        case .walletRing: return .wallet
+        default: return variant
+        }
+    }
+
+    static var variant: DemoScreen? {
         let arguments = ProcessInfo.processInfo.arguments
         guard let index = arguments.firstIndex(of: "-demoScreen"),
               arguments.indices.contains(index + 1) else { return nil }
@@ -229,6 +239,29 @@ enum DemoScreen: String {
             context.insert(record)
             try AfterSave.saveOnly(context)
             try NoticeStore.process(record, in: context)
+        }
+
+        if Self.variant == .reportDay || Self.variant == .reportPast {
+            let current = Ledger.month(of: today, calendar: calendar)
+            let previous = Report.shift(current, by: -1, period: .month, calendar: calendar)
+            let day = calendar.component(.day, from: today)
+            let costs = [85_400, 240_000, 0, 125_000, 510_000, 0, 375_000, 92_000, 680_000]
+            for month in [previous, current] {
+                guard let offset = calendar.dateComponents([.day], from: month, to: today).day else {
+                    throw NoticeError.rawSave
+                }
+                try add(offset, 7, 30, "+ VND 15000000", "15000000", "Lương tháng")
+                let last = month == current ? max(day, 10) : offset - day + 1
+                let largePurchase = month == current && day == last - 3 ? last - 2 : last - 3
+                for number in 1...last {
+                    var cost = costs[(number - 1) % costs.count]
+                    if number == largePurchase { cost = 1_250_000 }
+                    if number == last || (month == current && number == day) { cost = 331_000 }
+                    guard cost > 0 else { continue }
+                    try add(offset - number + 1, 10, 0, "- VND \(cost)", "9000000", "Chi sinh hoạt ngày \(number)")
+                }
+            }
+            return container
         }
 
         if [DemoScreen.report, .reportQuarter, .reportYear, .sheetOff, .sheetOn].contains(self) {

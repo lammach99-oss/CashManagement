@@ -121,6 +121,7 @@ struct ReportView: View {
                                     buckets: report.chartBuckets,
                                     period: period,
                                     calendar: calendar,
+                                    today: isCurrentMonth ? calendar.component(.day, from: referenceNow) : nil,
                                     chartKey: "\(period.rawValue)-\(effectiveStart.timeIntervalSinceReferenceDate)"
                                 )
 
@@ -625,6 +626,11 @@ struct ReportView: View {
         switch screen {
         case .report:
             period = .month
+            if DemoScreen.variant == .reportPast {
+                let calendar = LedgerFormat.calendar
+                let start = Report.start(of: .month, containing: referenceNow, calendar: calendar)
+                periodStart = Report.shift(start, by: -1, period: .month, calendar: calendar)
+            }
         case .reportQuarter:
             period = .quarter
         case .reportYear:
