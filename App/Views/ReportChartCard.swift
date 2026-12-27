@@ -4,6 +4,7 @@ import SwiftUI
 
 struct ReportChartCard: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.horizontalSizeClass) private var widthClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let buckets: [ReportBucket]
@@ -78,6 +79,8 @@ struct ReportChartCard: View {
         let strip = MonthStrip(outgoing: buckets.map(\.outgoing), today: today)
         let peak = CGFloat(max(1, maxOutgoing))
         let hidden = LedgerFormat.hidesAmounts
+        // Only a full-width page lets the strip run to the edge of the screen.
+        let bleed: CGFloat = widthClass == .compact ? 20 : 0
         return ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 HStack(alignment: .bottom, spacing: 0) {
@@ -88,8 +91,8 @@ struct ReportChartCard: View {
                 }
             }
             .scrollIndicators(.hidden)
-            .contentMargins(.horizontal, 20, for: .scrollContent)
-            .padding(.horizontal, -20)
+            .contentMargins(.horizontal, bleed, for: .scrollContent)
+            .padding(.horizontal, -bleed)
             .onAppear {
                 var transaction = Transaction(animation: nil)
                 transaction.disablesAnimations = true
@@ -241,8 +244,9 @@ struct ReportChartCard: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel(LedgerFormat.spoken("\(title), tiền ra \(amountText)"))
         } else {
-            Color.clear
-                .frame(height: 20)
+            Text(verbatim: " ")
+                .font(AppFont.label)
+                .frame(minHeight: 20)
                 .accessibilityHidden(true)
         }
     }

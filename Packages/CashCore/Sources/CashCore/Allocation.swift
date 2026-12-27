@@ -67,9 +67,10 @@ public struct Allocation<Asset: AllocationAsset> {
     /// Coordinates relative to the center, with positive y pointing down.
     public func hit(x: Double, y: Double) -> ID? {
         let outer = Self.diameter / 2
-        guard (outer - Self.lineWidth...outer).contains(hypot(x, y)) else { return nil }
+        // The line is thin for a finger, so the tap band reaches 10 points further in.
+        guard (outer - Self.lineWidth - 10...outer).contains(hypot(x, y)) else { return nil }
         let turns = atan2(x, -y) / (2 * Double.pi)
         let angle = turns < 0 ? turns + 1 : turns
-        return slices.first { angle >= $0.start && angle < $0.end }?.id
+        return slices.first { angle >= $0.start && angle < $0.start + $0.fraction }?.id
     }
 }

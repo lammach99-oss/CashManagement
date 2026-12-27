@@ -85,9 +85,10 @@ final class AllocationTests: XCTestCase {
         XCTAssertEqual(ring.hit(x: -58, y: 0), .card(2))
         XCTAssertEqual(ring.hit(x: 0, y: 58), .card(2))
         XCTAssertNil(ring.hit(x: 0, y: 0))
-        XCTAssertNil(ring.hit(x: 0, y: 49))
+        XCTAssertNil(ring.hit(x: 0, y: 39))
+        XCTAssertEqual(ring.hit(x: 0, y: 41), .card(2))
         XCTAssertNil(ring.hit(x: 0, y: 67))
-        XCTAssertNil(ring.hit(x: -0.1, y: -58))
+        XCTAssertEqual(ring.hit(x: -0.1, y: -58), .card(2))
         XCTAssertEqual(Allocation([a]).hit(x: -0.1, y: -58), .card(1))
     }
 }

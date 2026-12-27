@@ -6,6 +6,7 @@ extension AssetSnapshot: AllocationAsset {}
 struct AllocationRing: View {
     private typealias Ring = Allocation<AssetSnapshot>
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selected: Ring.ID?
 
@@ -28,7 +29,7 @@ struct AllocationRing: View {
                     .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : 320)
                 }
                 .frame(maxWidth: .infinity, alignment: typeSize.isAccessibilitySize ? .center : .leading)
-                .padding(.top, 16)
+                .padding(.top, 20)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Tỷ trọng tài sản")
                 #if DEBUG
@@ -54,7 +55,7 @@ struct AllocationRing: View {
                     .stroke(color(slice), lineWidth: Ring.lineWidth)
                     .padding(Ring.lineWidth / 2)
                     .rotationEffect(.degrees(-90))
-                    .opacity(ring.selected == nil || ring.selected == slice.id ? 1 : 0.35)
+                    .opacity(ring.selected == nil || ring.selected == slice.id ? 1 : (colorScheme == .dark ? 0.55 : 0.35))
             }
             VStack(spacing: 2) {
                 Text(verbatim: center.percentText)
@@ -93,15 +94,20 @@ struct AllocationRing: View {
                     .fill(color(slice))
                     .frame(width: 10, height: 10)
                 Text(verbatim: name)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(verbatim: slice.percentText)
                     .monospacedDigit()
+                    .lineLimit(1)
                     .fixedSize()
             }
             .font(AppFont.table)
             .foregroundStyle(LedgerColors.action)
-            .lineLimit(1)
-            .frame(minHeight: typeSize.isAccessibilitySize ? 44 : 32)
+            .padding(.vertical, typeSize.isAccessibilitySize ? 6 : 0)
+            // Few rows share the height of the ring; many stay compact.
+            .frame(minHeight: typeSize.isAccessibilitySize ? 44 : max(36, CGFloat(Ring.diameter) / CGFloat(ring.slices.count)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
