@@ -260,7 +260,7 @@ struct RootTabView: View {
         guard let screen = DemoScreen.current else { return .wallet }
         switch screen {
         case .wallet, .entry, .walletEmpty, .manyAssets,
-             .cardOpen, .cardOpenGold,
+             .cardOpen, .cardOpenGold, .balancePage, .balancePick, .balanceCard,
              .goldEntry, .coinEntry, .goldHistory, .goldRing,
              .goldTrades, .goldTradeForm, .netWorth,
              .settings, .backup, .backupRestore, .lock, .walletHidden:

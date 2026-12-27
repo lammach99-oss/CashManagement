@@ -53,6 +53,19 @@ final class ScreenReadingTests: XCTestCase {
         }
     }
 
+    func testWrappedSharedFundTitle() {
+        let page = noticeHeader + [
+            line("Thanh toán • 1 phút trước", 0.20), line("Mây đã thanh toán dịch vụ", 0.25),
+            line("bằng tiền Quỹ", 0.30), line("Giao dịch thanh toán 38.000 ₫", 0.35),
+            line("bằng quỹ Dã ngoại thành công.", 0.40)
+        ]
+        XCTAssertEqual(ScreenReading.read(page, capturedAt: date(3, 2, 2027, 12)), .notices([
+            .init(title: "Mây đã thanh toán dịch vụ bằng tiền Quỹ",
+                  body: "Giao dịch thanh toán 38.000 ₫ bằng quỹ Dã ngoại thành công.",
+                  date: date(3, 2, 2027, 11, 59))
+        ]))
+    }
+
     func testNoticePageRejectsInvalidTimesAndPartialItems() {
         let taken = date(26, 12, 2026, 10, 30)
         func read(_ time: String, body: String = "Mẫu.") -> ScreenReading? {
@@ -123,6 +136,66 @@ final class ScreenReadingTests: XCTestCase {
         XCTAssertTrue(earlier.moMoMatches(in: [row(1, 0)]).existing.isEmpty)
         XCTAssertEqual(earlier.moMoMatches(in: [row(1, 0)], slack: [1: 3600]).possible, [1])
         XCTAssertTrue(Ledger(rows: [row(6, 700)]).moMoMatches(in: [row(1, 0)], slack: [1: 3600]).existing.isEmpty)
+    }
+
+    func testBalanceUsesOnlyTheVisibleTotal() {
+        let header = [line("Trung Tâm Tài Chính", 0.06), line("Tài sản", 0.12),
+                      line("Phải trả", 0.12, 0.55), line("Tổng tài sản hôm nay", 0.2)]
+        let below = [line("So với 14/08/2026", 0.31), line("215.000đ", 0.36),
+                     line("Quỹ nhỏ", 0.5), line("150.000đ", 0.5, 0.6),
+                     line("Quỹ lớn", 0.6), line("310.000đ", 0.6, 0.6), line("Các tài sản còn lại", 0.7)]
+        for value in ["728.432đ", "728.432đ Q", "728.432₫◉", "728.432 VND >"] {
+            check(header + [line(value, 0.25)] + below, .balance(amount: 728_432))
+        }
+        check(header + [line("728.432đ", 0.25), line("O", 0.25, 0.52)] + below, .balance(amount: 728_432))
+        check(header + [line("0đ", 0.25), line("◉", 0.29)] + below, .balance(amount: 0))
+        for value in ["******", "******đ", "728.43đ", "728.432đ 1", ""] {
+            let page = header + [line(value, 0.25)] + below
+            XCTAssertNil(ScreenReading.read(page))
+            XCTAssertTrue(ScreenReading.amounts(page).isEmpty)
+        }
+        XCTAssertNil(ScreenReading.read(header + [line("Tổng phải trả", 0.15), line("728.432đ", 0.25)]))
+        XCTAssertNil(ScreenReading.read(header + [line("Tổng phải trả hôm nay", 0.22), line("728.432đ", 0.26)]))
+    }
+
+    func testAmountChoicesUsePositionAndDeduplicateLabelAndValue() {
+        let page = [
+            line("Tiền ví", 0.1), line("Tiết kiệm", 0.1, 0.58),
+            line("32.000", 0.15), line("VND 32,000", 0.15, 0.6),
+            line("Nhóm", 0.24, 0.02, 0.14), line("Số dư", 0.24, 0.2, 0.2),
+            line("140.500 ₫", 0.241, 0.6), line("Số dư: 140.500đ", 0.31),
+            line("Còn lại: 0 VND", 0.39), line("0", 0.50), line("₫", 0.50, 0.46, 0.04),
+            line("9,876,543", 0.64), line("Quỹ 2: 200đ", 0.75)
+        ]
+        let expected: [ScreenReading.Amount] = [
+            .init(label: "Tiền ví", value: 32_000), .init(label: "Tiết kiệm", value: 32_000),
+            .init(label: "Số dư", value: 140_500), .init(label: "Còn lại", value: 0),
+            .init(label: nil, value: 0), .init(label: nil, value: 9_876_543), .init(label: "Quỹ 2", value: 200)
+        ]
+        XCTAssertEqual(ScreenReading.amounts(page.shuffled()), expected)
+        let many = (1...14).map { line("\($0)đ", CGFloat($0) / 16) }
+        XCTAssertEqual(ScreenReading.amounts(many.shuffled()).map(\.value), (1...12).map { Int64($0) })
+    }
+
+    func testAmountLabelsSurviveSplitCurrencyAndStaggeredColumns() {
+        let page = [line("Ví phụ", 0.1), line("Khác", 0.135, 0.6),
+                    line("25.000đ", 0.17), line("Tiền gửi", 0.3, 0.05, 0.25),
+                    line("VND", 0.3, 0.5, 0.08), line("42000", 0.3, 0.6)]
+        XCTAssertEqual(ScreenReading.amounts(page.shuffled()), [
+            .init(label: "Ví phụ", value: 25_000), .init(label: "Tiền gửi", value: 42_000)
+        ])
+    }
+
+    func testAmountChoicesRejectNonMoneyAndMalformedNumbers() {
+        for text in ["0", "2027", "Số dư 12345", "10/02/2027", "23:40", "31.12.2026", "1.234%",
+                     "12,345 %", "**** 1234", "0000 0000 0000 0000", "Số thẻ: 123.456.789",
+                     "0000.000.000", "+84 100.000.000", "Điện thoại 123.456.789", "******",
+                     "50.00đ", "1.000,000", "10 200.000đ", "Số dư 10 200.000đ", "-10.000đ", "9999999999999đ"] {
+            XCTAssertTrue(ScreenReading.amounts([line(text, 0.3)]).isEmpty, text)
+        }
+        XCTAssertTrue(ScreenReading.amounts([line("1.234", 0.3), line("%", 0.3, 0.46)]).isEmpty)
+        XCTAssertTrue(ScreenReading.amounts([line("+84", 0.3), line("100.000.000", 0.3, 0.46)]).isEmpty)
+        XCTAssertTrue(ScreenReading.amounts([line("10", 0.3), line("200.000đ", 0.3, 0.46)]).isEmpty)
     }
 
     private var summary: [Line] {

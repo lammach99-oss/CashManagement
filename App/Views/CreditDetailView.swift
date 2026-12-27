@@ -16,7 +16,6 @@ struct CreditDetailView: View {
     @State private var entries: [NoticeSnapshot] = []
     @State private var showSchedule = false
     @State private var payPresentation: CreditPayPresentation?
-    @State private var updatingFromScreenshot = false
     @State private var showingEditForm = false
     @State private var showingEditInstallment = false
     @State private var confirmingDelete = false
@@ -71,9 +70,6 @@ struct CreditDetailView: View {
                 credit: presentation.credit,
                 explicitTransfer: presentation.transfer
             )
-        }
-        .sheet(isPresented: $updatingFromScreenshot) {
-            CardScreenshotSheet(creditID: creditID)
         }
         .sheet(isPresented: $showingEditForm) {
             CreditFormSheet(
@@ -208,38 +204,14 @@ struct CreditDetailView: View {
                 .listRowBackground(LedgerColors.canvas)
 
             if credit.kind == .card {
-                actionRow("Cập nhật từ ảnh chụp", symbol: "photo") {
-                    updatingFromScreenshot = true
-                }
+                CardScreenshotButton(card: .credit(creditID))
             }
             if canMarkSettled {
-                actionRow(CreditFormat.settleButtonTitle(for: credit.kind), symbol: "checkmark.circle") {
+                CardActionRow(title: CreditFormat.settleButtonTitle(for: credit.kind), symbol: "checkmark.circle") {
                     markSettled()
                 }
             }
         }
-    }
-
-    private func actionRow(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: symbol)
-                    .symbolVariant(.none)
-                    .font(AppFont.body)
-                    .accessibilityHidden(true)
-                Text(title)
-                    .font(AppFont.rowTitle)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(.primary)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
-        .listRowSeparatorTint(LedgerColors.separator)
-        .listRowBackground(LedgerColors.canvas)
     }
 
     @ViewBuilder
@@ -781,5 +753,33 @@ struct InstallmentPeriodRow: View {
                 .font(AppFont.tableStrong)
                 .foregroundStyle(showPaid ? LedgerColors.secondaryText : .primary)
         }
+    }
+}
+
+struct CardActionRow: View {
+    let title: String
+    let symbol: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol)
+                    .symbolVariant(.none)
+                    .font(AppFont.body)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(AppFont.rowTitle)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(.primary)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+        .listRowSeparatorTint(LedgerColors.separator)
+        .listRowBackground(LedgerColors.canvas)
     }
 }

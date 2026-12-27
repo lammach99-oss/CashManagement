@@ -28,18 +28,23 @@ struct ScreenReadingIntent: AppIntent {
 }
 
 enum ScreenCaptureError: LocalizedError, Sendable {
-    case pending, choose, noAccess, noRecent, unavailable, receipt, notices, unreadable
+    case pending, choose, noAccess, noRecent, unavailable, receipt, notices, debt, balance, unreadable
 
-    var errorDescription: String? {
+    var errorDescription: String? { message(wallet: false) }
+
+    func message(wallet: Bool) -> String {
+        let kind = wallet ? "số dư" : "dư nợ"
         switch self {
-        case .choose: return "Hãy chọn ảnh dư nợ."
+        case .choose: return "Hãy chọn ảnh \(kind)."
         case .pending: return "Hãy kiểm tra ảnh trước rồi thử lại."
-        case .noAccess: return "Không có quyền đọc ảnh mới nhất. Hãy chọn ảnh dư nợ."
-        case .noRecent: return "Không tìm thấy ảnh chụp trong 15 phút qua. Hãy chọn ảnh dư nợ."
+        case .noAccess: return "Không có quyền đọc ảnh mới nhất. Hãy chọn ảnh \(kind)."
+        case .noRecent: return "Không tìm thấy ảnh chụp trong 15 phút qua. Hãy chọn ảnh \(kind)."
         case .unavailable: return "Không mở được ảnh. Hãy chọn ảnh khác."
-        case .receipt: return "Đây là biên lai. Thẻ chưa thay đổi. Hãy chọn ảnh dư nợ."
-        case .notices: return "Đây là danh sách thông báo. Thẻ chưa thay đổi. Hãy chọn ảnh dư nợ."
-        case .unreadable: return "Không đọc được dư nợ. Thẻ chưa thay đổi. Hãy chọn ảnh khác."
+        case .receipt: return "Đây là biên lai nên thẻ chưa thay đổi."
+        case .notices: return "Đây là danh sách thông báo nên thẻ chưa thay đổi."
+        case .debt: return "Đây là ảnh dư nợ nên thẻ chưa thay đổi."
+        case .balance: return "Đây là ảnh số dư nên thẻ chưa thay đổi."
+        case .unreadable: return "Không đọc được \(kind). Thẻ chưa thay đổi. Hãy chọn ảnh khác."
         }
     }
 }
@@ -48,6 +53,8 @@ struct ScreenCapture: Sendable {
     let reading: ScreenReading?
     var cardIssue: ScreenCaptureError?
     var capturedAt: Date?
+    var amounts: [ScreenReading.Amount] = []
+    var recognizedLines: [String] = []
 
     @MainActor static func requireAvailable() throws {
         if try BackupStore.shared.captureBlocked {
@@ -154,14 +161,6 @@ struct ScreenCapture: Sendable {
                     return ScreenReading.Line(text: text, box: CGRect(x: box.minX, y: 1 - box.maxY,
                                                                        width: box.width, height: box.height))
                 }
-                #if DEBUG
-                if DemoScreen.current == .screenCheck {
-                    for line in lines {
-                        let box = [line.box.minX, line.box.minY, line.box.maxX, line.box.maxY].map { Int($0 * 1000) }
-                        FileHandle.standardError.write(Data("screen \(box) \(line.text)\n".utf8))
-                    }
-                }
-                #endif
                 let titles = lines.filter { $0.box.midY < 0.3 }.map {
                     $0.text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
                         .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -172,6 +171,18 @@ struct ScreenCapture: Sendable {
                     result.cardIssue = .notices
                 } else if titles.contains(where: { $0.hasPrefix("giao dich thanh cong") }) {
                     result.cardIssue = .receipt
+                }
+                if reading == nil {
+                    result.recognizedLines = lines.sorted { $0.box.midY < $1.box.midY }.map(\.text)
+                    // A partial debt page must not offer a credit limit as a wallet balance.
+                    if result.cardIssue == nil, lines.contains(where: { line in
+                        let key = line.text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+                        return key.contains("tong phai tra") || key.contains("hoa don can thanh toan") ||
+                            key.contains("han muc kha dung")
+                    }) {
+                        result.cardIssue = .debt
+                    }
+                    if result.cardIssue == nil { result.amounts = ScreenReading.amounts(lines) }
                 }
                 return result
             } catch {

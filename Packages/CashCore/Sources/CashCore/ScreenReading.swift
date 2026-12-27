@@ -7,6 +7,63 @@ public enum ScreenReading: Equatable, Sendable {
     case debt(owed: Int64, limit: Int64?, toPay: Int64?, due: Date?)
     case payment(amount: Int64, date: Date, reference: String, receiver: String, bank: String?)
     case notices([Notice])
+    case balance(amount: Int64)
+
+    public struct Amount: Equatable, Sendable {
+        public let label: String?
+        public let value: Int64
+
+        public init(label: String?, value: Int64) {
+            self.label = label
+            self.value = value
+        }
+    }
+
+    public static func amounts(_ lines: [Line]) -> [Amount] {
+        let valid = lines.filter { !$0.box.isEmpty && !$0.text.screenKey.isEmpty }
+        // If this total is hidden or unreadable, never offer the comparison or individual funds in its place.
+        guard !valid.contains(where: {
+            $0.tail(after: "tong tai san hom nay") != nil || $0.tail(after: "tong phai tra") != nil
+        }) else { return [] }
+        var result = [Amount]()
+        let rows = Reader.rows(valid)
+        for (rowIndex, row) in rows.enumerated() {
+            for (index, line) in row.enumerated() {
+                var text = line.text
+                var left = row[..<index]
+                if let right = row.dropFirst(index + 1).first, right.box.minX - line.box.maxX < 0.05 {
+                    if right.text.screenKey.hasPrefix("%") { continue }
+                    if right.text.isCurrency { text += " " + right.text }
+                }
+                if let prefix = left.last, prefix.text.isCurrency, line.box.minX - prefix.box.maxX < 0.05 {
+                    text = prefix.text + " " + text
+                    left = left.dropLast()
+                }
+                if let fragment = left.last, line.box.minX - fragment.box.maxX < 0.05,
+                   fragment.text.matches(#"^\s*(?:[+−-]?[0-9]+|[−-]|[*•]+)\s*$"#) { continue }
+                guard let candidate = text.amountCandidate else { continue }
+                var label = candidate.label ?? left.last?.text.amountLabel
+                if label == nil {
+                    // An intervening row in a different column does not separate a label from its amount.
+                    for above in rows[..<rowIndex].reversed() {
+                        let column = above.filter { $0.box.maxX > line.box.minX && $0.box.minX < line.box.maxX }
+                        guard let prior = column.min(by: {
+                            abs($0.box.midX - line.box.midX) < abs($1.box.midX - line.box.midX)
+                        }) else { continue }
+                        if line.box.minY - prior.box.maxY <= min(0.06, 2 * max(line.box.height, prior.box.height)) {
+                            label = prior.text.amountLabel
+                        }
+                        break
+                    }
+                }
+                if let label, label.screenKey.matches(#"\b(so the|so tai khoan|dien thoai|sdt|phone|card number)\b"#) { continue }
+                let amount = Amount(label: label, value: candidate.value)
+                if !result.contains(amount) { result.append(amount) }
+                if result.count == 12 { return result }
+            }
+        }
+        return result
+    }
 
     public struct Notice: Equatable, Sendable {
         public let title: String
@@ -76,6 +133,29 @@ private extension String {
         range(of: pattern, options: .regularExpression) != nil
     }
 
+    var isCurrency: Bool { ["₫", "đ", "vnd"].contains(lowercased()) }
+
+    var amountCandidate: ScreenReading.Amount? {
+        let text = split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let pattern = #"(?i)(?:^|(?<=[\s:]))(?:VND|[₫đ])? *[0-9][0-9.,]* *(?:VND|[₫đ])? *>?$"#
+        guard let range = text.range(of: pattern, options: .regularExpression) else { return nil }
+        let token = String(text[range])
+        guard token.matches(#"(?i)[.,₫đ]|VND"#), let value = token.money else { return nil }
+        let prefix = String(text[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
+        if prefix.last?.isNumber == true { return nil }
+        let label = prefix.amountLabel
+        // Do not salvage a suffix of a phone, card number, or broken digit run.
+        guard label != nil || range.lowerBound == text.startIndex else { return nil }
+        return .init(label: label, value: value)
+    }
+
+    var amountLabel: String? {
+        let label = trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ":")))
+        guard !label.isCurrency, label.contains(where: \.isLetter),
+              !label.matches(#"[0-9][.,][0-9]|[0-9]{3,}|[₫%]|[0-9] *[đĐ]"#) else { return nil }
+        return label
+    }
+
     var money: Int64? {
         var value = screenKey
         if value.hasSuffix(">") { value.removeLast() }
@@ -111,6 +191,9 @@ private struct Reader {
         if let header = titles.min(by: { $0.box.midY < $1.box.midY }) {
             return .notices(notices(below: header, capturedAt: capturedAt, now: now))
         }
+        if let total = label("tong tai san hom nay") {
+            return balance(below: total)
+        }
         let summary = label("so du kha dung")
         let card = label("so du hien tai")
         let success = label("giao dich thanh cong")
@@ -127,6 +210,19 @@ private struct Reader {
         let dates = field("ngay den han", at: due)
         guard let dueDate = date(dates.first), !dates.dropFirst().contains(where: { date($0) != nil }) else { return nil }
         return .debt(owed: total - available, limit: total, toPay: toPay, due: dueDate)
+    }
+
+    private func balance(below total: Line) -> ScreenReading? {
+        guard total.tail(after: "tong tai san hom nay") == "",
+              !lines.contains(where: { $0.tail(after: "tong phai tra") != nil }) else { return nil }
+        // Stop at the very next row. A hidden total must never fall through to the comparison or a fund.
+        let nearby = lines.filter {
+            $0.box.midY > total.box.maxY && $0.box.minY - total.box.maxY < 0.07
+        }
+        guard let row = baselines(nearby).first, row.box.maxX > total.box.minX, row.box.minX < total.box.maxX,
+              let match = row.text.screenKey.wholeMatch(of: #/([0-9][0-9.,]* ?(?:d|₫|vnd)) ?[^\d]?/#),
+              let amount = String(match.1).money else { return nil }
+        return .balance(amount: amount)
     }
 
     private func columns(_ current: Line) -> ScreenReading? {
@@ -148,7 +244,7 @@ private struct Reader {
     }
 
     // Join fragments on one baseline only after separating columns. Never concatenate digit runs.
-    private func baselines(_ input: [Line]) -> [Line] {
+    static func rows(_ input: [Line]) -> [[Line]] {
         var groups = [[Line]]()
         for line in input.sorted(by: { $0.box.midY < $1.box.midY }) {
             if let prior = groups.last?.first, line.box.midY - prior.box.midY < min(line.box.height, prior.box.height) * 0.65 {
@@ -157,8 +253,12 @@ private struct Reader {
                 groups.append([line])
             }
         }
-        return groups.map { group in
-            let text = group.sorted { $0.box.minX < $1.box.minX }.map(\.text).joined(separator: " ")
+        return groups.map { $0.sorted { $0.box.minX < $1.box.minX } }
+    }
+
+    private func baselines(_ input: [Line]) -> [Line] {
+        Self.rows(input).map { group in
+            let text = group.map(\.text).joined(separator: " ")
             return Line(text: text, box: group.reduce(CGRect.null) { $0.union($1.box) })
         }
     }
@@ -178,7 +278,7 @@ private struct Reader {
                   last.box.maxY < 0.999, !last.text.hasSuffix("…"), !last.text.hasSuffix("...") else { return }
             let text = parts.map { $0.text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
             // Long sender and shop titles wrap too. Keep the title separate for the source parser.
-            let body = text.firstIndex { $0.screenKey.matches(#"^(ban da|quy khach|so tien)\b"#) } ?? 1
+            let body = text.firstIndex { $0.screenKey.matches(#"^(ban da|quy khach|so tien|giao dich thanh toan)\b"#) } ?? 1
             guard body > 0, !text[body].isEmpty,
                   last.box.maxY + 2 * last.box.height < 1 || last.text.hasSuffix(".") else { return }
             result.append(.init(title: text[..<body].joined(separator: " "),
@@ -343,9 +443,11 @@ extension Posting {
     /// Match only against saved rows. A push can explain one item, never its equal neighbour.
     public func moMoMatches(in page: [Row], slack: [ID: TimeInterval] = [:]) -> (existing: Set<ID>, possible: Set<ID>) {
         let saved = rows.values.filter { $0.notice?.source == .momo }
-        // Incoming money names the sender only in the title. A payment names the shop in the body.
+        // The sender or shared fund payer is named only in the title.
         func body(_ row: Row) -> String {
-            ((row.direction == .incoming ? row.notice?.title ?? "" : "") + (row.notice?.body ?? "")).screenKey.filter { $0.isLetter || $0.isNumber }
+            let body = row.notice?.body ?? ""
+            let named = row.direction == .incoming || body.screenKey.hasPrefix("giao dich thanh toan ")
+            return ((named ? row.notice?.title ?? "" : "") + body).screenKey.filter { $0.isLetter || $0.isNumber }
         }
         func rank(_ item: Row, _ prior: Row) -> (TimeInterval, ID) {
             (abs(item.date.timeIntervalSince(prior.date)), prior.id)

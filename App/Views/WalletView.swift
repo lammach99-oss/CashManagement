@@ -853,6 +853,10 @@ struct WalletView: View {
             navigationPath = [.goldTrades(GoldTradesRoute(autoOpenForm: false))]
         case .goldTradeForm:
             navigationPath = [.goldTrades(GoldTradesRoute(autoOpenForm: true))]
+        case .balanceCard:
+            if let target = assets.first(where: { $0.role == .cash }) {
+                openCard(target, animated: false)
+            }
         case .cardOpen:
             if let target = assets.first(where: { $0.isAutomatic }) ?? assets.first {
                 openCard(target, animated: false)

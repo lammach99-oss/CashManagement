@@ -114,6 +114,12 @@ struct WalletCardDetail: View {
             actionButtons
                 .padding(.horizontal, 16)
 
+            if canTakeEntries {
+                CardScreenshotButton(card: .wallet(asset.id))
+                    .padding(.horizontal, 20)
+                    .padding(.top, 6)
+            }
+
             if let holdingsLines = holdingsDetailLines(calendar: calendar), !holdingsLines.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(Array(holdingsLines.enumerated()), id: \.offset) { _, line in

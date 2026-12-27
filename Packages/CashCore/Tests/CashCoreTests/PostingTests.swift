@@ -1,4 +1,4 @@
-import CashCore
+@testable import CashCore
 import Foundation
 import XCTest
 
@@ -334,10 +334,12 @@ extension PostingTests {
         XCTAssertFalse(source.feedsAutomatic)
         XCTAssertEqual(source.wallet, .cash)
         XCTAssertEqual(source.mayRepeat, .techcombank)
-        XCTAssertEqual(source.templateVersion, 1)
+        XCTAssertEqual(source.templateVersion, 2)
         XCTAssertTrue(source.shouldRetry(version: nil, missingTemplate: true))
         XCTAssertTrue(source.shouldRetry(version: 0, missingTemplate: true))
-        XCTAssertFalse(source.shouldRetry(version: 1, missingTemplate: true))
+        XCTAssertTrue(source.shouldRetry(version: 1, missingTemplate: true))
+        XCTAssertFalse(source.shouldRetry(version: 2, missingTemplate: true))
+        XCTAssertFalse(source.shouldRetry(version: 1, missingTemplate: false))
         XCTAssertFalse(source.shouldRetry(version: 0, missingTemplate: false))
         let input = BankNotice(source: .momo, title: "+ VND 123", subtitle: "", body: "", receivedAt: now)
         guard case .needsReview(.noTemplate) = BankParser.parse(input) else { return XCTFail("Unexpected parser") }
@@ -360,6 +362,57 @@ extension PostingTests {
         row.balance = tx.balance
         row.account = tx.accountLast4
         return row
+    }
+
+    func testPicturePreviewCountsOnlyEffectivePostingsAfterTheAnchor() throws {
+        let card = Book.Card(id: "cash", role: .cash, typed: 120_000, updatedAt: time(20))
+        var book = Book(cards: [card])
+        try book.apply(.notices([notice("before", 10, 7_000, source: .momo),
+                                 notice("at", 20, 8_000, source: .momo),
+                                 notice("after", 21, 9_000, source: .momo)]), now: now)
+        let wallet = try XCTUnwrap(book.wallet("cash"))
+        XCTAssertEqual(wallet.anchor, time(20))
+        XCTAssertEqual(wallet.updatedAt, time(21))
+        XCTAssertEqual(wallet.entryCount, 1)
+        XCTAssertEqual(wallet.amount, 111_000)
+    }
+
+    func testSameFundAndAmountButDifferentPayerNeedsReviewOnThePage() throws {
+        let body = "Giao dịch thanh toán 26.000 ₫ bằng quỹ Dã ngoại thành công."
+        let title = " đã thanh toán dịch vụ bằng tiền Quỹ"
+        let push = try parsed("push", 10, .momo, "Mây" + title, body)
+        let other = try parsed("scan", 20, .momo, "Gió" + title, body)
+        let matches = Book(rows: [push]).moMoMatches(in: [other])
+        XCTAssertTrue(matches.existing.isEmpty)
+        XCTAssertEqual(matches.possible, ["scan"])
+    }
+
+    func testSharedFundPaymentRetriedAfterTypingTheWalletBalance() throws {
+        let title = "Mây D'Xanh-Lá đã thanh toán dịch vụ bằng tiền Quỹ"
+        for currency in [" ₫", "đ", "  VND"] {
+            let body = "Giao dịch thanh toán 154.000\(currency) bằng quỹ Trăng & Sao (2) thành công."
+            let row = try parsed("fund", 20, .momo, title, body)
+            guard let input = row.notice, case .parsed(let payment) = BankParser.parse(input) else {
+                return XCTFail("Missing fund payment")
+            }
+            XCTAssertEqual(payment.description, "Mây D'Xanh-Lá, quỹ Trăng & Sao (2)")
+            XCTAssertNil(payment.walletEvent)
+            XCTAssertEqual(payment.direction, .outgoing)
+            XCTAssertEqual(payment.amount, 154_000)
+            for anchor in [10.0, 30] {
+                var book = Book(cards: [.init(id: "wallet", role: .cash, typed: 400_000, updatedAt: time(anchor))])
+                try book.apply(.notices([row]), now: now)
+                XCTAssertEqual(book.rows["fund"]?.enteredAt, time(20))
+                XCTAssertEqual(book.rows["fund"]?.card, "wallet")
+                XCTAssertEqual(totals(book).outgoing, 154_000)
+                XCTAssertEqual(book.wallet("wallet")?.amount, anchor == 10 ? 246_000 : 400_000)
+            }
+        }
+        for ending in ["Mây 12.000đ thành công", "Mây 12.000 ₫ thành công", "Mây 20 VND thành công",
+                       "Mây bị từ chối", "Mây không thành công", "Mây đang xử lý", "Mây đang chờ thành công"] {
+            let body = "Giao dịch thanh toán 154.000 ₫ bằng quỹ \(ending)."
+            XCTAssertThrowsError(try parsed("fund", 20, .momo, title, body))
+        }
     }
 
     private func debit(_ id: String = "debit", _ seconds: Double = 10,

@@ -3,11 +3,12 @@ import Foundation
 import SwiftData
 
 enum AssetError: LocalizedError {
-    case linkedGold
+    case linkedGold, olderPicture
     case emptyName, duplicateName, invalidAmount, invalidHoldings, automatic, missing, save
 
     var errorDescription: String? {
         switch self {
+        case .olderPicture: return "Số dư trên thẻ mới hơn ảnh này. Hãy chụp ảnh mới."
         case .linkedGold: return "Thẻ này đang dùng sổ vàng. Hãy chỉnh giao dịch trong sổ vàng."
         case .emptyName: return "Hãy nhập tên thẻ."
         case .duplicateName: return "Tên thẻ này đã có. Hãy chọn tên khác."
@@ -115,17 +116,51 @@ enum AssetStore {
         guard let current = try load(in: context).first(where: { $0.id == id }) else { throw AssetError.missing }
         guard let amount = Portfolio.result(current: current.amount, entry: entry, mode: mode)
         else { throw AssetError.invalidAmount }
-        try setAmount(amount, id: id, in: context)
-    }
-
-    static func setAmount(_ amount: Int64, id: PersistentIdentifier, in context: ModelContext) throws {
-        guard (0...Portfolio.maximumAmount).contains(amount) else { throw AssetError.invalidAmount }
+        // Only the manual editor can switch a holding back to a typed amount.
         let asset = try find(id, in: context)
         guard !asset.usesGoldTrades else { throw AssetError.linkedGold }
+        try write(amount, to: asset, at: Date(), assignMoMo: false, in: context)
+    }
+
+    static func pictureBalance(_ amount: Int64, id: PersistentIdentifier, asOf date: Date?,
+                               in context: ModelContext) throws -> WalletBalance {
+        let asset = try find(id, in: context)
+        let taken = try pictureDate(date, for: asset, in: context)
+        let card = Money.Card(id: id, role: asset.role, typed: amount, updatedAt: taken)
+        let rows = (asset.entries ?? []) + (asset.otherEntries ?? [])
+        return card.wallet(rows.compactMap(\.postingRow), bank: nil)
+    }
+
+    private static func pictureDate(_ date: Date?, for asset: StoredAsset, in context: ModelContext) throws -> Date {
+        guard !asset.usesGoldTrades else { throw AssetError.linkedGold }
+        guard asset.selectableForEntry else { throw AssetError.invalidHoldings }
+        let now = Date()
+        let taken = min(date ?? now, now)
+        if let typed = asset.updatedAt, taken < typed { throw AssetError.olderPicture }
+        // Bank readings win ties. A save at that same instant would silently ignore the picture.
+        if asset.isAutomatic, let bank = try bankBalance(in: context), taken <= bank.date {
+            throw AssetError.olderPicture
+        }
+        return taken
+    }
+
+    static func setAmount(_ amount: Int64, id: PersistentIdentifier, asOf date: Date? = nil,
+                          fromMoMo: Bool = false, in context: ModelContext) throws {
+        guard (0...Portfolio.maximumAmount).contains(amount) else { throw AssetError.invalidAmount }
+        let assets = try context.fetch(FetchDescriptor<StoredAsset>())
+        guard let asset = assets.first(where: { $0.persistentModelID == id }) else { throw AssetError.missing }
+        let taken = try pictureDate(date, for: asset, in: context)
+        let assign = fromMoMo && !asset.isAutomatic && !assets.contains { $0.role == .cash }
+        try write(amount, to: asset, at: taken, assignMoMo: assign, in: context)
+    }
+
+    private static func write(_ amount: Int64, to asset: StoredAsset, at date: Date,
+                              assignMoMo: Bool, in context: ModelContext) throws {
         try AfterSave.begin(in: context)
+        if assignMoMo { asset.walletRole = WalletRole.cash.rawValue }
         asset.holdingsData = nil
         asset.amount = amount
-        asset.updatedAt = Date()
+        asset.updatedAt = date
         try AfterSave.commit(in: context)
     }
 

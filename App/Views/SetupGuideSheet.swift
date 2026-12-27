@@ -123,7 +123,7 @@ struct SetupGuideSheet: View {
             } header: {
                 Text("MoMo").font(AppFont.sectionHeading).foregroundStyle(.primary).textCase(nil)
             } footer: {
-                Text("Ứng dụng tự đọc số tiền khi bạn chuyển tiền, nhận tiền, nạp tiền hoặc thanh toán qua MoMo. Thông báo từ Phím tắt chưa đọc được sẽ vào mục Cần xem lại. Khi nhập từ ảnh, ứng dụng bỏ qua những mục này.")
+                Text("Ứng dụng tự đọc số tiền khi bạn chuyển tiền, nhận tiền, nạp tiền hoặc thanh toán qua MoMo. Thông báo từ Phím tắt chưa đọc được sẽ vào mục Cần xem lại. Khi nhập từ ảnh, ứng dụng bỏ qua những mục này. Khi người khác góp tiền vào quỹ, MoMo không gửi thông báo nên bạn hãy chụp trang Trung Tâm Tài Chính để cập nhật số dư.")
                     .font(AppFont.label)
                     .foregroundStyle(LedgerColors.secondaryText)
             }

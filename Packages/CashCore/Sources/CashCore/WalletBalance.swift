@@ -8,6 +8,7 @@ public enum WalletPreview: Equatable {
 
 public struct WalletBalance {
     public let anchor: Date
+    public let entryCount: Int
     private let total: Int128
     public let updatedAt: Date?
     public var isNegative: Bool { total < 0 }
@@ -29,10 +30,13 @@ public struct WalletBalance {
         }
         let boundary = date ?? .distantPast
         anchor = boundary
+        var count = 0
         for (entered, delta) in entries where entered > boundary {
+            if delta != 0 { count += 1 }
             sum += Int128(delta)
             date = max(date ?? .distantPast, entered)
         }
+        entryCount = count
         total = sum
         self.updatedAt = date
     }

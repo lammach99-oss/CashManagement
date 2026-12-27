@@ -5,6 +5,7 @@ import SwiftData
 import UIKit
 
 enum DemoScreen: String {
+    case balancePage, balancePick, balanceCard
     case screenA, screenB, screenUnknown, screenCheck, screenCard, screenNotices
     case syncUpdate, syncDamaged, syncTakeOver, syncProgress
     case syncOff, syncOn, syncJoin, syncAgain, syncFailed, syncCheck
@@ -70,22 +71,33 @@ enum DemoScreen: String {
               !ScreenCapture.isRecent(now.addingTimeInterval(1), now: now) else {
             fatalError("screenCheck: screenshot age")
         }
-        func picture(_ width: CGFloat, _ height: CGFloat, _ lines: [(String, CGFloat, CGFloat, CGFloat)]) -> Data {
+        func picture(_ width: CGFloat, _ height: CGFloat, _ lines: [(String, CGFloat, CGFloat, CGFloat)],
+                     blueHeader: CGFloat = 0) -> Data {
             let format = UIGraphicsImageRendererFormat()
             format.scale = 2
             let bounds = CGRect(x: 0, y: 0, width: width, height: height)
             return UIGraphicsImageRenderer(bounds: bounds, format: format).pngData { canvas in
                 UIColor.white.setFill()
                 canvas.fill(bounds)
+                UIColor.systemBlue.setFill()
+                canvas.fill(CGRect(x: 0, y: 0, width: width, height: blueHeader))
                 for (text, x, y, size) in lines {
                     let font = UIFont.monospacedDigitSystemFont(ofSize: size, weight: .regular)
-                    (text as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: [.font: font, .foregroundColor: UIColor.black])
+                    let color = y < blueHeader ? UIColor.white : UIColor.black
+                    (text as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: [.font: font, .foregroundColor: color])
                 }
             }
         }
         let calendar = LedgerFormat.calendar
         // Name every layout that fails, so one run on the Mac tells all of them.
         var wrong = [String]()
+        let balance = await ScreenCapture.recognize(picture(921, 2000, [
+            ("Trung Tâm Tài Chính", 240, 94, 40), ("Tài sản", 145, 210, 32), ("Phải trả", 585, 210, 32),
+            ("Tổng tài sản hôm nay", 56, 310, 36), ("728.432đ", 56, 388, 68),
+            ("So với 14/08/2026", 56, 510, 32), ("215.000đ", 416, 510, 32),
+            ("Quỹ dã ngoại", 56, 704, 34), ("310.000đ", 610, 704, 34), ("Các tài sản còn lại", 56, 812, 34)
+        ], blueHeader: 620))
+        if balance.reading != .balance(amount: 728_432) { wrong.append("balance") }
         let summary = await ScreenCapture.recognize(picture(921, 2000, [
             ("Số dư khả dụng", 50, 280, 32), ("đ12.500.000", 46, 346, 56), ("Quét mã", 710, 364, 30),
             ("Tổng hạn mức 20.000.000 >", 50, 440, 30), ("Hóa đơn cần thanh toán", 60, 538, 28),
@@ -155,9 +167,50 @@ enum DemoScreen: String {
             guard try context.fetchCount(FetchDescriptor<StoredNotice>()) == 1 else {
                 fatalError("screenCheck: receipt count")
             }
+            try checkPictureBalance(in: context)
             FileHandle.standardError.write(Data("demo-ready\n".utf8))
         } catch {
-            fatalError("screenCheck: receipt")
+            fatalError("screenCheck: receipt or wallet")
+        }
+    }
+
+    @MainActor
+    private static func checkPictureBalance(in context: ModelContext) throws {
+        let cards = try EntryStore.cards(in: context)
+        guard let cash = cards.first(where: { $0.role == .cash }),
+              let bank = cards.first(where: { $0.isAutomatic }) else { throw AssetError.missing }
+        let id = try AssetStore.add(name: "Ví thử", in: context)
+        let taken = Date().addingTimeInterval(-120)
+        let earlier = taken.addingTimeInterval(-60)
+        try AssetStore.setAmount(210_000, id: id, asOf: earlier, fromMoMo: true, in: context)
+        guard try EntryStore.cards(in: context).filter({ $0.role == .cash }).map(\.id) == [cash.id]
+        else { fatalError("screenCheck: moved role") }
+        try AssetStore.delete(id: cash.id, in: context)
+        try AssetStore.setAmount(300_000, id: bank.id, asOf: earlier, fromMoMo: true, in: context)
+        try AssetStore.setAmount(215_000, id: id, asOf: earlier, in: context)
+        guard try !EntryStore.cards(in: context).contains(where: { $0.role == .cash })
+        else { fatalError("screenCheck: ordinary picture claimed role") }
+        try AssetStore.setAmount(220_000, id: id, asOf: earlier, fromMoMo: true, in: context)
+        guard try EntryStore.cards(in: context).filter({ $0.role == .cash }).map(\.id) == [id]
+        else { fatalError("screenCheck: missing role") }
+
+        for (offset, amount) in [(-30.0, "18.000"), (30.0, "27.000")] {
+            try NoticeStore.record(BankNotice(source: .momo, title: "Mây đã thanh toán dịch vụ bằng tiền Quỹ",
+                                              subtitle: "", body: "Giao dịch thanh toán \(amount) ₫ bằng quỹ Sao thành công.",
+                                              receivedAt: taken.addingTimeInterval(offset)), in: context)
+        }
+        let preview = try AssetStore.pictureBalance(325_000, id: id, asOf: taken, in: context)
+        try AssetStore.setAmount(325_000, id: id, asOf: taken, in: context)
+        guard preview.entryCount == 1, preview.amount == 298_000,
+              try EntryStore.cards(in: context).first(where: { $0.id == id })?.amount == 298_000
+        else { fatalError("screenCheck: wrong entries after capture") }
+        try NoticeStore.record(BankNotice(source: .techcombank, title: "+ VND 12,000", subtitle: "",
+                                          body: "Số dư: VND 312,000", receivedAt: taken), in: context)
+        for target in [id, bank.id] {
+            do {
+                try AssetStore.setAmount(1, id: target, asOf: earlier, in: context)
+                fatalError("screenCheck: older picture accepted")
+            } catch AssetError.olderPicture {}
         }
     }
 
@@ -176,6 +229,27 @@ enum DemoScreen: String {
         try populatePrices(in: context)
         if self == .screenCheck {
             Task { await Self.checkScreen(in: context) }
+            return container
+        }
+        if [.balancePage, .balancePick, .balanceCard].contains(self) {
+            let now = Date()
+            guard let cash = try EntryStore.cards(in: context).first(where: { $0.role == .cash })
+            else { throw AssetError.missing }
+            try AssetStore.setAmount(650_000, id: cash.id, asOf: now.addingTimeInterval(-600), in: context)
+            try NoticeStore.record(BankNotice(source: .momo, title: "Mây đã thanh toán dịch vụ bằng tiền Quỹ",
+                                              subtitle: "", body: "Giao dịch thanh toán 27.000 ₫ bằng quỹ Dã ngoại thành công.",
+                                              receivedAt: now.addingTimeInterval(-60)), in: context)
+            if self == .balanceCard { return container }
+            var capture = ScreenCapture(reading: .balance(amount: 728_432), capturedAt: now.addingTimeInterval(-180))
+            if self == .balancePick {
+                let lines = ["Số dư khả dụng: 824.000đ", "Tiền gửi: 350.000đ", "Số dư cuối ngày: 799.000đ", "Phí: 0đ"]
+                let page = lines.enumerated().map { index, text in
+                    ScreenReading.Line(text: text, box: CGRect(x: 0.1, y: 0.2 + CGFloat(index) * 0.1, width: 0.8, height: 0.04))
+                }
+                capture = ScreenCapture(reading: nil, capturedAt: now, amounts: ScreenReading.amounts(page), recognizedLines: lines)
+                guard capture.amounts.count == 4 else { fatalError("balancePick: missing choices") }
+            }
+            try QuickEntryRouter.shared.queue(capture)
             return container
         }
         if self == .screenNotices {
