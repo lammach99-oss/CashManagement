@@ -103,6 +103,9 @@ struct ReportChartCard: View {
                     #endif
                 }
             }
+            .onChange(of: strip.openingDay) { _, day in
+                proxy.scrollTo(String(day), anchor: .trailing)
+            }
         }
     }
 

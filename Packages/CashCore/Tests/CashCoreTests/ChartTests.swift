@@ -69,6 +69,9 @@ final class AllocationTests: XCTestCase {
         XCTAssertEqual(ring.center?.percentText, "16%")
         ring.toggle(.card(1))
         XCTAssertEqual(ring.selected, .card(1))
+        cards = (1...5).map { Card(id: $0, amount: 197_800, percent: 20) }
+        cards += [6, 7].map { Card(id: $0, amount: 5_500, percent: 0) }
+        XCTAssertEqual(Allocation(cards).slices.last?.percentText, "1%")
         cards[5] = Card(id: 6, amount: 1, percent: 0)
         XCTAssertEqual(Allocation(cards).slices.last?.percentText, "<1%")
     }

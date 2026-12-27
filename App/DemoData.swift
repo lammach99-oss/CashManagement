@@ -251,12 +251,11 @@ enum DemoScreen: String {
                     throw NoticeError.rawSave
                 }
                 try add(offset, 7, 30, "+ VND 15000000", "15000000", "Lương tháng")
-                let last = month == current ? max(day, 10) : offset - day + 1
-                let largePurchase = month == current && day == last - 3 ? last - 2 : last - 3
+                let last = month == current ? day : offset - day + 1
                 for number in 1...last {
                     var cost = costs[(number - 1) % costs.count]
-                    if number == largePurchase { cost = 1_250_000 }
-                    if number == last || (month == current && number == day) { cost = 331_000 }
+                    if number == last - 3 { cost = 1_250_000 }
+                    if number == last { cost = 331_000 }
                     guard cost > 0 else { continue }
                     try add(offset - number + 1, 10, 0, "- VND \(cost)", "9000000", "Chi sinh hoạt ngày \(number)")
                 }

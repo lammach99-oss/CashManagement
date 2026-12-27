@@ -13,30 +13,36 @@ struct AllocationRing: View {
 
     var body: some View {
         let ring = Ring(assets, selected: selected)
-        if let center = ring.center {
-            let layout = typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(spacing: 12))
-                : AnyLayout(HStackLayout(spacing: 18))
-            layout {
-                drawing(ring, center: center)
-                VStack(spacing: 0) {
-                    ForEach(ring.slices) { slice in
-                        legendRow(slice, ring: ring)
+        VStack(spacing: 0) {
+            if let center = ring.center {
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(spacing: 12))
+                    : AnyLayout(HStackLayout(spacing: 18))
+                layout {
+                    drawing(ring, center: center)
+                    VStack(spacing: 0) {
+                        ForEach(ring.slices) { slice in
+                            legendRow(slice, ring: ring)
+                        }
+                    }
+                    .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : 320)
+                }
+                .frame(maxWidth: .infinity, alignment: typeSize.isAccessibilitySize ? .center : .leading)
+                .padding(.top, 16)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Tỷ trọng tài sản")
+                #if DEBUG
+                .onAppear {
+                    if DemoScreen.variant == .walletRing {
+                        selected = ring.slices.dropFirst().first?.id
                     }
                 }
-                .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : 320)
+                #endif
             }
-            .frame(maxWidth: .infinity)
-            .padding(.top, 16)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Tỷ trọng tài sản")
-            #if DEBUG
-            .onAppear {
-                if DemoScreen.variant == .walletRing {
-                    selected = ring.slices.dropFirst().first?.id
-                }
-            }
-            #endif
+        }
+        // A card that leaves the ring must not come back selected.
+        .onChange(of: ring.selected) { _, visible in
+            selected = visible
         }
     }
 
@@ -56,7 +62,7 @@ struct AllocationRing: View {
                     .monospacedDigit()
                     .foregroundStyle(LedgerColors.action)
                     .lineLimit(1)
-                Text(verbatim: center.asset?.name ?? "Khác")
+                Text(verbatim: center.asset?.name ?? "Các thẻ khác")
                     .font(AppFont.caption)
                     .foregroundStyle(LedgerColors.secondaryText)
                     .multilineTextAlignment(.center)
@@ -77,7 +83,7 @@ struct AllocationRing: View {
     }
 
     private func legendRow(_ slice: Ring.Slice, ring: Ring) -> some View {
-        let name = slice.asset?.name ?? "Khác"
+        let name = slice.asset?.name ?? "Các thẻ khác"
         let spoken = slice.percent == 0 ? "dưới 1 phần trăm" : "\(slice.percent) phần trăm"
         return Button {
             toggle(slice.id, in: ring)

@@ -51,8 +51,10 @@ public struct Allocation<Asset: AllocationAsset> {
         }
         let rest = cards.dropFirst(limit)
         if !rest.isEmpty {
-            append(nil, amount: rest.reduce(0.0) { $0 + Double($1.amount) },
-                   percent: rest.reduce(0) { $0 + $1.percent })
+            // Cards that each round to 0% can still make up a whole percent together.
+            let amount = rest.reduce(0.0) { $0 + Double($1.amount) }
+            let sum = rest.reduce(0) { $0 + $1.percent }
+            append(nil, amount: amount, percent: sum > 0 ? sum : Int(amount / total * 100))
         }
         slices = result
         self.selected = result.first { $0.id == selected }?.id
