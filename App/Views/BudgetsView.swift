@@ -51,7 +51,7 @@ struct BudgetsView: View {
                 } header: {
                     Text("Theo danh mục")
                         .font(AppFont.sectionHeading)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(LedgerColors.accent)
                         .textCase(nil)
                 }
             }
@@ -67,7 +67,7 @@ struct BudgetsView: View {
                 } header: {
                     Text("Danh mục chưa đặt")
                         .font(AppFont.sectionHeading)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(LedgerColors.accent)
                         .textCase(nil)
                 }
             }
@@ -158,7 +158,7 @@ struct BudgetsView: View {
                 Image(systemName: "chevron.right")
                     .symbolVariant(.none)
                     .font(AppFont.caption)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(LedgerColors.secondaryText)
                     .accessibilityHidden(true)
             }
             .frame(minHeight: 44)
@@ -233,7 +233,7 @@ struct BudgetsView: View {
             Image(systemName: "chevron.right")
                 .symbolVariant(.none)
                 .font(AppFont.caption)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(LedgerColors.secondaryText)
                 .accessibilityHidden(true)
         }
         .frame(minHeight: 44)

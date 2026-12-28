@@ -28,7 +28,6 @@ struct GoldTradesView: View {
 
     @State private var trades: [GoldTrade] = []
     @State private var ledger: GoldLedger?
-    @State private var typedCardChi: Decimal?
     @State private var formTarget: GoldTradeFormTarget?
     @State private var pendingDeletion: GoldTrade?
     @State private var errorMessage: String?
@@ -68,11 +67,7 @@ struct GoldTradesView: View {
             }
         }
         .sheet(item: $formTarget) { target in
-            GoldTradeFormSheet(
-                target: target,
-                hasExistingTrades: !trades.isEmpty,
-                typedCardChi: typedCardChi
-            )
+            GoldTradeFormSheet(target: target)
         }
         .alert("Không thể thực hiện", isPresented: hasError) {
             Button("Đóng", role: .cancel) {}
@@ -238,7 +233,6 @@ struct GoldTradesView: View {
         do {
             trades = try GoldTradeStore.trades(in: context)
             ledger = try GoldTradeStore.ledger(in: context)
-            typedCardChi = Self.findTypedGoldChi(in: context)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -251,19 +245,6 @@ struct GoldTradesView: View {
         } catch {
             errorMessage = error.localizedDescription
         }
-    }
-
-    @MainActor
-    private static func findTypedGoldChi(in context: ModelContext) -> Decimal? {
-        guard let assets = try? AssetStore.load(in: context) else { return nil }
-        for asset in assets where !asset.usesGoldTrades {
-            for holding in asset.holdings {
-                if case .gold(let chi) = holding, chi > 0 {
-                    return chi
-                }
-            }
-        }
-        return nil
     }
 }
 
@@ -474,19 +455,11 @@ private struct GoldTradeListRow: View {
         return "\(action) \(LedgerFormat.displayQuantity(trade.chi)) chỉ \(LedgerFormat.goldKindName(trade.kind))"
     }
 
-    private var totalText: String {
-        if let total = try? GoldTrades.roundedTotal(chi: trade.chi, pricePerChi: trade.pricePerChi) {
-            return LedgerFormat.displayPlainAmount(total)
-        }
-        return "\u{2013}"
-    }
+    private var format: GoldTradeRowFormat { GoldTradeRowFormat(trade: trade) }
 
     private var subtitleText: String {
         let dateText = LedgerFormat.dayMonthYear(trade.date, calendar: calendar)
-        if LedgerFormat.hidesAmounts {
-            return "\(dateText), \(LedgerFormat.maskedAmount)"
-        }
-        return "\(dateText), \(LedgerFormat.displayPlainAmount(trade.pricePerChi))/chỉ"
+        return "\(dateText), \(format.priceText)"
     }
 
     private var trimmedNote: String? {
@@ -542,9 +515,9 @@ private struct GoldTradeListRow: View {
 
     private func rightColumn(alignment: HorizontalAlignment) -> some View {
         VStack(alignment: alignment, spacing: 3) {
-            AmountText(value: totalText)
+            AmountText(value: format.amountText)
                 .font(AppFont.strong)
-                .foregroundStyle(.primary)
+                .foregroundStyle(format.amountColor)
 
             if let profit = realisedProfit {
                 let profitColor: Color = profit > 0
@@ -562,7 +535,7 @@ private struct GoldTradeListRow: View {
             titleText,
             "ngày \(LedgerFormat.dayMonthYear(trade.date, calendar: calendar))",
             "đơn giá \(LedgerFormat.displayAmount(trade.pricePerChi)) mỗi chỉ",
-            "tổng \(totalText)"
+            "tổng \(format.amountText)"
         ]
         if let profit = realisedProfit {
             let label = profit >= 0 ? "lãi chốt" : "lỗ chốt"

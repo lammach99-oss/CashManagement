@@ -73,10 +73,10 @@ struct ReportCategoryCard: View {
     @ViewBuilder
     private func rowContent(_ row: ReportCategoryRow, isFirst: Bool) -> some View {
         let baseShare = row.percent > 0 ? "\(row.percent)%" : (row.amount > 0 ? "<1%" : "0%")
-        let basis = hasRefunds ? "trước hoàn tiền" : "số tiền ra"
+        let basis = hasRefunds ? "chi tiêu trước hoàn tiền" : "chi tiêu"
         let shareText = isFirst ? "\(baseShare) \(basis)" : baseShare
 
-        Group {
+        HStack(spacing: 8) {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 10) {
@@ -130,6 +130,10 @@ struct ReportCategoryCard: View {
                         .layoutPriority(1)
                 }
             }
+            Image(systemName: "chevron.right")
+                .font(AppFont.caption)
+                .foregroundStyle(LedgerColors.secondaryText)
+                .accessibilityHidden(true)
         }
         .padding(.vertical, 10)
         .frame(minHeight: 44)
@@ -140,7 +144,7 @@ struct ReportCategoryCard: View {
         let shareSpoken = row.percent > 0
             ? "\(row.percent) phần trăm"
             : (row.amount > 0 ? "dưới 1 phần trăm" : "0 phần trăm")
-        return LedgerFormat.spoken("\(row.name), \(LedgerFormat.displayAmount(row.amount)), \(shareSpoken)")
+        return LedgerFormat.spoken("\(row.name), \(LedgerFormat.displayAmount(row.amount)), \(shareSpoken) \(hasRefunds ? "chi tiêu trước hoàn tiền" : "chi tiêu")")
     }
 }
 

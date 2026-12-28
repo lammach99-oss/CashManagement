@@ -224,6 +224,7 @@ struct CreditsView: View {
                         } label: {
                             Label("Đọc từ ảnh", systemImage: "text.viewfinder")
                         }
+                        .disabled(photo != nil)
 
                         Button {
                             formPresentation = CreditFormPresentation(editingID: nil, initialKind: .card)
@@ -276,6 +277,9 @@ struct CreditsView: View {
                 }
             }
         }
+        .safeAreaInset(edge: .top) {
+            if photo != nil { ProgressView("Đang đọc ảnh…") }
+        }
         .photosPicker(isPresented: $pickingPhoto, selection: $photo, matching: .images, photoLibrary: .shared())
         .task(id: photo) {
             guard let selected = photo else { return }
@@ -297,7 +301,8 @@ struct CreditsView: View {
                     Task { @MainActor in
                         installmentPresentation = InstallmentPresentation(editingID: nil, demoPrefill: false)
                     }
-                }
+                },
+                onSaved: showSavedKind
             )
         }
         .sheet(item: $payPresentation) { presentation in
@@ -309,7 +314,8 @@ struct CreditsView: View {
         .sheet(item: $installmentPresentation) { presentation in
             InstallmentCalculatorSheet(
                 editingID: presentation.editingID,
-                demoPrefill: presentation.demoPrefill
+                demoPrefill: presentation.demoPrefill,
+                onSaved: showSavedKind
             )
         }
         .alert("Lỗi dữ liệu", isPresented: hasError) {
@@ -484,7 +490,7 @@ struct CreditsView: View {
                 HStack(spacing: 8) {
                     Text(verbatim: "Đã xong (\(doneItems.count))")
                         .font(AppFont.sectionHeading)
-                        .foregroundStyle(LedgerColors.secondaryText)
+                        .foregroundStyle(LedgerColors.accent)
                     Spacer(minLength: 8)
                     Image(systemName: showDone ? "chevron.up" : "chevron.down")
                         .symbolVariant(.none)
@@ -524,7 +530,7 @@ struct CreditsView: View {
                             Image(systemName: "chevron.right")
                                 .symbolVariant(.none)
                                 .font(AppFont.caption)
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(LedgerColors.secondaryText)
                                 .accessibilityHidden(true)
                         }
                         .padding(.vertical, 10)
@@ -563,7 +569,7 @@ struct CreditsView: View {
                     Image(systemName: "chevron.right")
                         .symbolVariant(.none)
                         .font(AppFont.caption)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(LedgerColors.secondaryText)
                         .accessibilityHidden(true)
                 }
                 .padding(.vertical, 10)
@@ -575,6 +581,11 @@ struct CreditsView: View {
     }
 
     // MARK: - Loading
+
+    private func showSavedKind(_ kind: CreditKind) {
+        segmentBinding.wrappedValue = kind == .lent ? .lent : .debts
+        reload(animate: false)
+    }
 
     @MainActor
     private func reload(animate: Bool) {
@@ -690,7 +701,7 @@ private struct CreditsSummaryHeader: View {
                     .contentTransition(reduceMotion ? .identity : .numericText())
                     .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: debtsAmount)
 
-                Text("tổng nợ")
+                Text("Tổng nợ")
                     .font(AppFont.label)
                     .foregroundStyle(LedgerColors.secondaryText)
             }
@@ -878,7 +889,7 @@ private struct CreditListRow: View {
                     .accessibilityLabel(voiceOverLabel)
                     .accessibilityHint("Chạm để xem chi tiết")
 
-                    if !credit.isDone {
+                    if (CreditFormat.amountToPayNow(for: credit) ?? 0) > 0 {
                         payActionButton
                     }
                 }
@@ -926,7 +937,7 @@ private struct CreditListRow: View {
                     .accessibilityLabel(voiceOverLabel)
                     .accessibilityHint("Chạm để xem chi tiết")
 
-                    if !credit.isDone {
+                    if (CreditFormat.amountToPayNow(for: credit) ?? 0) > 0 {
                         payActionButton
                     }
                 }

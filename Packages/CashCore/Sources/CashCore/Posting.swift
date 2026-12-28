@@ -217,6 +217,17 @@ public struct Posting<ID: Hashable & Comparable> {
         return card.wallet(rows.values, bank: card.role == .automatic ? bank : nil)
     }
 
+    public func wouldCountAfterCategory(_ categoryID: String?, id: ID, now: Date) throws -> Bool {
+        guard let categoryID, var row = rows[id], row.possibleDuplicate,
+              row.notice?.source == .momo, row.direction == .outgoing else { return false }
+        var preview = self
+        row.categoryFromRule = false
+        row.categoryID = categoryID
+        preview.rows[id] = row
+        try preview.apply(.rebuild, now: now)
+        return preview.rows[id]?.item.isCounted == true
+    }
+
     public mutating func apply(_ change: Change, now: Date) throws {
         var next = self
         next.warnings = []
@@ -493,6 +504,7 @@ public struct Posting<ID: Hashable & Comparable> {
                   old.otherCard == row.otherCard else { throw Failure.unavailable }
         }
         if old?.isHistoryOnly == true || row.isHistoryOnly {
+            if let old, old.card != row.card { throw Failure.invalidMove }
             guard row.otherCard == nil, row.transfer == nil, payment == nil, row.creditID == nil else {
                 throw Failure.invalidMove
             }

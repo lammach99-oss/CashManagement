@@ -1001,6 +1001,10 @@ extension PostingTests {
             for order in [[shop, debit], [debit, shop]] {
                 let book = try posted(order)
                 XCTAssertEqual(book.rows["shop"]?.possibleDuplicate, learned)
+                XCTAssertEqual(try book.wouldCountAfterCategory("food", id: "shop", now: now), learned)
+                XCTAssertFalse(try book.wouldCountAfterCategory(nil, id: "shop", now: now))
+                XCTAssertFalse(try book.wouldCountAfterCategory("food", id: "bank", now: now))
+                XCTAssertEqual(book.rows["shop"]?.possibleDuplicate, learned)
             }
         }
     }

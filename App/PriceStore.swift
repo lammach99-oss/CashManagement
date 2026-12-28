@@ -62,6 +62,7 @@ final class StoredCoinPrice {
 
     private let successKey = "Prices.lastSuccess"
     @ObservationIgnored private var pending = false
+    @ObservationIgnored private var pendingCoins = Set<String>()
 
     private init() {}
 
@@ -102,35 +103,45 @@ final class StoredCoinPrice {
                             goldKind: result.goldKind, missingCoins: result.missingCoins)
     }
 
-    func refresh(force: Bool) async {
+    func refresh(force: Bool, extraCoinIDs: Set<String> = []) async {
         #if DEBUG
         if DemoScreen.current != nil { return }
         #endif
         if isRefreshing {
-            if force { pending = true }
+            if force {
+                pending = true
+                pendingCoins.formUnion(extraCoinIDs)
+            }
             return
         }
         if !force, let date = UserDefaults.standard.object(forKey: successKey) as? Date,
            (0...600).contains(Date().timeIntervalSince(date)) { return }
         isRefreshing = true
-        defer { isRefreshing = false }
+        pendingCoins.formUnion(extraCoinIDs)
         repeat {
             pending = false
+            let extra = pendingCoins
+            pendingCoins.removeAll()
             do {
                 let context = try NoticeStore.container().mainContext
-                try await fetchPrices(in: context)
+                try await fetchPrices(extraCoinIDs: extra, in: context)
                 if lastError == nil { UserDefaults.standard.set(Date(), forKey: successKey) }
             } catch {
-                lastError = "Không lưu được giá trên iPhone."
+                lastError = "Không lưu được giá trên máy."
             }
         } while pending
+        isRefreshing = false
         if force && DeviceSync.shared.isOn { await SheetSync.shared.sync() }
     }
 
-    private func fetchPrices(in context: ModelContext) async throws {
+    func requestedCoinIDs(extraCoinIDs: Set<String>, in context: ModelContext) throws -> Set<String> {
         let assets = try context.fetch(FetchDescriptor<StoredAsset>())
         let held = try assets.flatMap { try $0.holdings() }.coinIDs
-        let ids = held.intersection(Coins.all.map(\.id))
+        return held.union(extraCoinIDs).intersection(Coins.all.map(\.id))
+    }
+
+    private func fetchPrices(extraCoinIDs: Set<String>, in context: ModelContext) async throws {
+        let ids = try requestedCoinIDs(extraCoinIDs: extraCoinIDs, in: context)
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 15
         config.timeoutIntervalForResource = 15

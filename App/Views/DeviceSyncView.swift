@@ -3,6 +3,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct DeviceSyncView: View {
+    @ScaledMetric(relativeTo: .callout) private var iconSize: CGFloat = 24
     var embedded: Bool = false
     var onOpenGoogleSheet: (() -> Void)? = nil
     var onOpenBackup: (() -> Void)? = nil
@@ -285,11 +286,12 @@ struct DeviceSyncView: View {
     private func messageSection(_ message: String) -> some View {
         Section {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top, spacing: 10) {
+                HStack(alignment: .top, spacing: 12) {
                     Image(systemName: "exclamationmark.triangle")
                         .symbolVariant(.none)
                         .font(AppFont.body)
                         .foregroundStyle(LedgerColors.attention)
+                        .frame(width: iconSize)
                         .accessibilityHidden(true)
 
                     Text(verbatim: message)
@@ -334,7 +336,7 @@ struct DeviceSyncView: View {
                 openGoogleSheet()
             } label: {
                 HStack(spacing: 12) {
-                    IconTile(symbol: "tablecells", size: 24)
+                    IconTile(symbol: "tablecells", size: iconSize)
                     Text("Kết nối Google Sheet")
                         .font(AppFont.rowTitle)
                         .foregroundStyle(.primary)
@@ -342,7 +344,7 @@ struct DeviceSyncView: View {
                     Image(systemName: "chevron.right")
                         .symbolVariant(.none)
                         .font(AppFont.caption)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(LedgerColors.secondaryText)
                         .accessibilityHidden(true)
                 }
                 .frame(minHeight: 44)
@@ -370,7 +372,7 @@ struct DeviceSyncView: View {
                 openGoogleSheet()
             } label: {
                 HStack(spacing: 12) {
-                    IconTile(symbol: "tablecells", size: 24)
+                    IconTile(symbol: "tablecells", size: iconSize)
                     Text("Mở Google Sheet")
                         .font(AppFont.rowTitle)
                         .foregroundStyle(.primary)
@@ -378,7 +380,7 @@ struct DeviceSyncView: View {
                     Image(systemName: "chevron.right")
                         .symbolVariant(.none)
                         .font(AppFont.caption)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(LedgerColors.secondaryText)
                         .accessibilityHidden(true)
                 }
                 .frame(minHeight: 44)
@@ -491,7 +493,8 @@ struct DeviceSyncView: View {
 
             Section {
                 VStack(alignment: .leading, spacing: 12) {
-                    SecureField("Mật khẩu (ít nhất \(Self.minimumPasswordLength) ký tự)", text: $password)
+                    SecureField("Mật khẩu (ít nhất \(Self.minimumPasswordLength) ký tự)", text: $password,
+                                prompt: Text("Mật khẩu (ít nhất \(Self.minimumPasswordLength) ký tự)").foregroundColor(LedgerColors.secondaryText))
                         .disabled(isActionBusy)
                         .textContentType(.newPassword)
                         .textInputAutocapitalization(.never)
@@ -511,7 +514,8 @@ struct DeviceSyncView: View {
                             passwordError = nil
                         }
 
-                    SecureField("Nhập lại mật khẩu", text: $confirmPassword)
+                    SecureField("Nhập lại mật khẩu", text: $confirmPassword,
+                                prompt: Text("Nhập lại mật khẩu").foregroundColor(LedgerColors.secondaryText))
                         .disabled(isActionBusy)
                         .textContentType(.newPassword)
                         .textInputAutocapitalization(.never)
@@ -563,11 +567,12 @@ struct DeviceSyncView: View {
             Section {
                 VStack(alignment: .leading, spacing: 6) {
                     if isRejoin {
-                        HStack(alignment: .top, spacing: 10) {
+                        HStack(alignment: .top, spacing: 12) {
                             Image(systemName: "exclamationmark.triangle")
                                 .symbolVariant(.none)
                                 .font(AppFont.body)
                                 .foregroundStyle(LedgerColors.attention)
+                                .frame(width: iconSize)
                                 .accessibilityHidden(true)
 
                             VStack(alignment: .leading, spacing: 4) {
@@ -596,7 +601,8 @@ struct DeviceSyncView: View {
 
             Section {
                 VStack(alignment: .leading, spacing: 10) {
-                    SecureField("Mật khẩu đồng bộ", text: $password)
+                    SecureField("Mật khẩu đồng bộ", text: $password,
+                                prompt: Text("Mật khẩu đồng bộ").foregroundColor(LedgerColors.secondaryText))
                         .disabled(isActionBusy)
                         .textContentType(.password)
                         .textInputAutocapitalization(.never)
@@ -690,6 +696,7 @@ struct DeviceSyncView: View {
                 } else {
                     HStack(spacing: 12) {
                         ProgressView()
+                            .frame(width: iconSize)
                         Text(verbatim: title)
                             .font(AppFont.body)
                             .foregroundStyle(.primary)
@@ -723,6 +730,7 @@ struct DeviceSyncView: View {
                         .symbolVariant(.none)
                         .font(AppFont.heading)
                         .foregroundStyle(LedgerColors.moneyIn)
+                        .frame(width: iconSize)
                         .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 4) {
@@ -753,7 +761,7 @@ struct DeviceSyncView: View {
                     performSyncNow()
                 } label: {
                     HStack(spacing: 12) {
-                        IconTile(symbol: "arrow.triangle.2.circlepath", size: 24)
+                        IconTile(symbol: "arrow.triangle.2.circlepath", size: iconSize)
                         Text("Đồng bộ ngay")
                             .font(AppFont.rowTitle)
                             .foregroundStyle(.primary)
@@ -775,7 +783,7 @@ struct DeviceSyncView: View {
                     HStack(alignment: dynamicTypeSize.isAccessibilitySize ? .top : .center, spacing: 12) {
                         IconTile(
                             symbol: copiedConnectionCode ? "checkmark" : "doc.on.doc",
-                            size: 24,
+                            size: iconSize,
                             tint: canCopyConnectionCode ? .primary : LedgerColors.secondaryText
                         )
 
@@ -812,7 +820,7 @@ struct DeviceSyncView: View {
             } header: {
                 Text("Thêm thiết bị")
                     .font(AppFont.sectionHeading)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(LedgerColors.accent)
                     .textCase(nil)
             }
 
@@ -847,11 +855,12 @@ struct DeviceSyncView: View {
     private func recoverySection(title: String, detail: String) -> some View {
         Group {
             Section {
-                HStack(alignment: .top, spacing: 10) {
+                HStack(alignment: .top, spacing: 12) {
                     Image(systemName: "exclamationmark.triangle")
                         .symbolVariant(.none)
                         .font(AppFont.body)
                         .foregroundStyle(LedgerColors.attention)
+                        .frame(width: iconSize)
                         .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 4) {
@@ -888,11 +897,12 @@ struct DeviceSyncView: View {
     private func failedSection(message: String) -> some View {
         Group {
             Section {
-                HStack(alignment: .top, spacing: 10) {
+                HStack(alignment: .top, spacing: 12) {
                     Image(systemName: "exclamationmark.circle")
                         .symbolVariant(.none)
                         .font(AppFont.body)
                         .foregroundStyle(LedgerColors.moneyOut)
+                        .frame(width: iconSize)
                         .accessibilityHidden(true)
 
                     Text(verbatim: message)
@@ -955,9 +965,10 @@ struct DeviceSyncView: View {
     // MARK: - Shared Rows
 
     private func inlineErrorRow(_ message: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
             Image(systemName: "exclamationmark.circle")
                 .symbolVariant(.none)
+                .frame(width: iconSize)
                 .accessibilityHidden(true)
             Text(verbatim: message)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1259,6 +1270,7 @@ struct DeviceSyncView: View {
 // MARK: - Take Over Sheet
 
 private struct TakeOverSyncSheet: View {
+    @ScaledMetric(relativeTo: .callout) private var iconSize: CGFloat = 24
     @Environment(\.dismiss) private var dismiss
 
     let minimumPasswordLength: Int
@@ -1292,11 +1304,12 @@ private struct TakeOverSyncSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                HStack(alignment: .top, spacing: 10) {
+                HStack(alignment: .top, spacing: 12) {
                     Image(systemName: "exclamationmark.triangle")
                         .symbolVariant(.none)
                         .font(AppFont.body)
                         .foregroundStyle(LedgerColors.attention)
+                        .frame(width: iconSize)
                         .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 6) {
@@ -1318,7 +1331,8 @@ private struct TakeOverSyncSheet: View {
                 .listRowBackground(LedgerColors.canvas)
 
                 VStack(alignment: .leading, spacing: 12) {
-                    SecureField("Mật khẩu mới (ít nhất \(minimumPasswordLength) ký tự)", text: $password)
+                    SecureField("Mật khẩu mới (ít nhất \(minimumPasswordLength) ký tự)", text: $password,
+                                prompt: Text("Mật khẩu mới (ít nhất \(minimumPasswordLength) ký tự)").foregroundColor(LedgerColors.secondaryText))
                         .textContentType(.newPassword)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -1334,7 +1348,8 @@ private struct TakeOverSyncSheet: View {
                             focusedField = .confirm
                         }
 
-                    SecureField("Nhập lại mật khẩu", text: $confirmPassword)
+                    SecureField("Nhập lại mật khẩu", text: $confirmPassword,
+                                prompt: Text("Nhập lại mật khẩu").foregroundColor(LedgerColors.secondaryText))
                         .textContentType(.newPassword)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -1353,9 +1368,10 @@ private struct TakeOverSyncSheet: View {
                         }
 
                     if let validationError {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
                             Image(systemName: "exclamationmark.circle")
                                 .symbolVariant(.none)
+                                .frame(width: iconSize)
                                 .accessibilityHidden(true)
                             Text(verbatim: validationError)
                                 .fixedSize(horizontal: false, vertical: true)

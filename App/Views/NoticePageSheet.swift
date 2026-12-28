@@ -8,10 +8,13 @@ struct NoticePageSheet: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dynamicTypeSize) private var size
     let notices: [ScreenReading.Notice]
+    @State private var amounts = SheetAmounts()
+    @State private var initialSelection = Set<String>()
     @State private var page: [ScreenNotice] = []
     @State private var selected = Set<String>()
     @State private var error: String?
 
+    private var actionTitle: String { count == 0 && hasBankRows ? "Lưu thông báo" : "Thêm \(count) giao dịch" }
     private var hasBankRows: Bool { page.contains { $0.state == .bank || ($0.held && selected.contains($0.id)) } }
     private var count: Int { page.filter { !$0.held && selected.contains($0.id) }.count }
 
@@ -32,11 +35,12 @@ struct NoticePageSheet: View {
                     ForEach(page) { item in
                         if item.selectable {
                             Button {
-                                if !selected.insert(item.id).inserted { selected.remove(item.id) }
+                                toggle(item)
                             } label: {
                                 row(item)
                             }
                             .buttonStyle(.plain)
+                            .disabled(amounts.hidden)
                             .accessibilityValue(selected.contains(item.id) ? "Đã chọn" : "Chưa chọn")
                         } else {
                             row(item)
@@ -60,13 +64,13 @@ struct NoticePageSheet: View {
             .readableColumn()
             .safeAreaInset(edge: .bottom) {
                 if !page.isEmpty {
-                    Button { save() } label: {
-                        Text(count == 0 && hasBankRows ? "Lưu thông báo" : "Thêm \(count) giao dịch")
-                            .font(AppFont.strong)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .contentShape(Rectangle())
+                    Button {
+                        if amounts.hidden { amounts.reveal() } else { save() }
+                    } label: {
+                        SheetActionLabel(title: amounts.hidden ? "Hiện số để kiểm tra" : actionTitle)
                     }
-                    .disabled(selected.isEmpty && !hasBankRows)
+                    .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
+                    .disabled(!amounts.hidden && selected.isEmpty && !hasBankRows)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 8)
                     // Rows scroll under the bar.
@@ -77,9 +81,11 @@ struct NoticePageSheet: View {
             .navigationTitle("Thông báo MoMo")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { if !page.isEmpty { amounts.button } }
                 ToolbarItem(placement: .cancellationAction) { Button("Đóng") { dismiss() } }
             }
         }
+        .interactiveDismissDisabled(selected != initialSelection)
         .holdsSync()
         .opacity(covered ? 0 : 1)
         .accessibilityHidden(covered)
@@ -103,14 +109,16 @@ struct NoticePageSheet: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
                 layout {
-                    let name = LedgerFormat.displayNote(item.memo ?? item.notice.title)
+                    let name = amounts.note(item.memo ?? item.notice.title)
                     Text(name).font(AppFont.rowTitle)
                         .accessibilityLabel(LedgerFormat.spoken(name))
                     if let amount = item.amount, let direction = item.direction {
                         if !size.isAccessibilitySize { Spacer() }
-                        let value = LedgerFormat.signedAmount(amount, direction: direction, masked: false)
+                        let value = LedgerFormat.signedAmount(amount, direction: direction, masked: amounts.hidden)
                         let label = direction == .incoming ? "Tiền vào" : "Tiền ra"
                         Text(value).font(AppFont.strong).monospacedDigit()
+                            .foregroundStyle(item.selectable ? (direction == .incoming ? LedgerColors.moneyIn : LedgerColors.moneyOut)
+                                             : LedgerColors.secondaryText)
                             .fixedSize(horizontal: !size.isAccessibilitySize, vertical: false)
                             .accessibilityLabel("\(label), \(LedgerFormat.spoken(value))")
                     }
@@ -143,8 +151,28 @@ struct NoticePageSheet: View {
 
     private func load() {
         do {
-            page = try NoticeStore.preview(notices, in: context)
-            selected = Set(page.filter { $0.state == .add }.map(\.id))
+            let items = try NoticeStore.preview(notices, in: context)
+            let initial = Set(items.filter { $0.state == .add }.map(\.id))
+            page = try NoticeStore.review(items, selected: initial, in: context)
+            selected = initial
+            initialSelection = initial
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func toggle(_ item: ScreenNotice) {
+        var next = selected
+        if !next.insert(item.id).inserted { next.remove(item.id) }
+        do {
+            let fresh = try NoticeStore.refresh(page, selected: selected, in: context)
+            guard fresh.page == page else {
+                page = fresh.page
+                selected = fresh.selected
+                throw NoticeError.pageChanged
+            }
+            page = try NoticeStore.review(page, selected: next, in: context)
+            selected = next
         } catch {
             self.error = error.localizedDescription
         }
@@ -156,8 +184,13 @@ struct NoticePageSheet: View {
             dismiss()
         } catch NoticeError.pageChanged {
             self.error = NoticeError.pageChanged.localizedDescription
-            load()
-            selected.removeAll()
+            do {
+                let fresh = try NoticeStore.refresh(page, selected: selected, in: context)
+                page = fresh.page
+                selected = fresh.selected
+            } catch {
+                self.error = error.localizedDescription
+            }
         } catch {
             self.error = error.localizedDescription
         }

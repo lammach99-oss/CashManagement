@@ -74,7 +74,7 @@ import UIKit
         guard !BackupEnvironment.demo, prompt == nil, phase == .active else { return "Hãy thử lại." }
         let context = LAContext()
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else {
-            return "Hãy đặt mật mã cho iPhone trước khi bật khóa ứng dụng."
+            return "Hãy đặt mật mã cho máy trước khi bật khóa ứng dụng."
         }
         prompt = context
         defer {

@@ -104,6 +104,24 @@ final class CalendarMonthTests: XCTestCase {
         XCTAssertEqual(dailyBuckets([LedgerItem<Int>](), month: feb, calendar: calendar).count, 28)
     }
 
+    func testGapDaysAreReachableWithoutAddingTransactions() throws {
+        let calendar = makeCalendar(identifier: "Asia/Ho_Chi_Minh")
+        let payment = date(2026, 3, 3, calendar: calendar)
+        let gap = date(2026, 3, 8, hour: 23, calendar: calendar)
+        let now = date(2026, 4, 1, calendar: calendar)
+        let items = [item(1, payment, 85_000)]
+        let grid = MonthGrid.make(items, month: payment, now: now, calendar: calendar,
+                                  gapDates: [payment, gap, gap, now])
+        let day = try XCTUnwrap(grid.cell(for: calendar.startOfDay(for: gap)))
+        XCTAssertTrue(day.isSelectable && day.hasActivity && day.hasGap)
+        XCTAssertEqual(day.itemCount, 0)
+        XCTAssertEqual(day.outgoing, 0)
+        XCTAssertEqual(day.incoming, 0)
+        XCTAssertEqual(grid.defaultSelectedDay, day.date)
+        XCTAssertEqual(grid.weeks.flatMap { $0 }.filter(\.hasGap).map(\.day), [3, 8])
+        XCTAssertEqual(grid.summary, MonthGrid.make(items, month: payment, now: now, calendar: calendar).summary)
+    }
+
     func testLeapYearFebruary2024() {
         let calendar = makeCalendar(identifier: "Asia/Ho_Chi_Minh")
         let feb = date(2024, 2, 1, calendar: calendar)

@@ -265,7 +265,7 @@ private struct RecurringTemplateRow: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             } else {
-                HStack(alignment: .center, spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: displayTitle)
                             .font(AppFont.rowTitle)

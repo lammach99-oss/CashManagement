@@ -57,6 +57,7 @@ public struct AmountExpression: Equatable {
     }
 
     public var isCalculation: Bool { !operations.isEmpty }
+    public var hasPendingOperation: Bool { isCalculation && entries[operations.count].value == nil }
 
     public func text(_ format: (Int64) -> String) -> String {
         var parts: [String] = []

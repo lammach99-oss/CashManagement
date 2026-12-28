@@ -130,7 +130,11 @@ struct PostingSession {
         result.warnings.compactMap { warning in
             switch warning {
             case .duplicate(let id):
-                return records[id].map { .possibleDuplicate(NoticeSnapshot($0)) }
+                guard let record = records[id], let posted = result.rows[id] else { return nil }
+                // A fallback match can leave both payments counted. Describe the actual proposed outcome.
+                var notice = NoticeSnapshot(record)
+                notice.possibleDuplicate = posted.possibleDuplicate
+                return .possibleDuplicate(notice)
             case .notEnough(let id, let amount):
                 return assets[id].map { .notEnough(card: $0.name, balance: amount) }
             }
@@ -260,9 +264,22 @@ enum EntryStore {
         return row
     }
 
+    // The wallet's displayed update time can also be a later debit. Only a balance reading covers a receipt.
+    static func receiptCard(at date: Date, in context: ModelContext) throws -> (card: CardChoice, covered: Bool) {
+        let wallets = try context.fetch(FetchDescriptor<StoredAsset>()).filter { $0.role == .cash && $0.selectableForEntry }
+        guard wallets.count == 1, let wallet = wallets.first else { return (.none, false) }
+        if let balanceDate = wallet.updatedAt, date <= balanceDate { return (.none, true) }
+        return (.asset(wallet.persistentModelID), false)
+    }
+
     static func draft(for id: PersistentIdentifier, in context: ModelContext) throws -> EntryDraft {
-        let row = NoticeSnapshot(try editable(id, in: context))
-        let fallback: CardChoice = row.isManual ? .none : try newDraft(in: context).card
+        let record = try editable(id, in: context)
+        let row = NoticeSnapshot(record)
+        var fallback: CardChoice = .none
+        if !row.isManual, let role = record.input?.source.profile.wallet {
+            let matches = try cards(in: context).filter { $0.role == role }
+            if matches.count == 1, let card = matches.first { fallback = .asset(card.id) }
+        }
         return row.draft(defaultCard: fallback, syncID: UUID().uuidString)
     }
 
@@ -370,6 +387,15 @@ enum EntryStore {
         guard let direction, let category = try categories(direction, in: context).first(where: { $0.id == id })
         else { throw EntryError.category }
         return category
+    }
+
+    static func wouldCountAfterCategory(_ categoryID: String?, id: PersistentIdentifier,
+                                        in context: ModelContext) throws -> Bool {
+        let row = try record(id, in: context)
+        guard row.possibleDuplicate, !row.isManual, row.source == BankSource.momo.rawValue,
+              row.direction == Direction.outgoing.rawValue, categoryID != nil else { return false }
+        _ = try resolveCategory(categoryID, direction: .outgoing, in: context)
+        return try PostingSession(in: context).result.wouldCountAfterCategory(categoryID, id: id, now: Date())
     }
 
     static func setCategory(_ categoryID: String?, id: PersistentIdentifier, in context: ModelContext) throws {

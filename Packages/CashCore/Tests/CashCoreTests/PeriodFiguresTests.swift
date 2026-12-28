@@ -21,6 +21,16 @@ final class PeriodFiguresTests: XCTestCase {
                    transfer: transfer, creditKind: credit)
     }
 
+    func testZeroNetWeekIsCountedButTransfersAndExcludedRowsAreNot() {
+        let rows = [row("buy", 50, .outgoing), row("refund", 50, category: "hoan-tien"),
+                    row("move", 50, at: date(2, 8), transfer: .collect),
+                    row("duplicate", 50, at: date(2, 15), duplicate: true)]
+        let weeks = PeriodFigures(rows, period: .month, start: date(2), calendar: calendar).buckets
+        XCTAssertEqual(weeks.map(\.hasCountedItems), [true, false, false, false])
+        XCTAssertEqual(weeks.first?.incoming, 0)
+        XCTAssertEqual(weeks.first?.outgoing, 0)
+    }
+
     // Same local month boundary and amounts as Code.test.js.
     func testRefundsOffsetSpendingWithinEachPeriod() throws {
         let feb = date(2)

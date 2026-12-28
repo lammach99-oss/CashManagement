@@ -466,12 +466,10 @@ private struct RootBottomBar: View {
                     .font(.system(size: dynamicTypeSize.isAccessibilitySize ? 22 : 19,
                                   weight: isSelected ? .medium : .regular))
 
-                if !dynamicTypeSize.isAccessibilitySize {
-                    Text(tab.title)
-                        .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                }
+                Text(tab.title)
+                    .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
             .foregroundStyle(foreground)
             .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)

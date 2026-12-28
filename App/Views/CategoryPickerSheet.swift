@@ -125,7 +125,9 @@ struct CategoryPickerSheet: View {
                         }
                         Button("Hủy", role: .cancel) {}
                     } message: {
-                        Text("Các giao dịch thuộc \u{201C}\(category.name)\u{201D} sẽ chuyển về Chưa phân loại.")
+                        if isConfirmingDelete.wrappedValue {
+                            Text(CategoryRuleStore.deletionMessage(for: category, in: context))
+                        }
                     }
                     .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
                     .listRowSeparatorTint(LedgerColors.separator)

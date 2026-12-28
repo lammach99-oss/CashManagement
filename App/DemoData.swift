@@ -168,6 +168,8 @@ enum DemoScreen: String {
                 fatalError("screenCheck: receipt count")
             }
             try checkPictureBalance(in: context)
+            try checkPictureDebt(in: context)
+            try checkDraftsAndPrices(in: context)
             FileHandle.standardError.write(Data("demo-ready\n".utf8))
         } catch {
             fatalError("screenCheck: receipt or wallet")
@@ -183,16 +185,32 @@ enum DemoScreen: String {
         let taken = Date().addingTimeInterval(-120)
         let earlier = taken.addingTimeInterval(-60)
         try AssetStore.setAmount(210_000, id: id, asOf: earlier, fromMoMo: true, in: context)
-        guard try EntryStore.cards(in: context).filter({ $0.role == .cash }).map(\.id) == [cash.id]
+        let choices = try EntryStore.cards(in: context)
+        guard choices.filter({ $0.role == .cash }).map(\.id) == [cash.id]
         else { fatalError("screenCheck: moved role") }
+        guard AssetStore.moMoTarget(opened: id, among: choices) == cash.id else { fatalError("screenCheck: wrong target") }
+        do {
+            try AssetStore.setHoldings([.gold(chi: 1)], id: cash.id, in: context)
+            fatalError("screenCheck: converted receiving card")
+        } catch AssetError.moMoCard {}
         try AssetStore.delete(id: cash.id, in: context)
-        try AssetStore.setAmount(300_000, id: bank.id, asOf: earlier, fromMoMo: true, in: context)
+        do {
+            try AssetStore.setAmount(300_000, id: bank.id, asOf: earlier, fromMoMo: true, in: context)
+            fatalError("screenCheck: bank accepted wallet total")
+        } catch AssetError.moMoBank {}
         try AssetStore.setAmount(215_000, id: id, asOf: earlier, in: context)
         guard try !EntryStore.cards(in: context).contains(where: { $0.role == .cash })
         else { fatalError("screenCheck: ordinary picture claimed role") }
         try AssetStore.setAmount(220_000, id: id, asOf: earlier, fromMoMo: true, in: context)
         guard try EntryStore.cards(in: context).filter({ $0.role == .cash }).map(\.id) == [id]
         else { fatalError("screenCheck: missing role") }
+
+        let wallet = try EntryStore.cards(in: context)
+        guard try EntryStore.receiptCard(at: earlier, in: context).covered,
+              try EntryStore.receiptCard(at: earlier.addingTimeInterval(-1), in: context).card == .none,
+              try EntryStore.receiptCard(at: taken, in: context).card == .asset(id),
+              AssetStore.moMoTarget(opened: bank.id, among: wallet) == id
+        else { fatalError("screenCheck: receipt boundary") }
 
         for (offset, amount) in [(-30.0, "18.000"), (30.0, "27.000")] {
             try NoticeStore.record(BankNotice(source: .momo, title: "Mây đã thanh toán dịch vụ bằng tiền Quỹ",
@@ -206,12 +224,62 @@ enum DemoScreen: String {
         else { fatalError("screenCheck: wrong entries after capture") }
         try NoticeStore.record(BankNotice(source: .techcombank, title: "+ VND 12,000", subtitle: "",
                                           body: "Số dư: VND 312,000", receivedAt: taken), in: context)
+        guard try EntryStore.receiptCard(at: taken.addingTimeInterval(1), in: context).card == .asset(id)
+        else { fatalError("screenCheck: a later debit is not a balance reading") }
         for target in [id, bank.id] {
             do {
                 try AssetStore.setAmount(1, id: target, asOf: earlier, in: context)
                 fatalError("screenCheck: older picture accepted")
             } catch AssetError.olderPicture {}
         }
+    }
+
+    @MainActor
+    private static func checkPictureDebt(in context: ModelContext) throws {
+        let taken = Date().addingTimeInterval(-120)
+        var draft = CreditDraft(kind: .card, name: "Thẻ mẫu", amount: 120_000, remindersOn: false)
+        let id = try CreditStore.save(draft, editing: nil, pictureAt: taken, in: context)
+        guard try CreditStore.find(id, in: context).typedAt == taken else { fatalError("screenCheck: debt anchor") }
+        do {
+            try CreditStore.save(draft, editing: id, pictureAt: taken.addingTimeInterval(-1), in: context)
+            fatalError("screenCheck: older debt accepted")
+        } catch CreditError.olderPicture {}
+        let move = CreditMoveDraft(creditID: id, transfer: .payDebt, amount: 13_000)
+        _ = try CreditStore.record(move, accepting: [], in: context)
+        draft = try CreditStore.draft(for: id, in: context)
+        guard draft.amount == 107_000 else { fatalError("screenCheck: lost payment") }
+        do {
+            try CreditStore.save(draft, editing: id, pictureAt: taken.addingTimeInterval(1), in: context)
+            fatalError("screenCheck: ignored payment")
+        } catch CreditError.olderPicture {}
+    }
+
+    @MainActor
+    private static func checkDraftsAndPrices(in context: ModelContext) throws {
+        let cards = try EntryStore.cards(in: context)
+        for source in [BankSource.techcombank, .momo] {
+            let row = StoredNotice(BankNotice(source: source, title: "Mẫu", subtitle: "", body: "", receivedAt: Date()))
+            context.insert(row)
+            try AfterSave.saveOnly(context)
+            guard let target = cards.first(where: { $0.role == source.profile.wallet }),
+                  try EntryStore.draft(for: row.persistentModelID, in: context).card == .asset(target.id)
+            else { fatalError("screenCheck: wrong source") }
+        }
+        // The demo seeds every quote. Remove one from this in-memory fixture.
+        let quotes = try context.fetch(FetchDescriptor<StoredCoinPrice>())
+        for quote in quotes where quote.coinID == "bitcoin" { context.delete(quote) }
+        let asset = StoredAsset(name: "Ví thử giá", colorIndex: 0, sortOrder: 50)
+        asset.holdingsData = try JSONEncoder().encode([Holding.coin(id: "bitcoin", quantity: 1)])
+        context.insert(asset)
+        try AfterSave.saveOnly(context)
+        let store = PriceStore.shared
+        let ids = try store.requestedCoinIDs(extraCoinIDs: ["ethereum", "unknown"], in: context)
+        guard ids == ["bitcoin", "ethereum"], try AssetStore.load(in: context).contains(where: \.hasUnpricedHolding)
+        else { fatalError("screenCheck: draft prices") }
+        let count = try context.fetchCount(FetchDescriptor<DailyTotal>())
+        DailyTotal.record(in: context, now: Date().addingTimeInterval(-172_800))
+        guard try context.fetchCount(FetchDescriptor<DailyTotal>()) == count
+        else { fatalError("screenCheck: incomplete history") }
     }
 
     @MainActor
@@ -604,7 +672,7 @@ enum DemoScreen: String {
         let context = container.mainContext
         context.autosaveEnabled = false
         let cards = try EntryStore.cards(in: context)
-        guard let bank = cards.first(where: { $0.isAutomatic }), let cash = cards.first(where: { !$0.isAutomatic })
+        guard let bank = cards.first(where: { $0.isAutomatic }), let cash = cards.first(where: { $0.role == nil })
         else { fatalError("Missing test wallets") }
 
         func capture(_ title: String, _ body: String, at date: Date = Date()) throws -> StoredNotice {
@@ -639,6 +707,10 @@ enum DemoScreen: String {
             try EntryStore.save(draft, editing: id, accepting: warnings, in: context)
             try EntryStore.countDuplicate(id: notice.persistentModelID, in: context)
             guard try balance() == (outgoing ? 800_000 : 1_000_000) else { fatalError("Separate posting lost") }
+            try EntryStore.countDuplicate(id: notice.persistentModelID, counted: false, in: context)
+            guard !notice.countedByUser, notice.possibleDuplicate, try balance() == 900_000
+            else { fatalError("Undoing a separate posting did not restore the balance") }
+            try EntryStore.countDuplicate(id: notice.persistentModelID, in: context)
             try NoticeStore.delete(notice, in: context)
             guard try balance() == 900_000 else { fatalError("Lost wallet fallback") }
             let later = try capture(title, "Số dư: VND 900,000")
@@ -846,6 +918,16 @@ enum DemoScreen: String {
         }
         if version != .v13, assets.first(where: { $0.isAutomatic })?.amount != 15_000 {
             fatalError("Migration lost the Techcombank balance")
+        }
+        if version == .v11 {
+            // EntryDemo exercises holdings on the first manual wallet. Give an ordinary card a balance.
+            guard let manual = assets.first(where: { $0.role == nil }),
+                  let receiver = assets.first(where: { $0.role == .cash }) else { throw AssetError.missing }
+            try AssetStore.setAmount(1, id: manual.id, in: context)
+            let choices = try EntryStore.cards(in: context)
+            guard choices.first(where: { !$0.isAutomatic })?.id == manual.id,
+                  AssetStore.moMoTarget(opened: manual.id, among: choices) == receiver.id
+            else { fatalError("Migration changed the receiving wallet") }
         }
         try EntryDemo.checkMigration(in: context, backupFixture: version == .v13 ? url : nil)
         return container

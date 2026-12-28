@@ -30,6 +30,9 @@ struct AmountEntrySheet: View {
     let onRename: @MainActor (PersistentIdentifier, String) throws -> AssetSnapshot
     let onDelete: @MainActor (PersistentIdentifier) throws -> Void
 
+    @State private var amounts = SheetAmounts()
+    @State private var opening: AssetSnapshot
+    @State private var pendingReplacement: AssetSnapshot?
     @State private var asset: AssetSnapshot
     @State private var inputMode: SheetInputMode
     @State private var mode: EntryMode = .set
@@ -45,6 +48,21 @@ struct AmountEntrySheet: View {
     @State private var errorMessage: String?
     @State private var referenceNow = Date()
     @FocusState private var focusedField: QuantityFieldFocus?
+
+    private struct Input: Equatable {
+        let mode: SheetInputMode
+        let operation: EntryMode
+        let entry: AmountEntry
+        let category: QuantityCategory
+        let gold: String
+        let coins: [CoinEntryRow]
+    }
+
+    private let initial: Input
+    private var edited: Bool {
+        initial != Input(mode: inputMode, operation: mode, entry: entry, category: quantityCategory,
+                         gold: goldText, coins: coinRows)
+    }
 
     private var priceStore: PriceStore { PriceStore.shared }
 
@@ -62,11 +80,12 @@ struct AmountEntrySheet: View {
         self.onRename = onRename
         self.onDelete = onDelete
         _asset = State(initialValue: target.asset)
+        _opening = State(initialValue: target.asset)
 
         let resolvedInputMode: SheetInputMode
         if target.asset.usesGoldTrades {
             resolvedInputMode = .quantity
-        } else if target.asset.isAutomatic {
+        } else if target.asset.isAutomatic || target.asset.role == .cash {
             resolvedInputMode = .amount
         } else if let explicit = target.initialInputMode {
             resolvedInputMode = explicit
@@ -92,7 +111,8 @@ struct AmountEntrySheet: View {
             if case .gold(let chi) = holding { return chi }
             return nil
         }.first
-        _goldText = State(initialValue: existingGold.map { Quantity.text($0) } ?? "")
+        let gold = existingGold.map(Quantity.text) ?? ""
+        _goldText = State(initialValue: gold)
 
         let existingCoins = target.asset.holdings.compactMap { holding -> CoinEntryRow? in
             if case .coin(let id, let quantity) = holding {
@@ -101,6 +121,8 @@ struct AmountEntrySheet: View {
             return nil
         }
         _coinRows = State(initialValue: existingCoins)
+        initial = Input(mode: resolvedInputMode, operation: .set, entry: initialEntry,
+                        category: initialCategory, gold: gold, coins: existingCoins)
     }
 
     private var currentAmount: Int64 {
@@ -131,6 +153,7 @@ struct AmountEntrySheet: View {
         let goldUnitValue: HoldingValue? = (!asset.usesGoldTrades && inputMode == .quantity && quantityCategory == .gold)
             ? (try? priceStore.value(of: [.gold(chi: Decimal(1))], in: context))
             : nil
+        let hidesPrefill = amounts.hidden && initial.entry.value != nil && initial.entry == entry
         let canSaveNow = inputMode == .amount
             ? (entry.value != nil && computedResult != nil)
             : quantityState.canSave
@@ -143,14 +166,14 @@ struct AmountEntrySheet: View {
                             asset: asset,
                             inputMode: inputMode,
                             mode: mode,
-                            typedAmount: entry.value,
+                            typedAmount: hidesPrefill ? nil : entry.value,
                             currentAmount: currentAmount,
                             computedResult: computedResult,
                             amountValidationError: amountValidationError,
                             quantityState: quantityState
                         )
 
-                        if !asset.isAutomatic && !asset.usesGoldTrades {
+                        if asset.role == nil && !asset.usesGoldTrades {
                             Picker("Cách nhập", selection: $inputMode) {
                                 ForEach(SheetInputMode.allCases, id: \.self) { option in
                                     Text(option.title).tag(option)
@@ -201,7 +224,7 @@ struct AmountEntrySheet: View {
                                 },
                                 onRetryPrice: {
                                     Task { @MainActor in
-                                        await priceStore.refresh(force: true)
+                                        await priceStore.refresh(force: true, extraCoinIDs: Set(coinRows.map(\.id)))
                                     }
                                 }
                             )
@@ -222,9 +245,10 @@ struct AmountEntrySheet: View {
                                 onKey: { key in entry.append(key) },
                                 onDelete: { entry.deleteLast() }
                             )
+                            .disabled(hidesPrefill)
                         }
 
-                        saveButton(canSave: canSaveNow, quantityState: quantityState)
+                        saveButton(canSave: canSaveNow && !hidesPrefill, quantityState: quantityState)
                     }
                     .frame(maxWidth: ReadableColumn.maxWidth)
                     .padding(.horizontal, 20)
@@ -240,6 +264,7 @@ struct AmountEntrySheet: View {
                     .environment(\.bottomBarRoom, 0)
             }
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { amounts.button }
                 ToolbarItem(placement: .cancellationAction) {
                     Button(asset.usesGoldTrades ? "Xong" : "Hủy") {
                         dismiss()
@@ -275,9 +300,7 @@ struct AmountEntrySheet: View {
                         }
                         Button("Hủy", role: .cancel) {}
                     } message: {
-                        Text(SheetSync.shared.status != .disconnected
-                             ? "Thẻ này sẽ bị xóa khỏi máy này và cập nhật trong Google Sheet."
-                             : "Số tiền của thẻ này sẽ bị xóa khỏi máy này.")
+                        Text(deletionMessage)
                     }
                 }
                 ToolbarItemGroup(placement: .keyboard) {
@@ -333,9 +356,32 @@ struct AmountEntrySheet: View {
         .task {
             if !asset.isAutomatic { await priceStore.refresh(force: false) }
         }
+        .interactiveDismissDisabled(edited)
+        .environment(amounts)
         .holdsSync()
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
+    }
+
+    private var deletionMessage: String {
+        let base = SheetSync.shared.status != .disconnected
+            ? "Thẻ này sẽ bị xóa khỏi máy này và cập nhật trong Google Sheet."
+            : "Số tiền của thẻ này sẽ bị xóa khỏi máy này."
+        return asset.role == .cash ? base + " Thông báo MoMo sẽ không còn cập nhật thẻ nào." : base
+    }
+
+    private func balanceChanged(_ card: AssetSnapshot) -> Bool {
+        mode == .set && (opening.amount != card.amount || opening.updatedAt != card.updatedAt)
+    }
+
+    private func replacementMessage(_ card: AssetSnapshot) -> String {
+        var message = card.holdings.isEmpty ? "" :
+            "Số lượng đã nhập và giá tự động sẽ bị xóa. Thẻ chỉ giữ số tiền bạn nhập."
+        if balanceChanged(card) {
+            let balance = amounts.hidden ? LedgerFormat.maskedAmountSpoken : amounts.amount(card.amount)
+            message += " Số dư hiện tại là \(balance). Lưu sẽ thay số dư này."
+        }
+        return message
     }
 
     private func saveButton(canSave: Bool, quantityState: QuantityState) -> some View {
@@ -357,6 +403,20 @@ struct AmountEntrySheet: View {
         }
         .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
         .disabled(!canSave)
+        .confirmationDialog(
+            pendingReplacement?.holdings.isEmpty == false ? "Xóa số lượng đã nhập?" : "Số dư đã thay đổi",
+            isPresented: Binding(get: { pendingReplacement != nil }, set: { if !$0 { pendingReplacement = nil } }),
+            titleVisibility: .visible, presenting: pendingReplacement
+        ) { card in
+            if balanceChanged(card) && amounts.hidden {
+                Button("Hiện số để kiểm tra") { amounts.reveal() }
+            } else {
+                Button("Vẫn lưu", role: .destructive) { handleSaveAmount(confirming: card) }
+            }
+            Button("Hủy", role: .cancel) {}
+        } message: { card in
+            Text(replacementMessage(card))
+        }
     }
 
     private func evaluateQuantity() -> QuantityState {
@@ -380,7 +440,7 @@ struct AmountEntrySheet: View {
                 return QuantityState(
                     holdings: [],
                     valued: nil,
-                    validationError: "Số lượng không hợp lệ.",
+                    validationError: QuantityEntrySection.invalidQuantity,
                     hasIncompleteCoinRow: false,
                     canSave: false
                 )
@@ -425,7 +485,7 @@ struct AmountEntrySheet: View {
                     continue
                 }
                 guard let quantity = Quantity.parse(trimmed) else {
-                    validationError = validationError ?? "Số lượng không hợp lệ."
+                    validationError = validationError ?? QuantityEntrySection.invalidQuantity
                     continue
                 }
                 guard quantity > 0 else {
@@ -450,9 +510,22 @@ struct AmountEntrySheet: View {
     }
 
     @MainActor
-    private func handleSaveAmount() {
+    private func handleSaveAmount(confirming confirmed: AssetSnapshot? = nil) {
         guard let typed = entry.value, computedResult != nil else { return }
         do {
+            guard let current = try AssetStore.load(in: context).first(where: { $0.id == asset.id }) else {
+                throw AssetError.missing
+            }
+            asset = current
+            if let confirmed {
+                guard current == confirmed else {
+                    presentError("Thẻ vừa thay đổi. Hãy kiểm tra lại trước khi lưu.")
+                    return
+                }
+            } else if !current.holdings.isEmpty || balanceChanged(current) {
+                pendingReplacement = current
+                return
+            }
             try onSave(asset.id, typed, mode)
             dismiss()
         } catch {
@@ -517,6 +590,7 @@ private struct QuantityState {
 }
 
 private struct AmountNoteCard: View {
+    @Environment(SheetAmounts.self) private var amounts
     let asset: AssetSnapshot
     let inputMode: SheetInputMode
     let mode: EntryMode
@@ -562,7 +636,7 @@ private struct AmountNoteCard: View {
     private var amountDisplay: some View {
         if asset.usesGoldTrades {
             if asset.updatedAt != nil {
-                AmountText(value: LedgerFormat.displayAmount(asset.amount), smallerCurrency: true)
+                AmountText(value: amounts.amount(asset.amount), smallerCurrency: true)
                     .font(AppFont.hero)
                     .foregroundStyle(LedgerColors.onNote)
             } else {
@@ -577,17 +651,17 @@ private struct AmountNoteCard: View {
                     .font(AppFont.hero)
                     .foregroundStyle(LedgerColors.onNote)
             } else {
-                AmountText(value: LedgerFormat.displayAmount(currentAmount), smallerCurrency: true)
+                AmountText(value: amounts.amount(currentAmount), smallerCurrency: true)
                     .font(AppFont.hero)
                     .foregroundStyle(LedgerColors.onNote.opacity(0.72))
             }
         } else {
             if quantityState.validationError != nil || quantityState.holdings.isEmpty {
-                AmountText(value: LedgerFormat.displayAmount(currentAmount), smallerCurrency: true)
+                AmountText(value: amounts.amount(currentAmount), smallerCurrency: true)
                     .font(AppFont.hero)
                     .foregroundStyle(LedgerColors.onNote.opacity(0.72))
             } else if let liveAmount = quantityState.valued?.amount {
-                AmountText(value: LedgerFormat.displayAmount(liveAmount), smallerCurrency: true)
+                AmountText(value: amounts.amount(liveAmount), smallerCurrency: true)
                     .font(AppFont.hero)
                     .foregroundStyle(LedgerColors.onNote)
             } else {
@@ -610,7 +684,7 @@ private struct AmountNoteCard: View {
             if let amountValidationError {
                 errorFooter(amountValidationError)
             } else if let computedResult, mode != .set {
-                let resultText = "Sau khi lưu: \(LedgerFormat.displayAmount(computedResult))"
+                let resultText = "Sau khi lưu: \(amounts.amount(computedResult))"
                 Text(verbatim: resultText)
                     .font(AppFont.label)
                     .monospacedDigit()
@@ -658,7 +732,7 @@ private struct AmountNoteCard: View {
 
     private var previousAmountFooter: some View {
         let text = asset.updatedAt != nil
-            ? "Trước đó \(LedgerFormat.displayAmount(asset.amount))"
+            ? "Trước đó \(amounts.amount(asset.amount))"
             : "Chưa nhập"
         return Text(verbatim: text)
             .font(AppFont.label)

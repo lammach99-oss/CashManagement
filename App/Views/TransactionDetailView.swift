@@ -15,6 +15,9 @@ struct TransactionDetailView: View {
     @State private var reprocessError: String?
     @State private var showingCategoryPicker = false
     @State private var pendingCategorySuggestion: CategorySuggestion?
+    @State private var countingCategoryID: String?
+    @State private var confirmingCategory = false
+    @State private var isHistoryOnly = false
     @State private var activeCategorySuggestion: CategorySuggestion?
     @State private var showingCreditLinkPicker = false
     @State private var showingMovePicker = false
@@ -53,7 +56,7 @@ struct TransactionDetailView: View {
         List {
             DetailAmountHeader(snapshot: displaySnapshot)
 
-            if displaySnapshot.needsAttention {
+            if displaySnapshot.needsAttention || displaySnapshot.countedByUser {
                 DetailAttentionSection(
                     snapshot: displaySnapshot,
                     reprocessError: reprocessError,
@@ -67,6 +70,7 @@ struct TransactionDetailView: View {
 
             DetailInfoSection(
                 snapshot: displaySnapshot,
+                isHistoryOnly: isHistoryOnly,
                 calendar: calendar,
                 onPickCategory: {
                     showingCategoryPicker = true
@@ -137,6 +141,7 @@ struct TransactionDetailView: View {
             }
         }
         .sheet(isPresented: $showingCategoryPicker, onDismiss: {
+            if countingCategoryID != nil { confirmingCategory = true }
             if let suggestion = pendingCategorySuggestion {
                 pendingCategorySuggestion = nil
                 activeCategorySuggestion = suggestion
@@ -166,7 +171,16 @@ struct TransactionDetailView: View {
                 calendar: calendar
             )
         }
-        .holdsSync(while: confirmingDelete)
+        .holdsSync(while: confirmingDelete || confirmingCategory)
+        .alert("Tính khoản này vào chi tiêu?", isPresented: $confirmingCategory) {
+            Button("Chọn danh mục và tính") {
+                if let id = countingCategoryID { applyCategory(id) }
+                countingCategoryID = nil
+            }
+            Button("Hủy", role: .cancel) { countingCategoryID = nil }
+        } message: {
+            Text("Khoản này đang được xem là trùng nên chưa tính. Khi có danh mục, khoản sẽ vào Chi tiêu và có thể trừ vào thẻ.")
+        }
         .onLedgerRefresh { refreshLocalSnapshot() }
         .sheet(item: $quickEntryTarget) { target in
             QuickEntrySheet(target: target)
@@ -191,6 +205,20 @@ struct TransactionDetailView: View {
     @MainActor
     private func handleSetCategory(_ categoryID: String?) {
         do {
+            if try EntryStore.wouldCountAfterCategory(categoryID, id: displaySnapshot.id, in: context) {
+                countingCategoryID = categoryID
+                return
+            }
+        } catch {
+            actionError = error.localizedDescription
+            return
+        }
+        applyCategory(categoryID)
+    }
+
+    @MainActor
+    private func applyCategory(_ categoryID: String?) {
+        do {
             try EntryStore.setCategory(categoryID, id: displaySnapshot.id, in: context)
             if categoryID != nil && !displaySnapshot.isManual {
                 pendingCategorySuggestion = try? CategoryRuleStore.suggestion(for: displaySnapshot.id, in: context)
@@ -212,9 +240,9 @@ struct TransactionDetailView: View {
     }
 
     @MainActor
-    private func handleCountDuplicate() {
+    private func handleCountDuplicate(_ counted: Bool) {
         do {
-            try EntryStore.countDuplicate(id: displaySnapshot.id, in: context)
+            try EntryStore.countDuplicate(id: displaySnapshot.id, counted: counted, in: context)
         } catch {
             actionError = error.localizedDescription
         }
@@ -238,6 +266,7 @@ struct TransactionDetailView: View {
                 return
             }
             displaySnapshot = NoticeSnapshot(record)
+            isHistoryOnly = record.isHistoryOnly
         } catch { return }
     }
 }
@@ -297,7 +326,8 @@ private struct DetailAttentionSection: View {
     let reprocessError: String?
     let onReprocess: @MainActor () -> Void
     let onCompleteReview: () -> Void
-    let onCountDuplicate: @MainActor () -> Void
+    let onCountDuplicate: @MainActor (Bool) -> Void
+    @State private var confirmingCount = false
 
     var body: some View {
         Section {
@@ -312,15 +342,7 @@ private struct DetailAttentionSection: View {
                 .listRowSeparatorTint(LedgerColors.separator)
                 .listRowBackground(LedgerColors.canvas)
 
-                Button("Phân tích lại") {
-                    onReprocess()
-                }
-                .font(AppFont.strong)
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
-                .listRowSeparatorTint(LedgerColors.separator)
-                .listRowBackground(LedgerColors.canvas)
+                actionRow("Phân tích lại", symbol: "arrow.clockwise", action: onReprocess)
 
                 if let reprocessError {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -351,15 +373,7 @@ private struct DetailAttentionSection: View {
             }
 
             if snapshot.needsReview {
-                Button("Nhập số tiền") {
-                    onCompleteReview()
-                }
-                .font(AppFont.strong)
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
-                .listRowSeparatorTint(LedgerColors.separator)
-                .listRowBackground(LedgerColors.canvas)
+                actionRow("Nhập số tiền", symbol: "pencil", action: onCompleteReview)
             }
 
             if snapshot.possibleDuplicate {
@@ -377,17 +391,45 @@ private struct DetailAttentionSection: View {
                 .listRowSeparatorTint(LedgerColors.separator)
                 .listRowBackground(LedgerColors.canvas)
 
-                Button("Tính giao dịch này") {
-                    onCountDuplicate()
+                if let amount = snapshot.amount, let direction = snapshot.direction {
+                    actionRow("Tính giao dịch này", symbol: "plus.circle") {
+                        confirmingCount = true
+                    }
+                    .holdsSync(while: confirmingCount)
+                    .confirmationDialog(
+                        "Tính giao dịch này?",
+                        isPresented: $confirmingCount,
+                        titleVisibility: .visible
+                    ) {
+                        Button("Tính giao dịch này") { onCountDuplicate(true) }
+                        Button("Hủy", role: .cancel) {}
+                    } message: {
+                        let value = LedgerFormat.signedAmount(amount, direction: direction)
+                        Text("Khoản \(value) sẽ được tính riêng và có thể làm thay đổi số dư thẻ. Nếu trùng, bạn sẽ tính khoản này hai lần.")
+                    }
                 }
-                .font(AppFont.strong)
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
-                .listRowSeparatorTint(LedgerColors.separator)
-                .listRowBackground(LedgerColors.canvas)
+            } else if snapshot.countedByUser {
+                actionRow("Không tính giao dịch này", symbol: "minus.circle") {
+                    onCountDuplicate(false)
+                }
             }
         }
+    }
+
+    private func actionRow(_ title: String, symbol: String, action: @escaping @MainActor () -> Void) -> some View {
+        Button {
+            action()
+        } label: {
+            Label(title, systemImage: symbol)
+                .symbolVariant(.none)
+                .labelStyle(.titleAndIcon)
+        }
+        .font(AppFont.strong)
+        .foregroundStyle(.primary)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
+        .listRowSeparatorTint(LedgerColors.separator)
+        .listRowBackground(LedgerColors.canvas)
     }
 }
 
@@ -423,7 +465,9 @@ private struct AttentionMessageRow: View {
 }
 
 private struct DetailInfoSection: View {
+    @ScaledMetric(relativeTo: .body) private var categoryIconSize: CGFloat = 22
     let snapshot: NoticeSnapshot
+    let isHistoryOnly: Bool
     let calendar: Calendar
     let onPickCategory: () -> Void
     let onPickCreditLink: () -> Void
@@ -462,14 +506,14 @@ private struct DetailInfoSection: View {
                                 categoryID: displayCategory == nil ? nil : snapshot.categoryID,
                                 caption: displayCategory ?? "Chưa phân loại",
                                 placement: .beside,
-                                size: 22,
+                                size: categoryIconSize,
                                 captionFont: AppFont.body,
                                 captionColor: displayCategory == nil ? LedgerColors.secondaryText : .primary
                             )
                             Image(systemName: "chevron.right")
                                 .symbolVariant(.none)
                                 .font(AppFont.caption)
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(LedgerColors.secondaryText)
                                 .accessibilityHidden(true)
                         }
                     } label: {
@@ -500,7 +544,7 @@ private struct DetailInfoSection: View {
                             Image(systemName: "chevron.right")
                                 .symbolVariant(.none)
                                 .font(AppFont.caption)
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(LedgerColors.secondaryText)
                                 .accessibilityHidden(true)
                         }
                     } label: {
@@ -536,7 +580,7 @@ private struct DetailInfoSection: View {
                             Image(systemName: "chevron.right")
                                 .symbolVariant(.none)
                                 .font(AppFont.caption)
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(LedgerColors.secondaryText)
                                 .accessibilityHidden(true)
                         }
                     } label: {
@@ -555,8 +599,13 @@ private struct DetailInfoSection: View {
                 .listRowBackground(LedgerColors.canvas)
             }
 
+            if isHistoryOnly {
+                infoRow(label: "Thẻ", value: "Chỉ bổ sung lịch sử, không đổi số dư")
+            }
+
             if !snapshot.sourceName.isEmpty {
-                infoRow(label: snapshot.isManual ? "Nguồn" : "Ngân hàng", value: snapshot.sourceName)
+                let isWallet = snapshot.sourceName == BankSource.momo.profile.name
+                infoRow(label: snapshot.isManual || isWallet ? "Nguồn" : "Ngân hàng", value: snapshot.sourceName)
             }
 
             if snapshot.isManual && snapshot.transfer == .betweenCards {

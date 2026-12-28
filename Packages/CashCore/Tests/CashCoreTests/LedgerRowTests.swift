@@ -141,6 +141,24 @@ extension LedgerRowTests {
         XCTAssertTrue(LedgerQuery(kind: .needsAttention).matches(row, hidingAmounts: false))
     }
 
+    func testAttentionLinkCountsEachMatchingRowOnce() {
+        var review = Row(id: "a", receivedAt: date, sourceName: "")
+        review.reviewReason = "Cần xem lại"
+        var duplicate = giaoDich()
+        duplicate.possibleDuplicate = true
+        var both = Row(id: "b", receivedAt: date, sourceName: "")
+        both.possibleDuplicate = true
+        var counted = Row(id: "c", receivedAt: date, sourceName: "")
+        counted.processed = true
+        counted.countedByUser = true
+
+        let query = LedgerQuery(kind: .needsAttention)
+        let rows = [review, duplicate, both, counted]
+        XCTAssertEqual(rows.filter(\.needsAttention).map(\.id), ["a", "một", "b"])
+        XCTAssertEqual(rows.filter { query.matches($0, hidingAmounts: true) }, rows.filter(\.needsAttention))
+        XCTAssertTrue(query.matches(duplicate, hidingAmounts: false))
+    }
+
     func testTimTheKhoanNoVaChuyenTien() {
         var row = giaoDich()
         let missing = LedgerQuery(category: .uncategorized)

@@ -60,7 +60,7 @@ public enum Holding: Codable, Equatable, Hashable {
 public enum Quantity {
     public static func parse(_ text: String) -> Decimal? {
         let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard input.range(of: #"^(?:[0-9]+|[0-9]{1,3}(?:\.[0-9]{3})+)(?:,[0-9]+)?$"#,
+        guard input.range(of: #"^(?:[0-9]+|[1-9][0-9]{0,2}(?:\.[0-9]{3})+)(?:,[0-9]+)?$"#,
                           options: .regularExpression) != nil else { return nil }
         let number = input.replacingOccurrences(of: ".", with: "").replacingOccurrences(of: ",", with: ".")
         // Decimal(string:) accepts prefixes and can silently truncate excess digits.

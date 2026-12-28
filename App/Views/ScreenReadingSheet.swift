@@ -1,10 +1,47 @@
 import CashCore
+import Observation
 import Photos
 import PhotosUI
 import SwiftData
 import SwiftUI
 
+@MainActor @Observable
+final class SheetAmounts {
+    private var revealed = false
+    var hidden: Bool { LedgerFormat.hidesAmounts && !revealed }
+
+    func reveal() { revealed = true }
+    func amount(_ value: Int64) -> String { hidden ? LedgerFormat.maskedAmount : LedgerFormat.unsignedAmount(value) }
+    func plain(_ value: Int64) -> String { hidden ? LedgerFormat.maskedAmount : LedgerFormat.plainAmount(value) }
+    func note(_ value: String) -> String { hidden ? LedgerFormat.displayNote(value) : value }
+
+    func maskedField(_ label: String, alignment: TextAlignment) -> some View {
+        Text(LedgerFormat.maskedAmount)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: alignment == .trailing ? .trailing : .leading)
+            .accessibilityLabel("\(label), \(LedgerFormat.maskedAmountSpoken)")
+    }
+
+    @ViewBuilder var button: some View {
+        if hidden { Button("Hiện số") { self.reveal() } }
+    }
+}
+
+struct SheetActionLabel: View {
+    let title: String
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Text(title)
+            .font(AppFont.strong)
+            .foregroundStyle(LedgerColors.onAccent)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background(LedgerColors.action.opacity(enabled ? 1 : 0.4),
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
 struct ScreenReadingSheet: View {
+    @State private var amounts = SheetAmounts()
     @Environment(\.dismiss) private var dismiss
     let target: QuickEntryTarget
     let reading: ScreenReading?
@@ -14,6 +51,7 @@ struct ScreenReadingSheet: View {
     var body: some View {
         let covered = AppLock.shared.isLocked || AppLock.shared.isCovered
         content
+            .environment(amounts)
             .opacity(covered ? 0 : 1)
             .accessibilityHidden(covered)
             .disabled(covered)
@@ -52,9 +90,15 @@ struct ScreenReadingSheet: View {
                                       : "Không xác định được giao dịch, dư nợ hoặc số dư. Bạn có thể nhập tay.")
                                 .multilineTextAlignment(.center)
                                 .foregroundStyle(LedgerColors.secondaryText)
-                            if debt { manualDebt }
-                            Button { fallback = .entry } label: { Text("Nhập giao dịch").tapArea() }
-                            if !debt { manualDebt }
+                            Button { fallback = debt ? .credit : .entry } label: {
+                                SheetActionLabel(title: debt ? "Nhập dư nợ" : "Nhập giao dịch")
+                            }
+                            .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
+                            if debt {
+                                Button { fallback = .entry } label: { Text("Nhập giao dịch").tapArea() }
+                            } else {
+                                manualDebt
+                            }
                             if let capture = target.capture {
                                 if !capture.amounts.isEmpty {
                                     Button { fallback = .balance } label: { Text("Cập nhật số dư").tapArea() }
@@ -85,12 +129,14 @@ private extension Text {
 }
 
 private struct RecognizedText: View {
+    @Environment(SheetAmounts.self) private var amounts
     let lines: [String]
 
     var body: some View {
         if !lines.isEmpty {
             DisclosureGroup {
-                Text(verbatim: LedgerFormat.hidesAmounts ? LedgerFormat.hiddenRawNoticeText : lines.joined(separator: "\n"))
+                amounts.button
+                Text(verbatim: amounts.hidden ? LedgerFormat.hiddenRawNoticeText : lines.joined(separator: "\n"))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } label: {
@@ -122,6 +168,7 @@ struct CardScreenshotButton: View {
 }
 
 private struct CardScreenshotSheet: View {
+    @State private var amounts = SheetAmounts()
     @Environment(\.dismiss) private var dismiss
     let card: CardScreenshotButton.Card
     @State private var lines: [String] = []
@@ -186,6 +233,7 @@ private struct CardScreenshotSheet: View {
         .opacity(covered ? 0 : 1)
         .accessibilityHidden(covered)
         .disabled(covered)
+        .environment(amounts)
         .task(id: photo) {
             if capture == nil, failure == nil, issue == nil || photo != nil {
                 await read(photo)
@@ -300,6 +348,8 @@ struct ScreenCardMemory {
 }
 
 private struct ConfirmationPage<Fields: View>: View {
+    @Environment(SheetAmounts.self) private var amounts
+    @State private var confirmingDiscard = false
     @Environment(\.dismiss) private var dismiss
     let title: String
     let capturedAt: Date?
@@ -307,6 +357,8 @@ private struct ConfirmationPage<Fields: View>: View {
     let chooseAnother: (() -> Void)?
     let loaded: Bool
     let canSave: Bool
+    let edited: Bool
+    var fromPicture = true
     @Binding var error: String?
     let save: () -> Void
     let finishEditing: () -> Void
@@ -323,8 +375,15 @@ private struct ConfirmationPage<Fields: View>: View {
                                 .foregroundStyle(LedgerColors.secondaryText)
                         }
                         if let chooseAnother {
-                            Button(action: chooseAnother) { Text(backTitle).tapArea() }
+                            Button {
+                                if edited { confirmingDiscard = true } else { chooseAnother() }
+                            } label: { Text(backTitle).tapArea() }
+                            .confirmationDialog("Bỏ thay đổi?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
+                                Button(backTitle, role: .destructive, action: chooseAnother)
+                                Button("Hủy", role: .cancel) {}
+                            }
                         }
+                        amounts.button
                         fields()
                     }
                     .padding(20)
@@ -340,7 +399,11 @@ private struct ConfirmationPage<Fields: View>: View {
                     Button("Hủy") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Lưu") { save() }.disabled(!loaded || !canSave)
+                    if fromPicture && amounts.hidden {
+                        Button("Hiện số để kiểm tra") { amounts.reveal() }
+                    } else {
+                        Button("Lưu") { save() }.disabled(!loaded || !canSave)
+                    }
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
@@ -348,6 +411,7 @@ private struct ConfirmationPage<Fields: View>: View {
                 }
             }
         }
+        .interactiveDismissDisabled(edited)
         .holdsSync()
         .alert("Hãy kiểm tra lại", isPresented: Binding(
             get: { error != nil },
@@ -363,6 +427,7 @@ private struct ConfirmationPage<Fields: View>: View {
 private enum ConfirmationField: Hashable { case name, amount, limit, bill }
 
 private struct ConfirmationMoney: View {
+    @Environment(SheetAmounts.self) private var amounts
     @Environment(\.dynamicTypeSize) private var size
     let title: String
     @Binding var value: String
@@ -373,7 +438,7 @@ private struct ConfirmationMoney: View {
     var body: some View {
         let stacked = size.isAccessibilitySize
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
-        let hidden = LedgerFormat.hidesAmounts
+        let hidden = amounts.hidden && !value.isEmpty && focus.wrappedValue != field
         let displayed = Binding<String>(get: {
             if !hidden, focus.wrappedValue != field, let number = Int64(value) {
                 return LedgerFormat.plainAmount(number)
@@ -385,21 +450,25 @@ private struct ConfirmationMoney: View {
         })
         layout {
             Text(title).font(AppFont.rowTitle).fixedSize(horizontal: !stacked, vertical: true)
-            Group {
-                if hidden {
-                    SecureField("Nhập số tiền", text: displayed)
-                } else {
-                    TextField("Nhập số tiền", text: displayed)
+            HStack(spacing: 4) {
+                Group {
+                    if hidden {
+                        Text(LedgerFormat.maskedAmount)
+                            .frame(maxWidth: .infinity, alignment: stacked ? .leading : .trailing)
+                    } else {
+                        TextField("Nhập số tiền", text: displayed)
+                            .focused(focus, equals: field)
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(stacked ? .leading : .trailing)
+                    }
                 }
+                .accessibilityLabel(title)
+                .accessibilityValue(hidden ? LedgerFormat.maskedAmountSpoken : displayed.wrappedValue + " đồng")
+                Text("₫").accessibilityHidden(true)
             }
-            .focused(focus, equals: field)
-            .keyboardType(.numberPad)
-            .multilineTextAlignment(stacked ? .leading : .trailing)
             .font(AppFont.strong)
             .monospacedDigit()
             .frame(minHeight: 44)
-            .accessibilityLabel(title)
-            .accessibilityValue(hidden ? LedgerFormat.maskedAmountSpoken : displayed.wrappedValue)
         }
     }
 }
@@ -423,7 +492,9 @@ private struct ConfirmationPicker<Options: View>: View {
             .labelsHidden()
             .pickerStyle(.menu)
             // The menu keeps its own inset. Line its text up with the amounts below.
-            .padding(stacked ? .leading : .trailing, -12)
+            .padding(.trailing, stacked ? 0 : -12)
+            .offset(x: stacked ? -12 : 0)
+            .frame(maxWidth: stacked ? .infinity : nil, alignment: .leading)
         }
         .frame(minHeight: 44)
         if !selection.canSave {
@@ -435,6 +506,9 @@ private struct ConfirmationPicker<Options: View>: View {
 }
 
 private struct DebtConfirmation: View {
+    @Environment(SheetAmounts.self) private var amounts
+    @State private var openedAt = Date()
+    @State private var initialSelection = ScreenCardChoice.unselected
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Environment(\.dynamicTypeSize) private var size
@@ -466,6 +540,13 @@ private struct DebtConfirmation: View {
         ScreenCardMemory(hasLimit: limit != nil, defaults: owed != nil && !BackupEnvironment.demo ? .standard : nil)
     }
 
+    private var pictureDate: Date? { owed == nil ? nil : min(capturedAt ?? openedAt, openedAt) }
+
+    private var hasEdits: Bool {
+        loaded && (selection != initialSelection || !name.isEmpty || amount != (owed.map { String($0) } ?? "")
+                   || editedDate || editedLimit || editedBill)
+    }
+
     private var keepBill: Bool {
         owed != nil && toPay == nil && !editedBill && selected != nil
     }
@@ -485,7 +566,7 @@ private struct DebtConfirmation: View {
     var body: some View {
         ConfirmationPage(title: owed == nil ? "Nhập dư nợ" : "Kiểm tra dư nợ", capturedAt: capturedAt,
                          chooseAnother: chooseAnother, loaded: loaded, canSave: selection.canSave,
-                         error: $error, save: save, finishEditing: { focus = nil }) {
+                         edited: hasEdits, fromPicture: owed != nil, error: $error, save: save, finishEditing: { focus = nil }) {
             ConfirmationPicker(title: "Thẻ tín dụng", selection: $selection) {
                 ForEach(cards) { card in
                     Text(card.name).tag(ScreenCardChoice.existing(card.id))
@@ -498,7 +579,7 @@ private struct DebtConfirmation: View {
                 fillDefaults()
             }
             if let selected {
-                let previous = LedgerFormat.displayAmount(selected.status.owed)
+                let previous = amounts.amount(selected.status.owed)
                 Text("Dư nợ hiện tại: \(previous)")
                     .font(AppFont.body)
                     .foregroundStyle(LedgerColors.secondaryText)
@@ -515,7 +596,7 @@ private struct DebtConfirmation: View {
                 editedLimit = true
             }
             if let saved = selected?.limit, let limit, saved != limit {
-                let old = LedgerFormat.displayAmount(saved)
+                let old = amounts.amount(saved)
                 let message = "Hạn mức trên ảnh khác hạn mức đã lưu (\(old)). Hãy kiểm tra lại thẻ."
                 Text(message)
                     .font(AppFont.strong)
@@ -574,6 +655,7 @@ private struct DebtConfirmation: View {
             try ScreenCapture.requireAvailable()
             cards = try EntryStore.creditCards(in: context)
             selection = try memory.choice(startingFrom: initialCreditID, among: cards, in: context)
+            initialSelection = selection
             amount = owed.map { String($0) } ?? ""
             fillDefaults()
             loaded = true
@@ -610,6 +692,9 @@ private struct DebtConfirmation: View {
             }
             var draft: CreditDraft
             if let selected {
+                if let pictureDate {
+                    try CreditStore.checkPicture(pictureDate, for: selected.id, in: context)
+                }
                 draft = try CreditStore.draft(for: selected.id, in: context)
                 guard draft.amount == selected.status.owed, draft.limit == selected.limit,
                       draft.schedule == selected.schedule, draft.billed == selected.billed else {
@@ -629,8 +714,8 @@ private struct DebtConfirmation: View {
                 error = "Lịch trả đã thay đổi. Hãy nhập lại số cần trả kỳ này hoặc xóa số cũ."
                 return
             }
-            // The ordinary edit path retains the active bill after payments without resetting its anchor twice.
-            let id = try CreditStore.save(draft, editing: selection.id, screenDue: keepBill ? nil : date, in: context)
+            let id = try CreditStore.save(draft, editing: selection.id, screenDue: keepBill ? nil : date,
+                                          pictureAt: pictureDate, in: context)
             memory.record(id, in: context)
             loaded = false
             dismiss()
@@ -641,6 +726,7 @@ private struct DebtConfirmation: View {
 }
 
 private struct AmountChoices: View {
+    @Environment(SheetAmounts.self) private var amounts
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var size
     let capture: ScreenCapture
@@ -663,9 +749,13 @@ private struct AmountChoices: View {
                         if let chooseAnother {
                             Button(action: chooseAnother) { Text("Chọn ảnh khác").tapArea() }
                         }
+                        if amounts.hidden {
+                            Button("Hiện số để kiểm tra") { amounts.reveal() }
+                                .frame(minHeight: 44)
+                        }
                         ForEach(capture.amounts.indices, id: \.self) { index in
                             Divider()
-                            choice(capture.amounts[index])
+                            choice(capture.amounts[index]).disabled(amounts.hidden)
                         }
                     }
                     .padding(20)
@@ -677,6 +767,7 @@ private struct AmountChoices: View {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Hủy") { dismiss() }
                     }
+                    ToolbarItem(placement: .topBarTrailing) { amounts.button }
                 }
             }
         }
@@ -685,8 +776,8 @@ private struct AmountChoices: View {
     private func choice(_ choice: ScreenReading.Amount) -> some View {
         let stacked = size.isAccessibilitySize
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
-        let label = choice.label.map(LedgerFormat.displayNote)
-        let amount = LedgerFormat.displayAmount(choice.value)
+        let label = choice.label.map(amounts.note)
+        let amount = amounts.amount(choice.value)
         return Button { chosen = choice.value } label: {
             layout {
                 if let label {
@@ -704,6 +795,8 @@ private struct AmountChoices: View {
 }
 
 private struct BalanceConfirmation: View {
+    @Environment(SheetAmounts.self) private var amounts
+    @State private var initialSelection = ScreenCardChoice.unselected
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     let value: Int64
@@ -730,13 +823,14 @@ private struct BalanceConfirmation: View {
     var body: some View {
         ConfirmationPage(title: "Kiểm tra số dư", capturedAt: capturedAt, backTitle: backTitle, chooseAnother: chooseAnother,
                          loaded: loaded, canSave: selected != nil && preview != nil,
+                         edited: loaded && (selection != initialSelection || amount != String(value)),
                          error: $error, save: save, finishEditing: { focus = nil }) {
             if asOf == openedAt {
                 Text("Không xác định được giờ chụp. Số dư được tính từ lúc mở ảnh này.")
                     .font(AppFont.label)
                     .foregroundStyle(LedgerColors.secondaryText)
             }
-            if initialID == nil {
+            if initialID == nil || fromMoMo {
                 ConfirmationPicker(title: "Thẻ tài sản", selection: $selection) {
                     ForEach(cards) { card in
                         Text(card.name).tag(ScreenCardChoice.existing(card.id))
@@ -746,18 +840,23 @@ private struct BalanceConfirmation: View {
                 Text(selected.name).font(AppFont.rowTitle)
             }
             if let selected {
-                let current = "Số dư hiện tại: \(LedgerFormat.displayAmount(selected.amount))"
+                if fromMoMo, let initialID, initialID != selected.id {
+                    Text("Ảnh này là số dư MoMo nên sẽ cập nhật thẻ \(selected.name).")
+                        .font(AppFont.label)
+                        .foregroundStyle(LedgerColors.secondaryText)
+                }
+                let current = "Số dư hiện tại: \(amounts.amount(selected.amount))"
                 Text(current)
                     .font(AppFont.body)
                     .foregroundStyle(LedgerColors.secondaryText)
                     .accessibilityLabel(LedgerFormat.spoken(current))
             }
             Divider()
-            ConfirmationMoney(title: "Số dư mới", value: $amount, field: .amount, focus: $focus)
+            ConfirmationMoney(title: "Số dư trên ảnh", value: $amount, field: .amount, focus: $focus)
             if let issue {
                 Text(issue).font(AppFont.strong)
             } else if let preview, preview.entryCount > 0 {
-                let text = "Có \(preview.entryCount) giao dịch sau lúc chụp, số dư sau khi lưu: \(LedgerFormat.displayAmount(preview.amount))"
+                let text = "Có \(preview.entryCount) giao dịch sau lúc chụp, số dư sau khi lưu: \(amounts.amount(preview.amount))"
                 Text(text).font(AppFont.body).accessibilityLabel(LedgerFormat.spoken(text))
             }
         }
@@ -769,16 +868,12 @@ private struct BalanceConfirmation: View {
     private func load() {
         do {
             try ScreenCapture.requireAvailable()
-            cards = try EntryStore.cards(in: context)
+            cards = try EntryStore.cards(in: context).filter { !fromMoMo || !$0.isAutomatic }
             if !loaded {
                 amount = String(value)
-                if let initialID {
-                    selection = .existing(initialID)
-                } else if fromMoMo {
-                    let roles = cards.filter { $0.role == .cash }
-                    let matches = roles.isEmpty ? cards.filter { $0.name.lowercased().contains("momo") } : roles
-                    if matches.count == 1, let card = matches.first { selection = .existing(card.id) }
-                }
+                let id = fromMoMo ? AssetStore.moMoTarget(opened: initialID, among: cards) : initialID
+                selection = id.map(ScreenCardChoice.existing) ?? .unselected
+                initialSelection = selection
             }
             if selection.canSave, selected == nil { throw AssetError.missing }
             loaded = true

@@ -3,6 +3,7 @@ import SwiftData
 import SwiftUI
 
 struct QuickEntrySheet: View {
+    @State private var amounts = SheetAmounts()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -19,13 +20,14 @@ struct QuickEntrySheet: View {
     @State private var initialDraft: EntryDraft? = nil
     @State private var initialEntryKind: EntryKind = .outgoing
     @State private var initialExpression = AmountExpression()
-    @State private var amountFocused = false
     @State private var isSaving = false
     @State private var categories: [SpendingCategory] = []
     @State private var cards: [AssetSnapshot] = []
     @State private var creditCards: [CreditSnapshot] = []
     @State private var keptCardName: String? = nil
     @State private var maxDate = Date()
+    @State private var isHistoryOnly = false
+    @State private var receiptCovered = false
     @State private var adjustedReceiptDate = false
     @State private var showRawNotice = false
     @State private var showingAddCategoryAlert = false
@@ -95,14 +97,14 @@ struct QuickEntrySheet: View {
     }
 
     private var masksAmount: Bool {
-        guard case .edit = target.mode else { return false }
-        return LedgerFormat.hidesAmounts && !amountFocused && initialExpression.value != nil
-            && expression == initialExpression
+        amounts.hidden && initialExpression.value != nil
     }
+
+    private var needsReview: Bool { receiptMarker != nil && amounts.hidden }
 
     private var canSave: Bool {
         guard !isSaving, let draft,
-              expression.problem == nil, let amount = expression.value, amount > 0 else {
+              !expression.hasPendingOperation, expression.problem == nil, let amount = expression.value, amount > 0 else {
             return false
         }
         if entryKind == .move {
@@ -184,30 +186,11 @@ struct QuickEntrySheet: View {
                                 masksAmount: masksAmount
                             ) {
                                 isContentFocused = false
-                                amountFocused = true
                             }
                             .padding(.vertical, 12)
 
                             contentInputRow
-                            if let receiptMarker {
-                                if adjustedReceiptDate {
-                                    Text("Giờ trên biên lai ở tương lai nên đã dùng giờ hiện tại.")
-                                        .font(AppFont.label)
-                                }
-                                Text(LedgerFormat.displayNote(receiptMarker))
-                                    .font(AppFont.label)
-                                    .foregroundStyle(LedgerColors.secondaryText)
-                                    .padding(.bottom, 8)
-                                if entryKind == .outgoing, let destination,
-                                   let source = cards.first(where: { $0.role == BankSource.momo.profile.wallet }) {
-                                    Button("Chuyển từ \(source.name) sang \(destination.name)") {
-                                        switchKind(to: .move)
-                                        draft?.card = .asset(source.id)
-                                        draft?.targetCardID = destination.id
-                                    }
-                                    .frame(minHeight: 44)
-                                }
-                            }
+                            receiptDetails(for: currentDraft)
 
                             Rectangle()
                                 .fill(LedgerColors.separator)
@@ -251,20 +234,26 @@ struct QuickEntrySheet: View {
                                     .fill(LedgerColors.separator)
                                     .frame(height: 0.5)
 
-                                WalletNotesStrip(
-                                    title: currentDraft.direction == .outgoing ? "Trả bằng" : "Nhận vào",
-                                    cards: cards,
-                                    creditCards: creditCards,
-                                    selectedCard: currentDraft.card,
-                                    unavailableCardName: keptCardName,
-                                    preview: cardPreview(currentDraft),
-                                    onSelect: { choice in
-                                        isContentFocused = false
-                                        draft?.card = choice
-                                        keptCardName = resolveKeptCardName(for: choice, among: cards)
-                                    }
-                                )
-                                .padding(.vertical, 2)
+                                if isHistoryOnly {
+                                    Text("Chỉ bổ sung lịch sử, không đổi số dư")
+                                        .font(AppFont.label)
+                                        .padding(.vertical, 12)
+                                } else {
+                                    WalletNotesStrip(
+                                        title: currentDraft.direction == .outgoing ? "Trả bằng" : "Nhận vào",
+                                        cards: cards,
+                                        creditCards: creditCards,
+                                        selectedCard: currentDraft.card,
+                                        unavailableCardName: keptCardName,
+                                        preview: cardPreview(currentDraft),
+                                        onSelect: { choice in
+                                            isContentFocused = false
+                                            draft?.card = choice
+                                            keptCardName = resolveKeptCardName(for: choice, among: cards)
+                                        }
+                                    )
+                                    .padding(.vertical, 2)
+                                }
                             }
 
                             Rectangle()
@@ -281,6 +270,10 @@ struct QuickEntrySheet: View {
                     .scrollBounceBehavior(.basedOnSize)
                     .scrollDismissesKeyboard(.interactively)
 
+                    Rectangle()
+                        .fill(LedgerColors.separator)
+                        .frame(height: 0.5)
+
                     VStack(spacing: 10) {
                         if !isContentFocused {
                             CalculatorKeypad(
@@ -291,6 +284,7 @@ struct QuickEntrySheet: View {
                                 onDelete: { expression.deleteLast() },
                                 onClear: { expression.clear() }
                             )
+                            .disabled(masksAmount)
                         }
 
                         saveButton
@@ -307,6 +301,7 @@ struct QuickEntrySheet: View {
             .navigationTitle(navigationTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { amounts.button }
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Hủy") {
                         dismiss()
@@ -336,10 +331,8 @@ struct QuickEntrySheet: View {
         .onLedgerRefresh {
             if didLoad { reloadChoices() } else { loadInitialState() }
         }
-        .onChange(of: isContentFocused) { _, focused in
-            if focused { amountFocused = false }
-        }
         .interactiveDismissDisabled(hasUnsavedChanges)
+        .environment(amounts)
         .holdsSync()
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
@@ -423,10 +416,44 @@ struct QuickEntrySheet: View {
         }
     }
 
+    @ViewBuilder
+    private func receiptDetails(for currentDraft: EntryDraft) -> some View {
+        if let receiptMarker {
+            if adjustedReceiptDate {
+                Text("Giờ trên biên lai ở tương lai nên đã dùng giờ hiện tại.")
+                    .font(AppFont.label)
+            }
+            if receiptCovered && currentDraft.card == .none {
+                Text("Số dư thẻ đã mới hơn biên lai này nên không trừ thêm.")
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.secondaryText)
+            }
+            Text(amounts.note(receiptMarker))
+                .accessibilityLabel(LedgerFormat.spoken(amounts.note(receiptMarker)))
+                .font(AppFont.label)
+                .foregroundStyle(LedgerColors.secondaryText)
+                .padding(.bottom, 8)
+            if entryKind == .outgoing, let destination,
+               let source = cards.first(where: { $0.role == BankSource.momo.profile.wallet }) {
+                Button("Chuyển từ \(source.name) sang \(destination.name)") {
+                    switchKind(to: .move)
+                    draft?.card = .asset(source.id)
+                    draft?.targetCardID = destination.id
+                }
+                .frame(minHeight: 44)
+            }
+        }
+    }
+
+    private var masksContent: Bool {
+        guard let saved = initialDraft?.content, saved == draft?.content else { return false }
+        return amounts.note(saved) != saved
+    }
+
     private var contentBinding: Binding<String> {
         Binding(
-            get: { draft?.content ?? "" },
-            set: { draft?.content = $0 }
+            get: { masksContent ? amounts.note(draft?.content ?? "") : draft?.content ?? "" },
+            set: { if !masksContent { draft?.content = $0 } }
         )
     }
 
@@ -440,6 +467,7 @@ struct QuickEntrySheet: View {
     private var contentInputRow: some View {
         HStack(spacing: 8) {
             TextField("Nội dung", text: contentBinding, axis: .vertical)
+                .disabled(masksContent)
                 .font(AppFont.body)
                 .lineLimit(1...3)
                 .focused($isContentFocused)
@@ -448,7 +476,7 @@ struct QuickEntrySheet: View {
                     isContentFocused = false
                 }
 
-            if !(draft?.content.isEmpty ?? true) {
+            if !masksContent && !(draft?.content.isEmpty ?? true) {
                 Button {
                     draft?.content = ""
                 } label: {
@@ -509,25 +537,18 @@ struct QuickEntrySheet: View {
 
     private var saveButton: some View {
         Button {
-            handleSaveTapped()
+            if needsReview { amounts.reveal() } else { handleSaveTapped() }
         } label: {
-            Text("Lưu")
-                .font(AppFont.strong)
-                .foregroundStyle(LedgerColors.onAccent)
-                .frame(maxWidth: .infinity, minHeight: 50, maxHeight: 50)
-                .background(
-                    canSave ? LedgerColors.action : LedgerColors.action.opacity(0.4),
-                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                )
+            SheetActionLabel(title: needsReview ? "Hiện số để kiểm tra" : "Lưu")
         }
         .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
-        .disabled(!canSave)
+        .disabled(!needsReview && !canSave)
         .confirmationDialog(
             "Xác nhận lưu giao dịch",
             isPresented: $showingWarningsConfirm,
             titleVisibility: .visible
         ) {
-            Button(confirmWarningButtonTitle) {
+            Button(CreditFormat.warningButton(pendingWarnings)) {
                 confirmSave()
             }
             Button("Hủy", role: .cancel) {
@@ -535,31 +556,13 @@ struct QuickEntrySheet: View {
                 isSaving = false
             }
         } message: {
-            Text(warningMessage)
+            Text(CreditFormat.warningMessage(pendingWarnings, now: maxDate, hidden: amounts.hidden))
         }
-    }
-
-    private var confirmWarningButtonTitle: String {
-        if pendingWarnings.count == 1, case .notEnough = pendingWarnings[0] {
-            return "Lưu và đưa thẻ về 0\u{00A0}₫"
-        }
-        return "Vẫn lưu"
     }
 
     private func duplicateSummary(_ notice: NoticeSnapshot) -> String {
         let time = LedgerFormat.lastSyncDateTime(notice.receivedAt, now: maxDate, calendar: LedgerFormat.calendar)
-        return "\(LedgerFormat.displayNote(notice.rowTitle)) (\(notice.sourceName), \(time))"
-    }
-
-    private var warningMessage: String {
-        pendingWarnings.map { warning in
-            switch warning {
-            case .possibleDuplicate(let notice):
-                return "Có giao dịch giống vậy: \(duplicateSummary(notice)). Vẫn lưu?"
-            case .notEnough(let card, let balance):
-                return "Thẻ \(card) chỉ còn \(LedgerFormat.displayAmount(balance)). Lưu và đưa thẻ về 0\u{00A0}₫?"
-            }
-        }.joined(separator: "\n")
+        return "\(amounts.note(notice.rowTitle(hidingAmounts: amounts.hidden))) (\(notice.sourceName), \(time))"
     }
 
     private func cardPreview(_ draft: EntryDraft) -> WalletPreview? {
@@ -567,12 +570,24 @@ struct QuickEntrySheet: View {
         var current = draft
         current.amount = amount
         if entryKind == .move {
+            if current.targetCardID == nil, case .asset(let id) = current.card,
+               let source = cards.first(where: { $0.id == id }), amount > source.amount {
+                return .missing(amount - source.amount)
+            }
             current.direction = .outgoing
             current.categoryID = nil
         } else {
             current.targetCardID = nil
         }
-        return try? EntryStore.preview(current, editing: editingID, in: context)
+        do {
+            return try EntryStore.preview(current, editing: editingID, in: context)
+        } catch EntryError.insufficient {
+            guard case .asset(let id) = current.card, let source = cards.first(where: { $0.id == id }),
+                  amount > source.amount else { return nil }
+            return .missing(amount - source.amount)
+        } catch {
+            return nil
+        }
     }
 
     @MainActor
@@ -641,21 +656,23 @@ struct QuickEntrySheet: View {
             case .new:
                 if case .payment(let amount, let date, let reference, let receiver, _)? = target.capture?.reading {
                     adjustedReceiptDate = date > maxDate
-                    let source = availableCards.first { $0.role == BankSource.momo.profile.wallet }
-                    loadedDraft = EntryDraft(amount: amount, content: receiver, date: date,
-                                             card: source.map { .asset($0.id) } ?? .none,
+                    let receipt = try EntryStore.receiptCard(at: date, in: context)
+                    receiptCovered = receipt.covered
+                    loadedDraft = EntryDraft(amount: amount, content: receiver, date: date, card: receipt.card,
                                              syncID: EntryStore.stableID("receipt\n" + reference))
                 } else {
                     loadedDraft = try EntryStore.newDraft(in: context)
                 }
-                if let id = target.cardID {
+                if receiptMarker == nil, let id = target.cardID {
                     loadedDraft.card = availableCards.contains(where: { $0.id == id }) ? .asset(id) : .none
                 }
                 loadedKind = loadedDraft.direction == .incoming ? .incoming : .outgoing
             case .edit(let id):
+                isHistoryOnly = try EntryStore.record(id, in: context).isHistoryOnly
                 loadedDraft = try EntryStore.draft(for: id, in: context)
                 loadedKind = loadedDraft.direction == .incoming ? .incoming : .outgoing
             case .review(let snapshot):
+                isHistoryOnly = try snapshot.isHistoryOnly(in: context)
                 loadedDraft = try EntryStore.draft(for: snapshot.id, in: context)
                 loadedKind = loadedDraft.direction == .incoming ? .incoming : .outgoing
             #if DEBUG
@@ -805,9 +822,9 @@ struct QuickEntrySheet: View {
 
     @MainActor
     private func handleSaveTapped() {
-        guard canSave,
+        guard !needsReview, canSave,
               var finalDraft = draft,
-              expression.problem == nil,
+              !expression.hasPendingOperation, expression.problem == nil,
               let amount = expression.value,
               amount > 0 else { return }
         isSaving = true
@@ -831,7 +848,8 @@ struct QuickEntrySheet: View {
 
     @MainActor
     private func confirmSave() {
-        guard isSaving, !pendingWarnings.isEmpty else { return }
+        guard canSave, !needsReview, !pendingWarnings.isEmpty else { return }
+        isSaving = true
         let accepted = pendingWarnings
         pendingWarnings = []
         commitSave(accepting: accepted)
@@ -884,6 +902,7 @@ struct QuickEntrySheet: View {
                 }
                 // Let the previous confirmation dismiss before presenting a changed warning.
                 Task { @MainActor in
+                    isSaving = false
                     pendingWarnings = warnings
                     showingWarningsConfirm = true
                 }
@@ -940,7 +959,7 @@ struct ExpressionAmountHeader: View {
         if let value = expression.value, value > 0 {
             return activeColor
         }
-        return LedgerColors.secondaryText.opacity(0.6)
+        return LedgerColors.secondaryText
     }
 
     private var accessibilityValueText: String {
@@ -959,11 +978,10 @@ struct ExpressionAmountHeader: View {
         let tokens = expression.text(LedgerFormat.plainAmount)
             .split(separator: " ")
             .map(String.init)
-        let hasPendingOperation = tokens.last.map { operatorWords[$0] != nil } ?? false
         let spokenExpression = tokens.map { operatorWords[$0] ?? $0 }.joined(separator: " ")
 
         var parts = [spokenExpression, problemMessage ?? displayValue]
-        if hasPendingOperation {
+        if expression.hasPendingOperation {
             parts.append("đang chờ số tiếp theo")
         }
         return parts.joined(separator: ", ")
@@ -1018,6 +1036,7 @@ struct ExpressionAmountHeader: View {
 }
 
 private struct QuickEntryCategoryGrid: View {
+    @Environment(\.modelContext) private var context
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .body) private var scaledIcon: CGFloat = 32
     private var iconSize: CGFloat { min(scaledIcon, 44) }
@@ -1067,7 +1086,9 @@ private struct QuickEntryCategoryGrid: View {
                         }
                         Button("Hủy", role: .cancel) {}
                     } message: {
-                        Text("Các giao dịch thuộc \u{201C}\(category.name)\u{201D} sẽ chuyển về Chưa phân loại.")
+                        if isConfirmingDelete.wrappedValue {
+                            Text(CategoryRuleStore.deletionMessage(for: category, in: context))
+                        }
                     }
             }
 
@@ -1134,13 +1155,14 @@ private struct QuickEntryCategoryGrid: View {
 }
 
 private struct CollapsibleRawNoticeRow: View {
+    @Environment(SheetAmounts.self) private var amounts
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let snapshot: NoticeSnapshot
     @Binding var isExpanded: Bool
 
     private var previewText: String {
-        if LedgerFormat.hidesAmounts {
+        if amounts.hidden {
             return LedgerFormat.hiddenRawNoticeText
         }
         let parts = [snapshot.title, snapshot.subtitle, snapshot.body]
@@ -1195,7 +1217,7 @@ private struct CollapsibleRawNoticeRow: View {
             .accessibilityHint(isExpanded ? "Chạm để thu gọn" : "Chạm để xem chi tiết")
 
             if isExpanded {
-                if LedgerFormat.hidesAmounts {
+                if amounts.hidden {
                     Text(LedgerFormat.hiddenRawNoticeText)
                         .font(AppFont.label)
                         .foregroundStyle(LedgerColors.secondaryText)

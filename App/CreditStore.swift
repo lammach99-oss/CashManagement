@@ -65,10 +65,11 @@ struct CreditMoveDraft {
 }
 
 enum CreditError: LocalizedError {
-    case missing, name, amount, schedule, reminders, plan, move
+    case missing, name, amount, schedule, reminders, plan, move, olderPicture
 
     var errorDescription: String? {
         switch self {
+        case .olderPicture: return "Dư nợ trên thẻ mới hơn ảnh này. Hãy chụp ảnh mới."
         case .missing: return "Không tìm thấy khoản vay hoặc thẻ này."
         case .name: return "Hãy nhập tên, không nhập số thẻ."
         case .amount: return "Hãy kiểm tra số tiền, hạn mức và số tiền trả mỗi kỳ."
@@ -112,10 +113,10 @@ enum CreditStore {
         }
     }
 
-    static func totals(in context: ModelContext) throws -> CreditTotals {
+    static func totals(assets supplied: [AssetSnapshot]? = nil, in context: ModelContext) throws -> CreditTotals {
         let now = Date()
         let credits = try context.fetch(FetchDescriptor<StoredCredit>())
-        let assets = try AssetStore.load(in: context).map(\.amount)
+        let assets = try (supplied ?? AssetStore.load(in: context)).map(\.amount)
         return CreditTotals(assets: Portfolio.total(assets), balances: credits.map { ($0.kind, $0.status(now: now).owed) })
     }
 
@@ -131,9 +132,21 @@ enum CreditStore {
                            originalAmount: value.status.owed, originalPaidPeriods: value.paidPeriods)
     }
 
+    static func checkPicture(_ date: Date, for id: PersistentIdentifier, in context: ModelContext) throws {
+        try checkPicture(date, for: find(id, in: context))
+    }
+
+    private static func checkPicture(_ date: Date, for credit: StoredCredit) throws {
+        let now = Date()
+        guard date >= credit.typedAt, !(credit.entries ?? []).contains(where: { row in
+            let since = row.creditAt ?? row.receivedAt
+            return since > date && since <= now && NoticeSnapshot(row).ledgerItem.creditEntry(for: credit.kind, since: since) != nil
+        }) else { throw CreditError.olderPicture }
+    }
+
     @discardableResult
     static func save(_ draft: CreditDraft, editing id: PersistentIdentifier?, screenDue: Date? = nil,
-                     accepting: [EntryWarning] = [],
+                     pictureAt: Date? = nil, accepting: [EntryWarning] = [],
                      in context: ModelContext) throws -> PersistentIdentifier {
         let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.filter(\.isNumber).count < 12 else { throw CreditError.name }
@@ -141,6 +154,7 @@ enum CreditStore {
               draft.daysBefore.isSubset(of: [0, 1, 3, 5, 7]) else { throw CreditError.reminders }
         let now = Date()
         let old = try id.map { try find($0, in: context) }
+        if let pictureAt, let old { try checkPicture(pictureAt, for: old) }
         let previous = try old.map { try snapshot($0, now: now) }
         if let previous, previous.kind != draft.kind { throw CreditError.move }
         let opening = draft.openingCard != .none
@@ -178,7 +192,7 @@ enum CreditStore {
             installment = result.monthlyPayment
             retype = previous?.status.owed != amount
         } else {
-            retype = screenDue != nil || previous == nil || (draft.originalAmount != amount && previous?.status.owed != amount)
+            retype = pictureAt != nil || screenDue != nil || previous == nil || (draft.originalAmount != amount && previous?.status.owed != amount)
         }
         let range = 1...Portfolio.maximumAmount
         guard let amount, (!retype || (0...Portfolio.maximumAmount).contains(amount) ||
@@ -228,7 +242,7 @@ enum CreditStore {
         } else if retype {
             credit.typed = opening ? 0 : amount
             // Even on a clock with coarse resolution the opening must follow the zero balance.
-            credit.typedAt = opening ? now.addingTimeInterval(-0.001) : now
+            credit.typedAt = opening ? now.addingTimeInterval(-0.001) : min(pictureAt ?? now, now)
         }
         credit.billed = bill
         credit.name = name
@@ -274,12 +288,16 @@ enum CreditStore {
         }
     }
 
-    static func markSettled(id: PersistentIdentifier, in context: ModelContext) throws {
+    static func markSettled(id: PersistentIdentifier, statement: Int? = nil, undo: Bool = false,
+                            in context: ModelContext) throws {
         let credit = try find(id, in: context)
         let now = Date()
-        guard case .monthly = credit.schedule, let key = credit.status(now: now).statementKey else { throw CreditError.schedule }
+        guard case .monthly = credit.schedule, let key = credit.status(now: now).statementKey,
+              statement == nil || statement == key, !undo || credit.settledStatement == key else {
+            throw CreditError.schedule
+        }
         try AfterSave.begin(in: context)
-        credit.settledStatement = key
+        credit.settledStatement = undo ? nil : key
         credit.updatedAt = now
         try AfterSave.commit(in: context)
     }
@@ -290,7 +308,7 @@ enum CreditStore {
         var amount: Int64?
         if case .toPay(let due, _) = status.state {
             amount = due
-        } else if status.owed > 0 {
+        } else if status.state == .open, status.owed > 0 {
             amount = min(credit.installment ?? status.owed, status.owed)
         }
         return CreditMoveDraft(creditID: id, transfer: credit.kind == .lent ? .collect : .payDebt,

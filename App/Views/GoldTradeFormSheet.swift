@@ -8,8 +8,23 @@ struct GoldTradeFormSheet: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let target: GoldTradeFormTarget
-    let hasExistingTrades: Bool
-    let typedCardChi: Decimal?
+    @State private var amounts = SheetAmounts()
+    @State private var firstCard: AssetSnapshot?
+    @State private var initial: Input?
+
+    private struct Input: Equatable {
+        let buy: Bool
+        let kind: GoldKind
+        let chi: String
+        let price: String
+        let date: Date
+        let note: String
+    }
+
+    private var input: Input {
+        Input(buy: isBuy, kind: kind, chi: chiText, price: parsedPrice.map { String($0) } ?? priceText,
+              date: date, note: note)
+    }
 
     @State private var isBuy = true
     @State private var kind: GoldKind = .sjc
@@ -24,14 +39,9 @@ struct GoldTradeFormSheet: View {
     @State private var didLoad = false
     @FocusState private var focusedField: FormField?
 
-    init(
-        target: GoldTradeFormTarget,
-        hasExistingTrades: Bool,
-        typedCardChi: Decimal?
-    ) {
+    // WalletCardDetail can open this form from a different card than the one the book will use.
+    init(target: GoldTradeFormTarget, hasExistingTrades _: Bool = false, typedCardChi _: Decimal? = nil) {
         self.target = target
-        self.hasExistingTrades = hasExistingTrades
-        self.typedCardChi = typedCardChi
     }
 
     private enum FormField: Hashable {
@@ -97,11 +107,7 @@ struct GoldTradeFormSheet: View {
     }
 
     private var canSave: Bool {
-        parsedChi != nil && parsedPrice != nil
-    }
-
-    private var showsFirstTradeBanner: Bool {
-        editingTrade == nil && !hasExistingTrades && typedCardChi != nil
+        initial != nil && parsedChi != nil && parsedPrice != nil
     }
 
     var body: some View {
@@ -109,8 +115,8 @@ struct GoldTradeFormSheet: View {
             VStack(spacing: 0) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        if showsFirstTradeBanner, let typedCardChi {
-                            firstTradeBanner(typedChi: typedCardChi)
+                        if let firstCard, !firstCard.holdings.isEmpty || firstCard.updatedAt != nil {
+                            firstTradeBanner(firstCard)
                         }
 
                         Picker("Loại giao dịch", selection: $isBuy) {
@@ -172,6 +178,7 @@ struct GoldTradeFormSheet: View {
             .navigationTitle(editingTrade == nil ? "Thêm giao dịch vàng" : "Sửa giao dịch vàng")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { amounts.button }
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Hủy") {
                         dismiss()
@@ -188,42 +195,30 @@ struct GoldTradeFormSheet: View {
         .onAppear {
             loadInitialState()
         }
+        .interactiveDismissDisabled(initial != nil && initial != input)
         .holdsSync()
         .presentationDetents([.large])
     }
 
-    private func firstTradeBanner(typedChi: Decimal) -> some View {
+    private func firstTradeBanner(_ card: AssetSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Sau khi lưu, số chỉ trên thẻ Vàng sẽ lấy từ sổ này. Hãy nhập cả số vàng đang có.")
+            Text("Khi lưu, thẻ “\(card.name)” sẽ lấy giá trị từ Sổ vàng thay cho số đã nhập. Hãy nhập cả số vàng đang có.")
                 .font(AppFont.label)
                 .foregroundStyle(LedgerColors.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
 
-            Button {
-                chiText = Quantity.text(typedChi)
-                storeError = nil
-            } label: {
-                let buttonLabel = LedgerFormat.hidesAmounts
-                    ? "Điền sẵn \(LedgerFormat.maskedAmount) chỉ"
-                    : "Điền sẵn \(Quantity.text(typedChi)) chỉ"
-                Text(verbatim: buttonLabel)
-                    .font(AppFont.labelStrong)
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .frame(minHeight: 44)
-                    .background(
-                        LedgerColors.controlFill,
-                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .accessibilityLabel(LedgerFormat.spoken(buttonLabel))
+            if case .gold(let chi)? = card.holdings.first {
+                let value = amounts.hidden ? LedgerFormat.maskedAmount : Quantity.text(chi)
+                Button("Điền sẵn \(value) chỉ") {
+                    chiText = Quantity.text(chi)
+                    storeError = nil
+                }
+                .font(AppFont.labelStrong)
+                .frame(minHeight: 44)
+                .accessibilityLabel(LedgerFormat.spoken("Điền sẵn \(value) chỉ"))
+                .disabled(amounts.hidden)
             }
-            .buttonStyle(.plain)
-
-            Rectangle()
-                .fill(LedgerColors.separator)
-                .frame(height: 0.5)
+            Divider()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -232,6 +227,11 @@ struct GoldTradeFormSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
                 chiInputRow
+                if !chiText.isEmpty && parsedChi == nil {
+                    Text(QuantityEntrySection.invalidQuantity)
+                        .font(AppFont.labelMedium)
+                        .foregroundStyle(LedgerColors.moneyOut)
+                }
                 Text("1 lượng = 10 chỉ")
                     .font(AppFont.label)
                     .foregroundStyle(LedgerColors.secondaryText)
@@ -269,12 +269,15 @@ struct GoldTradeFormSheet: View {
                         priceIsSuggested = true
                         storeError = nil
                     } label: {
-                        Text(verbatim: "Dùng giá tiệm (\(LedgerFormat.unsignedAmount(suggestedPrice)))")
+                        let label = "Dùng giá tiệm (\(amounts.amount(suggestedPrice)))"
+                        Text(verbatim: label)
+                            .accessibilityLabel(LedgerFormat.spoken(label))
                             .font(AppFont.labelStrong)
                             .foregroundStyle(.primary)
                             .frame(minHeight: 44, alignment: .leading)
                     }
                     .buttonStyle(.plain)
+                    .disabled(amounts.hidden)
                 }
             }
 
@@ -300,12 +303,21 @@ struct GoldTradeFormSheet: View {
                     .foregroundStyle(.primary)
                 Spacer(minLength: 8)
                 chiTextField(alignment: .trailing)
-                    .frame(maxWidth: 160)
+                    .frame(maxWidth: 180)
             }
         }
     }
 
+    @ViewBuilder
     private func chiTextField(alignment: TextAlignment) -> some View {
+        if amounts.hidden && editingTrade != nil {
+            amounts.maskedField("Số chỉ", alignment: alignment)
+        } else {
+            chiEditor(alignment: alignment)
+        }
+    }
+
+    private func chiEditor(alignment: TextAlignment) -> some View {
         TextField("0", text: $chiText)
             .keyboardType(.decimalPad)
             .multilineTextAlignment(alignment)
@@ -345,7 +357,16 @@ struct GoldTradeFormSheet: View {
         }
     }
 
+    @ViewBuilder
     private func priceTextField(alignment: TextAlignment) -> some View {
+        if amounts.hidden && (editingTrade != nil || priceIsSuggested) {
+            amounts.maskedField("Giá mỗi chỉ", alignment: alignment)
+        } else {
+            priceEditor(alignment: alignment)
+        }
+    }
+
+    private func priceEditor(alignment: TextAlignment) -> some View {
         TextField("0", text: $priceText)
             .keyboardType(.numberPad)
             .multilineTextAlignment(alignment)
@@ -400,7 +421,7 @@ struct GoldTradeFormSheet: View {
                         Text("Thành tiền")
                             .font(AppFont.label)
                             .foregroundStyle(LedgerColors.secondaryText)
-                        AmountText(value: liveTotal.map(LedgerFormat.unsignedAmount) ?? "\u{2013}")
+                        AmountText(value: liveTotal.map(amounts.amount) ?? "\u{2013}")
                             .font(AppFont.subtotal)
                             .foregroundStyle(liveTotal == nil ? LedgerColors.secondaryText : .primary)
                     }
@@ -410,7 +431,7 @@ struct GoldTradeFormSheet: View {
                             .font(AppFont.rowTitle)
                             .foregroundStyle(LedgerColors.secondaryText)
                         Spacer(minLength: 8)
-                        AmountText(value: liveTotal.map(LedgerFormat.unsignedAmount) ?? "\u{2013}")
+                        AmountText(value: liveTotal.map(amounts.amount) ?? "\u{2013}")
                             .font(AppFont.subtotal)
                             .foregroundStyle(liveTotal == nil ? LedgerColors.secondaryText : .primary)
                     }
@@ -423,6 +444,12 @@ struct GoldTradeFormSheet: View {
                 .fill(LedgerColors.separator)
                 .frame(height: 0.5)
         }
+    }
+
+    private var masksNote: Bool { initial?.note == note && amounts.note(note) != note }
+
+    private var noteBinding: Binding<String> {
+        Binding(get: { masksNote ? amounts.note(note) : note }, set: { if !masksNote { note = $0 } })
     }
 
     private var dateAndNoteSection: some View {
@@ -467,7 +494,8 @@ struct GoldTradeFormSheet: View {
                 Text("Ghi chú")
                     .font(AppFont.label)
                     .foregroundStyle(LedgerColors.secondaryText)
-                TextField("Ví dụ: Vàng đã có, tiệm mua…", text: $note)
+                TextField("Ví dụ: Vàng đã có, tiệm mua…", text: noteBinding)
+                    .disabled(masksNote)
                     .font(AppFont.body)
                     .focused($focusedField, equals: .note)
                     .submitLabel(.done)
@@ -515,6 +543,7 @@ struct GoldTradeFormSheet: View {
         switch target.mode {
         case .new:
             do {
+                firstCard = try GoldTradeStore.firstLinkTarget(in: context)
                 let draft = try GoldTradeStore.newDraft(in: context)
                 isBuy = draft.isBuy
                 kind = draft.kind
@@ -531,6 +560,7 @@ struct GoldTradeFormSheet: View {
                 }
             } catch {
                 storeError = error.localizedDescription
+                return
             }
 
         case .edit(let trade):
@@ -543,6 +573,7 @@ struct GoldTradeFormSheet: View {
             priceIsSuggested = false
             updateSuggestedPrice(replaceFieldIfSuggested: false)
         }
+        initial = input
     }
 
     @MainActor
@@ -576,6 +607,10 @@ struct GoldTradeFormSheet: View {
             note: note.trimmingCharacters(in: .whitespacesAndNewlines)
         )
         do {
+            if editingTrade == nil, try GoldTradeStore.firstLinkTarget(in: context) != firstCard {
+                storeError = "Thẻ vàng đã thay đổi. Hãy mở lại để kiểm tra trước khi lưu."
+                return
+            }
             try GoldTradeStore.save(draft, editing: editingTrade?.id, in: context)
             dismiss()
         } catch {

@@ -11,15 +11,24 @@ struct CreditFormSheet: View {
     let editingID: PersistentIdentifier?
     let initialKind: CreditKind?
     let onOpenInstallment: () -> Void
+    var onSaved: @MainActor (CreditKind) -> Void = { _ in }
 
     @State private var chosenKind: CreditKind?
     @State private var startedWithKind = false
+    @State private var priorKind: CreditKind?
 
     @State private var name = ""
     @State private var amountText = ""
     @State private var originalAmounts: [FormField: Int64] = [:]
     @State private var pendingWarnings: [EntryWarning] = []
     @State private var showingWarningsConfirm = false
+    @State private var billText = ""
+    @State private var billDue: Date?
+    @State private var billSchedule: CreditSchedule?
+    @State private var billUpdatedAt: Date?
+    @State private var repaymentCount = 0
+    @State private var confirmingRepayments = false
+    @State private var initialInputs: [AnyHashable] = []
     @State private var limitText = ""
     @State private var installmentText = ""
 
@@ -64,6 +73,7 @@ struct CreditFormSheet: View {
     private enum FormField: Hashable {
         case name
         case amount
+        case bill
         case limit
         case installment
         case note
@@ -110,20 +120,41 @@ struct CreditFormSheet: View {
         return CreditFormat.parseAmount(trimmed, allowZero: false)
     }
 
-    private var hasInvalidLimit: Bool {
-        let trimmed = limitText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !trimmed.isEmpty && parsedLimit == nil
-    }
-
     private var parsedInstallment: Int64? {
         let trimmed = installmentText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         return CreditFormat.parseAmount(trimmed, allowZero: false)
     }
 
-    private var hasInvalidInstallment: Bool {
-        let trimmed = installmentText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !trimmed.isEmpty && parsedInstallment == nil
+    private var showsBill: Bool {
+        chosenKind == .card && billDue != nil && effectiveSchedule == billSchedule
+    }
+
+    private var inputs: [AnyHashable] {
+        [name, amountText, limitText, billText, installmentText, scheduleMode, dueDay, statementDay,
+         onceDate, openingCard, paymentsAreSpending, spendingCategoryID ?? "", remindersOn,
+         daysBefore, reminderHour, reminderMinute, note]
+    }
+
+    private func amountError(_ field: FormField) -> String? {
+        switch field {
+        case .amount:
+            guard !amountText.isEmpty, parsedAmount == nil else { return nil }
+            return CreditFormat.amountHint(allowZero: isEditing || chosenKind == .card)
+        case .bill:
+            guard showsBill else { return nil }
+            guard let bill = CreditFormat.parseAmount(billText) else { return CreditFormat.amountHint(allowZero: true) }
+            if let debt = parsedAmount, bill > max(0, debt) { return "Số cần trả không được lớn hơn dư nợ." }
+        case .limit:
+            guard chosenKind == .card, !limitText.isEmpty, parsedLimit == nil else { return nil }
+            return CreditFormat.amountHint(allowZero: false)
+        case .installment:
+            guard chosenKind != .card, scheduleMode == .monthly, !installmentText.isEmpty,
+                  parsedInstallment == nil else { return nil }
+            return CreditFormat.amountHint(allowZero: false)
+        default: break
+        }
+        return nil
     }
 
     private var effectiveSchedule: CreditSchedule {
@@ -144,8 +175,7 @@ struct CreditFormSheet: View {
     private var canSave: Bool {
         guard chosenKind != nil else { return false }
         guard !trimmedName.isEmpty, parsedAmount != nil else { return false }
-        guard !hasInvalidLimit, !hasInvalidInstallment else { return false }
-        return true
+        return amountError(.bill) == nil && amountError(.limit) == nil && amountError(.installment) == nil
     }
 
     var body: some View {
@@ -200,6 +230,7 @@ struct CreditFormSheet: View {
             outgoingCategories = (try? EntryStore.categories(.outgoing, in: context)) ?? outgoingCategories
             loadInitialState()
         }
+        .interactiveDismissDisabled(didLoad && inputs != initialInputs)
         .holdsSync()
         .presentationDetents([.large])
     }
@@ -284,7 +315,7 @@ struct CreditFormSheet: View {
                 Image(systemName: "chevron.right")
                     .symbolVariant(.none)
                     .font(AppFont.caption)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(LedgerColors.secondaryText)
                     .accessibilityHidden(true)
             }
             .padding(.vertical, 14)
@@ -361,6 +392,7 @@ struct CreditFormSheet: View {
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
 
+            hairline
             saveButton
                 .frame(maxWidth: ReadableColumn.maxWidth)
                 .padding(.horizontal, 20)
@@ -376,7 +408,8 @@ struct CreditFormSheet: View {
                     .font(AppFont.label)
                     .foregroundStyle(LedgerColors.secondaryText)
 
-                TextField(namePlaceholder(for: kind), text: $name)
+                TextField(namePlaceholder(for: kind), text: $name,
+                          prompt: CreditFormat.prompt(namePlaceholder(for: kind)))
                     .font(AppFont.body)
                     .focused($focusedField, equals: .name)
                     .submitLabel(.next)
@@ -404,6 +437,16 @@ struct CreditFormSheet: View {
                 text: $amountText,
                 field: .amount
             )
+
+            if billDue != nil && !showsBill {
+                Text("Đổi lịch sẽ xóa số cần trả của kỳ cũ.")
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.attention)
+            }
+            if showsBill {
+                hairline
+                amountInputRow(title: "Cần trả kỳ này", placeholder: "0", text: $billText, field: .bill)
+            }
 
             if kind == .card {
                 hairline
@@ -534,6 +577,7 @@ struct CreditFormSheet: View {
                     .font(AppFont.rowTitle)
                     .foregroundStyle(.primary)
                 picker
+                    .padding(.leading, -12)
                     .frame(minHeight: 44, alignment: .leading)
             }
         } else {
@@ -580,7 +624,7 @@ struct CreditFormSheet: View {
             Text("Ghi chú (không bắt buộc)")
                 .font(AppFont.label)
                 .foregroundStyle(LedgerColors.secondaryText)
-            TextField("Thêm ghi chú…", text: $note, axis: .vertical)
+            TextField("Thêm ghi chú…", text: $note, prompt: CreditFormat.prompt("Thêm ghi chú…"), axis: .vertical)
                 .font(AppFont.body)
                 .lineLimit(1...4)
                 .focused($focusedField, equals: .note)
@@ -617,6 +661,12 @@ struct CreditFormSheet: View {
                     .frame(maxWidth: 170)
             }
         }
+        if let message = amountError(field) {
+            Text(verbatim: message)
+                .font(AppFont.label)
+                .foregroundStyle(LedgerColors.moneyOut)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func amountTextField(
@@ -628,7 +678,8 @@ struct CreditFormSheet: View {
         let masked = LedgerFormat.hidesAmounts && focusedField != field
             && originalAmounts[field].map(LedgerFormat.plainAmount) == text.wrappedValue
         let displayed = Binding(get: { masked ? "" : text.wrappedValue }, set: { text.wrappedValue = $0 })
-        return TextField(masked ? LedgerFormat.maskedAmount : placeholder, text: displayed)
+        let hint = masked ? LedgerFormat.maskedAmount : placeholder
+        return TextField(hint, text: displayed, prompt: CreditFormat.prompt(hint))
             .keyboardType(.numberPad)
             .multilineTextAlignment(alignment)
             .font(AppFont.strong)
@@ -664,7 +715,7 @@ struct CreditFormSheet: View {
             Text("Lưu")
                 .font(AppFont.strong)
                 .foregroundStyle(LedgerColors.onAccent)
-                .frame(maxWidth: .infinity, minHeight: 50, maxHeight: 50)
+                .frame(maxWidth: .infinity, minHeight: 50)
                 .background(
                     canSave ? LedgerColors.action : LedgerColors.action.opacity(0.4),
                     in: RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -672,6 +723,12 @@ struct CreditFormSheet: View {
         }
         .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
         .disabled(!canSave)
+        .confirmationDialog("Cập nhật các lần trả cũ?", isPresented: $confirmingRepayments, titleVisibility: .visible) {
+            Button("Cập nhật") { handleSave(confirmedCount: repaymentCount) }
+            Button("Hủy", role: .cancel) {}
+        } message: {
+            Text(CreditFormat.repaymentMessage(repaymentCount))
+        }
         .confirmationDialog(
             "Xác nhận lưu giao dịch",
             isPresented: $showingWarningsConfirm,
@@ -727,24 +784,20 @@ struct CreditFormSheet: View {
     private func selectNewKind(_ kind: CreditKind) {
         let apply = {
             chosenKind = kind
+            guard kind != priorKind else { return }
+            priorKind = kind
             errorMessage = nil
-            switch kind {
-            case .card:
-                scheduleMode = .monthly
-                dueDay = 15
-                statementDay = 0
-                remindersOn = true
-                paymentsAreSpending = false
-            case .loan:
-                scheduleMode = .monthly
-                dueDay = 15
-                remindersOn = true
-                paymentsAreSpending = false
-            case .lent:
-                scheduleMode = .once
+            limitText = ""
+            installmentText = ""
+            spendingCategoryID = nil
+            openingCard = .none
+            statementDay = 0
+            paymentsAreSpending = false
+            remindersOn = true
+            dueDay = 15
+            scheduleMode = kind == .lent ? .once : .monthly
+            if kind == .lent {
                 onceDate = LedgerFormat.calendar.date(byAdding: .day, value: 30, to: Date()) ?? Date()
-                remindersOn = true
-                paymentsAreSpending = false
             }
         }
         if reduceMotion {
@@ -760,6 +813,7 @@ struct CreditFormSheet: View {
     private func loadInitialState() {
         guard !didLoad else { return }
         didLoad = true
+        defer { initialInputs = inputs }
 
         if let editingID {
             do {
@@ -770,6 +824,19 @@ struct CreditFormSheet: View {
                 originalAmounts[.amount] = draft.amount
                 originalAmounts[.limit] = draft.limit
                 originalAmounts[.installment] = draft.installment
+                if draft.kind == .card, draft.billed != nil {
+                    let stored = try CreditStore.find(editingID, in: context)
+                    let status = stored.status(now: Date())
+                    if let start = status.statementKey, Credit.dayKey(stored.typedAt, calendar: LedgerFormat.calendar) >= start {
+                        let remaining: Int64
+                        if case .toPay(let due, _) = status.state { remaining = due } else { remaining = 0 }
+                        originalAmounts[.bill] = remaining
+                        billText = LedgerFormat.plainAmount(remaining)
+                        billDue = status.due
+                        billSchedule = draft.schedule
+                        billUpdatedAt = stored.updatedAt
+                    }
+                }
                 if let amount = draft.amount {
                     amountText = LedgerFormat.plainAmount(amount)
                 }
@@ -807,8 +874,8 @@ struct CreditFormSheet: View {
     }
 
     @MainActor
-    private func handleSave(accepting: [EntryWarning] = []) {
-        guard let kind = chosenKind, let amount = parsedAmount else { return }
+    private func handleSave(accepting: [EntryWarning] = [], confirmedCount: Int? = nil) {
+        guard canSave, let kind = chosenKind, let amount = parsedAmount else { return }
         focusedField = nil
 
         var draft = CreditDraft(kind: kind)
@@ -837,7 +904,27 @@ struct CreditFormSheet: View {
                     return
                 }
             }
-            try CreditStore.save(draft, editing: editingID, accepting: accepting, in: context)
+            if let count = try draft.changedRepayments(editing: editingID, in: context), count != confirmedCount {
+                repaymentCount = count
+                confirmingRepayments = true
+                return
+            }
+            var correctedDue: Date?
+            if showsBill, let editingID, let due = billDue, let bill = CreditFormat.parseAmount(billText),
+               bill != originalAmounts[.bill] || amount != originalAmounts[.amount] {
+                let stored = try CreditStore.find(editingID, in: context)
+                guard stored.updatedAt == billUpdatedAt, stored.status(now: Date()).owed == originalAmounts[.amount],
+                      Credit.isCurrentDue(due, schedule: draft.schedule, now: Date(), calendar: LedgerFormat.calendar) else {
+                    errorMessage = "Dư nợ hoặc kỳ trả đã thay đổi. Hãy mở lại để kiểm tra."
+                    return
+                }
+                if bill != originalAmounts[.bill] {
+                    draft.billed = bill
+                    correctedDue = due
+                }
+            }
+            try CreditStore.save(draft, editing: editingID, screenDue: correctedDue, accepting: accepting, in: context)
+            onSaved(kind)
             if draft.remindersOn {
                 Task { await Reminders.shared.requestPermissionIfNeeded() }
             }
@@ -845,5 +932,22 @@ struct CreditFormSheet: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+}
+
+extension CreditDraft {
+    @MainActor
+    func changedRepayments(editing id: PersistentIdentifier?, in context: ModelContext) throws -> Int? {
+        guard kind == .loan, let id else { return nil }
+        let loan = try CreditStore.find(id, in: context)
+        guard loan.paymentsAreSpending != paymentsAreSpending || loan.spendingCategoryID != spendingCategoryID else {
+            return nil
+        }
+        let payments = (loan.entries ?? []).compactMap(\.postingRow).filter { $0.direction == .outgoing }
+        guard !payments.isEmpty else { return nil }
+        let transfer: Transfer? = paymentsAreSpending ? nil : .payDebt
+        return payments.filter {
+            !$0.possibleDuplicate && ($0.transfer != transfer || $0.categoryID != spendingCategoryID)
+        }.count
     }
 }

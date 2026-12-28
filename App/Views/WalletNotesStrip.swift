@@ -6,6 +6,8 @@ import SwiftUI
 /// showing what is left and any warnings directly below.
 /// Used in QuickEntrySheet, CreditFormSheet, and CreditPaySheet.
 struct WalletNotesStrip: View {
+    @Environment(SheetAmounts.self) private var sheetAmounts: SheetAmounts?
+    private var amounts: SheetAmounts { sheetAmounts ?? SheetAmounts() }
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let title: String
@@ -65,10 +67,10 @@ struct WalletNotesStrip: View {
         case .asset:
             guard let card = selectedAsset else { return unavailableValueText }
             if case .remaining(let remaining) = preview {
-                return "\(card.name), còn \(LedgerFormat.displayPlainAmount(remaining))"
+                return "\(card.name), còn \(amounts.plain(remaining))"
             }
             if card.updatedAt != nil {
-                return "\(card.name), còn \(LedgerFormat.displayPlainAmount(card.amount))"
+                return "\(card.name), còn \(amounts.plain(card.amount))"
             }
             return "\(card.name), chưa nhập"
 
@@ -81,9 +83,9 @@ struct WalletNotesStrip: View {
                 owed = credit.status.owed
             }
             if owed < 0 {
-                return "\(credit.name), dư có \(CreditFormat.plainMagnitude(owed))"
+                return "\(credit.name), dư có \(magnitude(owed))"
             }
-            return "\(credit.name), nợ \(LedgerFormat.displayPlainAmount(owed))"
+            return "\(credit.name), nợ \(amounts.plain(owed))"
 
         case .none:
             return emptySelectionTitle
@@ -92,7 +94,7 @@ struct WalletNotesStrip: View {
 
     private var warningText: String? {
         if case .missing(let missing) = preview {
-            return "Thiếu \(LedgerFormat.displayAmount(missing))"
+            return "Thiếu \(amounts.amount(missing))"
         }
         if let credit = selectedCredit, let limit = credit.limit, limit > 0 {
             let owed: Int64
@@ -102,7 +104,7 @@ struct WalletNotesStrip: View {
                 owed = credit.status.owed
             }
             if owed > limit {
-                return "Vượt hạn mức \(LedgerFormat.displayAmount(owed - limit))"
+                return "Vượt hạn mức \(amounts.amount(owed - limit))"
             }
         }
         return nil
@@ -215,6 +217,7 @@ struct WalletNotesStrip: View {
                         .foregroundStyle(.primary)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
                     Image(systemName: "chevron.down")
                         .symbolVariant(.none)
                         .font(AppFont.caption)
@@ -253,15 +256,19 @@ struct WalletNotesStrip: View {
         }
     }
 
+    private func magnitude(_ value: Int64) -> String {
+        amounts.hidden ? LedgerFormat.maskedAmount : value.magnitude.formatted(.number.locale(LedgerFormat.locale))
+    }
+
     private func walletMenuSubtitle(_ card: AssetSnapshot) -> String {
         guard card.updatedAt != nil else { return "Chưa nhập" }
-        return "Còn \(LedgerFormat.displayPlainAmount(card.amount))"
+        return "Còn \(amounts.plain(card.amount))"
     }
 
     private func creditMenuSubtitle(_ credit: CreditSnapshot) -> String {
         if credit.status.owed < 0 {
-            return "Dư có \(CreditFormat.plainMagnitude(credit.status.owed))"
+            return "Dư có \(magnitude(credit.status.owed))"
         }
-        return "Nợ \(LedgerFormat.displayPlainAmount(credit.status.owed))"
+        return "Nợ \(amounts.plain(credit.status.owed))"
     }
 }

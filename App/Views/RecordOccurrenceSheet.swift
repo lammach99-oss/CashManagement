@@ -3,6 +3,7 @@ import SwiftData
 import SwiftUI
 
 struct RecordOccurrenceSheet: View {
+    @State private var amounts = SheetAmounts()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -40,7 +41,7 @@ struct RecordOccurrenceSheet: View {
     }
 
     private var canSave: Bool {
-        didLoad && expression.problem == nil && (expression.value ?? 0) > 0
+        didLoad && !expression.hasPendingOperation && expression.problem == nil && (expression.value ?? 0) > 0
     }
 
     private var hasUnsavedChanges: Bool {
@@ -69,8 +70,7 @@ struct RecordOccurrenceSheet: View {
                             expression: expression,
                             activeColor: direction == .outgoing ? LedgerColors.moneyOut : .primary,
                             accessibilityLabel: "Số tiền \(direction == .incoming ? "thu" : "chi")",
-                            masksAmount: LedgerFormat.hidesAmounts && initialAmount != nil
-                                && expression.value == initialAmount && !expression.isCalculation
+                            masksAmount: amounts.hidden && initialAmount != nil
                         ) {
                             isContentFocused = false
                         }
@@ -120,6 +120,7 @@ struct RecordOccurrenceSheet: View {
                             onDelete: { expression.deleteLast() },
                             onClear: { expression.clear() }
                         )
+                        .disabled(amounts.hidden && initialAmount != nil)
                     }
 
                     saveButton
@@ -133,6 +134,7 @@ struct RecordOccurrenceSheet: View {
             .navigationTitle("Ghi khoản lặp lại")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { amounts.button }
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Hủy") {
                         dismiss()
@@ -163,6 +165,7 @@ struct RecordOccurrenceSheet: View {
             if didLoad { reloadChoices() } else { loadInitialState() }
         }
         .interactiveDismissDisabled(hasUnsavedChanges)
+        .environment(amounts)
         .holdsSync()
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
@@ -174,9 +177,12 @@ struct RecordOccurrenceSheet: View {
             .frame(height: 0.5)
     }
 
+    private var masksContent: Bool { content == initialContent && amounts.note(content) != content }
+
     private var contentInputRow: some View {
         HStack(spacing: 8) {
-            TextField("Nội dung", text: $content, axis: .vertical)
+            TextField("Nội dung", text: masksContent ? .constant(amounts.note(content)) : $content, axis: .vertical)
+                .disabled(masksContent)
                 .font(AppFont.body)
                 .lineLimit(1...3)
                 .focused($isContentFocused)
@@ -185,7 +191,7 @@ struct RecordOccurrenceSheet: View {
                     isContentFocused = false
                 }
 
-            if !content.isEmpty {
+            if !masksContent && !content.isEmpty {
                 Button {
                     content = ""
                 } label: {
@@ -231,7 +237,7 @@ struct RecordOccurrenceSheet: View {
                             Image(systemName: "chevron.right")
                                 .symbolVariant(.none)
                                 .font(AppFont.caption)
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(LedgerColors.secondaryText)
                                 .accessibilityHidden(true)
                         }
                     }
@@ -255,7 +261,7 @@ struct RecordOccurrenceSheet: View {
                         Image(systemName: "chevron.right")
                             .symbolVariant(.none)
                             .font(AppFont.caption)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(LedgerColors.secondaryText)
                             .accessibilityHidden(true)
                     }
                     .frame(minHeight: 44)
@@ -336,7 +342,7 @@ struct RecordOccurrenceSheet: View {
                 pendingWarnings = []
             }
         } message: {
-            Text(CreditFormat.warningMessage(pendingWarnings, now: maxDate))
+            Text(CreditFormat.warningMessage(pendingWarnings, now: maxDate, hidden: amounts.hidden))
         }
     }
 
@@ -412,7 +418,7 @@ struct RecordOccurrenceSheet: View {
 
     @MainActor
     private func handleSaveTapped() {
-        guard expression.problem == nil, let amount = expression.value, amount > 0 else { return }
+        guard !expression.hasPendingOperation, expression.problem == nil, let amount = expression.value, amount > 0 else { return }
         isContentFocused = false
         let now = Date()
         maxDate = now
@@ -424,7 +430,7 @@ struct RecordOccurrenceSheet: View {
 
     @MainActor
     private func commitSave(accepting: [EntryWarning]) {
-        guard let draft = entryDraft else { return }
+        guard canSave, let draft = entryDraft else { return }
         do {
             try RecurringStore.record(occurrence.id, entry: draft, accepting: accepting, in: context)
             dismiss()

@@ -57,7 +57,7 @@ struct TransactionsView: View {
             .navigationTitle(snapshots.isEmpty ? "Giao dịch" : "")
             .navigationBarTitleDisplayMode(snapshots.isEmpty ? .large : .inline)
             .toolbar {
-                if !snapshots.isEmpty {
+                if !snapshots.isEmpty && !query.isSearching {
                     ToolbarItem(placement: .topBarLeading) {
                         Menu {
                             Picker("Chọn tháng", selection: monthSelection) {
@@ -199,18 +199,22 @@ struct TransactionsView: View {
                 LedgerColors.canvas.ignoresSafeArea()
             }
         } else {
-            transactionsList(
+            let list = transactionsList(
                 calendar: calendar,
                 availableMonths: availableMonths,
                 effectiveMonth: effectiveMonth,
                 currentMonth: currentMonth
             )
-            .searchable(
-                text: $query.text,
-                isPresented: $isSearchPresented,
-                placement: .navigationBarDrawer(displayMode: dynamicTypeSize.isAccessibilitySize ? .always : .automatic),
-                prompt: LedgerFormat.hidesAmounts ? "Tìm nội dung" : "Tìm nội dung hoặc số tiền"
-            )
+            if snapshots.isEmpty {
+                list
+            } else {
+                list.searchable(
+                    text: $query.text,
+                    isPresented: $isSearchPresented,
+                    placement: .navigationBarDrawer(displayMode: dynamicTypeSize.isAccessibilitySize ? .always : .automatic),
+                    prompt: LedgerFormat.hidesAmounts ? "Tìm nội dung" : "Tìm nội dung hoặc số tiền"
+                )
+            }
         }
     }
 
@@ -226,8 +230,12 @@ struct TransactionsView: View {
         let monthSnapshots = snapshots.filter {
             Ledger.month(of: $0.receivedAt, calendar: calendar) == effectiveMonth
         }
+        let monthGaps = gaps.filter {
+            Ledger.month(of: $0.date, calendar: calendar) == effectiveMonth
+        }
         let monthItems = monthSnapshots.map(\.ledgerItem)
-        let grid = MonthGrid.make(monthItems, month: effectiveMonth, now: referenceNow, calendar: calendar)
+        let grid = MonthGrid.make(monthItems, month: effectiveMonth, now: referenceNow,
+                                  calendar: calendar, gapDates: monthGaps.map(\.date))
         let summary = grid.summary
         let effectiveDay = resolvedDay(selected: selectedDay, in: grid)
         let selectedCell = grid.cell(for: effectiveDay)
@@ -249,9 +257,6 @@ struct TransactionsView: View {
             }
         }
 
-        let monthGaps = gaps.filter {
-            Ledger.month(of: $0.date, calendar: calendar) == effectiveMonth
-        }
         let dayGaps = monthGaps.filter {
             calendar.startOfDay(for: $0.date) == effectiveDay
         }
@@ -306,45 +311,12 @@ struct TransactionsView: View {
                     .listRowSeparator(.hidden)
                     .listRowBackground(LedgerColors.canvas)
 
-                    if summary.reviewCount > 0 {
-                        Button {
-                            query.kind = .needsAttention
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "exclamationmark.circle")
-                                    .symbolVariant(.none)
-                                    .accessibilityHidden(true)
-                                Text(verbatim: "\(summary.reviewCount) thông báo cần xem lại")
-                                    .font(AppFont.labelMedium)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                Image(systemName: "chevron.right")
-                                    .font(AppFont.caption)
-                                    .accessibilityHidden(true)
-                            }
-                            .foregroundStyle(LedgerColors.attention)
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
-                        .listRowSeparatorTint(LedgerColors.separator)
-                        .listRowBackground(LedgerColors.canvas)
+                    if summary.reviewCount > 0 || summary.duplicateCount > 0 {
+                        attentionLink(count: monthSnapshots.filter(\.needsAttention).count,
+                                      duplicates: summary.duplicateCount)
                     }
 
-                    if let footer = LedgerFormat.exclusionFooter(
-                        reviewCount: 0,
-                        duplicateCount: summary.duplicateCount
-                    ) {
-                        Text(verbatim: footer)
-                            .font(AppFont.label)
-                            .foregroundStyle(LedgerColors.secondaryText)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
-                            .listRowSeparator(.hidden)
-                            .listRowBackground(LedgerColors.canvas)
-                    }
-
-                    listModeHeader(count: visibleSnapshots.count)
+                    listModeHeader(count: visibleSnapshots.count, gapCount: showsFullMonth ? monthGaps.count : dayGaps.count)
                         .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 4, trailing: 20))
                         .listRowSeparator(.hidden)
                         .listRowBackground(LedgerColors.canvas)
@@ -374,11 +346,23 @@ struct TransactionsView: View {
                     )
                 }
             } else if !showsCalendar {
+                if isSearching {
+                    Text("Tìm trong tất cả các tháng")
+                        .font(AppFont.label)
+                        .foregroundStyle(LedgerColors.secondaryText)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(LedgerColors.canvas)
+                }
                 if let summaryText = activeFilterSummary {
                     activeFilterRow(summary: summaryText)
                 }
 
-                if filteredSections.isEmpty && (!isSearching || hasActiveFilter) {
+                if isSearching && !hasActiveFilter && filteredSections.isEmpty {
+                    ContentUnavailableView.search(text: query.text)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(LedgerColors.canvas)
+                } else if filteredSections.isEmpty {
                     emptyFilterRow
                 } else {
                     groupedTransactionSections(
@@ -394,11 +378,42 @@ struct TransactionsView: View {
         .readableColumn()
         .clearsBottomBar()
         .refreshableWithSync()
-        .overlay {
-            if isSearching && !hasActiveFilter && filteredSections.isEmpty {
-                ContentUnavailableView.search(text: query.text)
-            }
+    }
+
+    private func attentionLink(count: Int, duplicates: Int) -> some View {
+        let title: String
+        if duplicates == 0 {
+            title = "\(count) thông báo cần xem lại"
+        } else if duplicates == count {
+            title = "\(count) giao dịch có thể trùng, chưa tính vào tổng"
+        } else {
+            title = "\(count) mục cần xem lại, trong đó \(duplicates) có thể trùng"
         }
+        return Button {
+            query.kind = .needsAttention
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.circle")
+                    .symbolVariant(.none)
+                    .accessibilityHidden(true)
+                Text(verbatim: title)
+                    .font(AppFont.labelMedium)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .font(AppFont.caption)
+                    .foregroundStyle(LedgerColors.secondaryText)
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(LedgerColors.attention)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+        .listRowSeparator(.hidden)
+        .listRowBackground(LedgerColors.canvas)
     }
 
     @ViewBuilder
@@ -413,9 +428,12 @@ struct TransactionsView: View {
         let dayOutgoing = cell?.outgoing ?? 0
         let dayIncoming = cell?.incoming ?? 0
         // Refunds can bring a day's spending back to zero.
-        let quietDayText = (cell?.itemCount ?? 0) == 0 ? "Không có giao dịch"
-            : snapshots.contains(where: { $0.isCounted && calendar.isDate($0.receivedAt, inSameDayAs: day) })
-            ? "Đã hoàn đủ tiền" : "Không tính vào thu chi"
+        let quietDayText: String = {
+            if cell?.hasGap == true { return "Có thể thiếu giao dịch" }
+            if (cell?.itemCount ?? 0) == 0 { return "Không có giao dịch" }
+            let counted = snapshots.contains { $0.isCounted && calendar.isDate($0.receivedAt, inSameDayAs: day) }
+            return counted ? "Đã hoàn đủ tiền" : "Không tính vào thu chi"
+        }()
         let clampedBigDay = min(bigDaySize, 112)
 
         let numberView = Text(verbatim: "\(dayNumber)")
@@ -482,8 +500,8 @@ struct TransactionsView: View {
         ))
     }
 
-    private func listModeHeader(count: Int) -> some View {
-        let countLabel = "\(count) giao dịch"
+    private func listModeHeader(count: Int, gapCount: Int) -> some View {
+        let countLabel = count == 0 && gapCount > 0 ? "\(gapCount) khoản lệch" : "\(count) giao dịch"
         let toggleLabel = showsFullMonth ? "Xem theo ngày" : "Xem cả tháng"
 
         return Group {
@@ -1007,6 +1025,7 @@ private struct MissingNoticeRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let gap: MissingNotice
+    @State private var confirmingIgnore = false
     @Binding var isConfirmingRecord: Bool
     let onRequestRecord: () -> Void
     let onConfirmRecord: () -> Void
@@ -1074,7 +1093,9 @@ private struct MissingNoticeRow: View {
     }
 
     private var ignoreButton: some View {
-        Button(action: onIgnore) {
+        Button {
+            confirmingIgnore = true
+        } label: {
             Text("Bỏ qua")
                 .font(AppFont.labelMedium)
                 .foregroundStyle(LedgerColors.secondaryText)
@@ -1082,6 +1103,14 @@ private struct MissingNoticeRow: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
-        .accessibilityLabel(LedgerFormat.spoken("Bỏ qua, \(titleText)"))
+        .holdsSync(while: confirmingIgnore)
+        .confirmationDialog("Bỏ qua khoản lệch này?", isPresented: $confirmingIgnore, titleVisibility: .visible) {
+            Button("Bỏ qua", role: .destructive, action: onIgnore)
+            Button("Hủy", role: .cancel) {}
+        } message: {
+            let date = LedgerFormat.dayMonthYear(gap.date, calendar: LedgerFormat.calendar)
+            Text("Khoản lệch \(CreditFormat.magnitude(gap.difference)) ngày \(date) sẽ không được nhắc lại.")
+        }
+        .accessibilityLabel(LedgerFormat.spoken("Bỏ qua, \(titleText), ngày \(LedgerFormat.shortDate(gap.date, calendar: LedgerFormat.calendar))"))
     }
 }

@@ -2,6 +2,13 @@ import CashCore
 import Foundation
 import SwiftData
 
+extension LedgerRow where ID == PersistentIdentifier {
+    @MainActor
+    func isHistoryOnly(in context: ModelContext) throws -> Bool {
+        try EntryStore.record(id, in: context).isHistoryOnly
+    }
+}
+
 @Model
 final class StoredIgnoredGap {
     var key = ""

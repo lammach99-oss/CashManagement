@@ -137,6 +137,8 @@ enum SyncCheck {
             try NoticeStore.record(pending, selected: Set(pending.map(\.id)), in: context)
             try expect(false, "late push invalidates review")
         } catch NoticeError.pageChanged {}
+        let refreshed = try NoticeStore.refresh(pending, selected: Set(pending.map(\.id)), in: context)
+        try expect(refreshed.selected == [pending[1].id], "keep the unchanged selection after a late push")
         try expect(try context.fetchCount(FetchDescriptor<StoredNotice>()) == 6, "no partial page after late push")
         let pushed = try NoticeStore.preview([payment(0, "40.000"), payment(-10, "40.000")], in: context)
         try expect(pushed.filter { $0.state == .existing }.count == 1 &&
@@ -188,6 +190,15 @@ enum SyncCheck {
             try NoticeStore.record(conflict, selected: [conflict[0].id], in: context)
             try expect(false, "held row must not release an existing debit")
         } catch NoticeError.manualOverlap {}
+
+        guard let prior = payment(-4_320, "45.000").input else { throw SyncError.invalidRecord }
+        try NoticeStore.record(prior, in: context)
+        try NoticeStore.record(BankNotice(source: .techcombank, title: "- VND 45,000", subtitle: "",
+                                          body: "Chi mẫu", receivedAt: now.addingTimeInterval(-120)), in: context)
+        let candidates = try NoticeStore.preview([payment(-240, "45.000"), payment(0, "45.000")], in: context)
+        let subset = try NoticeStore.review(candidates, selected: [candidates[1].id], in: context)
+        try expect(candidates.map(\.state) == [.possible, .add] && candidates.map(\.held) == [true, false]
+                   && subset.map(\.held) == [false, true], "bank coverage follows selected payments")
 
         // A missing category fails after posting has staged every row.
         let broken = CategoryRule(id: UUID().uuidString, words: ["Quầy mẫu"], source: BankSource.momo.rawValue,
@@ -271,6 +282,10 @@ enum SyncCheck {
         let repayment = CreditMoveDraft(creditID: localLoan, transfer: .payDebt, amount: 45_000,
                                        date: debit.receivedAt.addingTimeInterval(-60))
         try CreditStore.record(repayment, accepting: [], in: b)
+        var reclassified = try CreditStore.draft(for: localLoan, in: b)
+        try expect(try reclassified.changedRepayments(editing: localLoan, in: b) == nil, "unchanged repayment rule")
+        reclassified.paymentsAreSpending = true
+        try expect(try reclassified.changedRepayments(editing: localLoan, in: b) == 1, "one old repayment changes")
         let beforeJoin = script.pushes
         try await second.device.join(password: password, replacingLocalData: true)
         guard let joined = try b.fetch(FetchDescriptor<StoredNotice>()).first(where: { $0.syncID == debitID })
@@ -600,6 +615,31 @@ enum SyncCheck {
         let rows = try JSONSerialization.jsonObject(with: exported) as? [[String: Any]]
         try expect(rows?.contains { ($0["toPay"] as? Int) == 1_250_000 } == true, "bill on peer sheet")
 
+        let statementKey = try CreditStore.find(id, in: a).status(now: Date()).statementKey
+        try CreditStore.markSettled(id: id, statement: statementKey, in: a)
+        try expect(try CreditStore.newMove(for: id, in: a).amount == nil, "marked bill has no default payment")
+        try CreditStore.markSettled(id: id, statement: statementKey, undo: true, in: a)
+        try expect(try CreditStore.newMove(for: id, in: a).amount == card.billed, "undo restores amount due")
+
+        let creditKey = try CreditStore.find(id, in: a).reminderID
+        let beforePayment = cardA.wallet(bank: nil).amount
+        for context in [a, b] {
+            guard let credit = try context.fetch(FetchDescriptor<StoredCredit>()).first(where: { $0.reminderID == creditKey })
+            else { throw SyncError.invalidRecord }
+            let wallet = context === a ? cardA : cardB
+            let payment = CreditMoveDraft(creditID: credit.persistentModelID, transfer: .payDebt, amount: 317,
+                                          card: .asset(wallet.persistentModelID), note: "Trả kỳ đầu")
+            try CreditStore.record(payment, accepting: [], in: context)
+        }
+        try await converge("same card repayment on both devices")
+        for context in [a, b] {
+            let payments = try context.fetch(FetchDescriptor<StoredNotice>()).filter { $0.memo == "Trả kỳ đầu" }
+            let wallet = context === a ? cardA : cardB
+            try expect(wallet.wallet(bank: nil).amount == beforePayment - 317 &&
+                       payments.count == 2 && payments.filter(\.possibleDuplicate).count == 1 &&
+                       payments.first?.credit?.status(now: Date()).owed == 6_999_683, "one repayment held")
+        }
+
         step = "migration and replacement"
         let directory = try BackupArchive.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -888,13 +928,22 @@ enum SyncCheck {
                 return SyncKey(kind: .notice, id: key)
             }
             // Use the actual local deletion path as the reference for every posting field.
-            try PostingSession.stage(.removeCredit(card.reminderID), in: b)
-            spend.card = nil
+            func removeTargets(in context: ModelContext) throws -> [SyncKey: Data] {
+                try PostingSession.stage(.removeCredit(card.reminderID), in: context)
+                try EntryStore.record(spend.persistentModelID, in: context).card = nil
+                try EntryStore.record(transferID, in: context).otherCard = nil
+                return try contents(context)
+            }
+            let scratch = ModelContext(b.container)
+            scratch.autosaveEnabled = false
+            let expected = try removeTargets(in: scratch)
+            // iOS 26 keeps the changed links in memory after a rollback.
+            if #available(iOS 27.0, *) {
+                _ = try removeTargets(in: b)
+                b.rollback()
+            }
             let moved = try EntryStore.record(transferID, in: b)
-            moved.otherCard = nil
-            let expected = try contents(b)
-            b.rollback()
-            try expect(try EntryStore.record(refund, in: b).credit != nil && spend.card != nil && moved.otherCard != nil,
+            try expect(try !b.hasChanges && EntryStore.record(refund, in: b).credit != nil && spend.card != nil && moved.otherCard != nil,
                        "linked postings restored before sync, \(order)")
             let leading = deletionFirst ? first : second
             let following = deletionFirst ? second : first

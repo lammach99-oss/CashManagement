@@ -25,6 +25,26 @@ struct RecurringID: Hashable {
 struct RecurringOccurrence: Identifiable {
     let id: RecurringID
     let entry: EntryDraft
+    let paymentCardName: String?
+    // The linked card still exists but no longer takes payments.
+    let lostCard: Bool
+
+    // A deleted card and an intentional “Chỉ ghi lại” both leave no link.
+    var needsSheet: Bool { entry.amount == nil || paymentCardName == nil }
+
+    fileprivate init(id: RecurringID, row: StoredRecurring, due: Date) {
+        self.id = id
+        entry = row.entry(on: due)
+        switch entry.card {
+        case .asset:
+            paymentCardName = row.asset?.selectableForEntry == true ? row.asset?.name : nil
+        case .credit:
+            paymentCardName = entry.direction == .outgoing && row.credit?.kind == .card ? row.credit?.name : nil
+        case .none:
+            paymentCardName = nil
+        }
+        lostCard = entry.card != .none && paymentCardName == nil
+    }
 }
 
 @Model
@@ -148,7 +168,7 @@ enum RecurringStore {
         for row in try context.fetch(FetchDescriptor<StoredRecurring>()) {
             for due in row.schedule(now: now, cycles: 0, calendar: calendar).open {
                 let id = RecurringID(key: row.key, dayKey: Credit.dayKey(due, calendar: calendar))
-                result.append(RecurringOccurrence(id: id, entry: row.entry(on: due)))
+                result.append(RecurringOccurrence(id: id, row: row, due: due))
             }
         }
         return result.sorted { $0.id.dayKey < $1.id.dayKey }
@@ -165,7 +185,7 @@ enum RecurringStore {
 
     static func occurrence(_ id: RecurringID, in context: ModelContext) throws -> RecurringOccurrence {
         let (row, due) = try open(id, in: context)
-        return RecurringOccurrence(id: id, entry: row.entry(on: due))
+        return RecurringOccurrence(id: id, row: row, due: due)
     }
 
     @discardableResult

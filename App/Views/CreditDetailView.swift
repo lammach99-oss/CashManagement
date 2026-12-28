@@ -18,6 +18,8 @@ struct CreditDetailView: View {
     @State private var payPresentation: CreditPayPresentation?
     @State private var showingEditForm = false
     @State private var showingEditInstallment = false
+    @State private var confirmingSettlement = false
+    @State private var manuallySettled = false
     @State private var confirmingDelete = false
     @State private var errorMessage: String?
     @State private var settleFeedbackCount = 0
@@ -95,7 +97,7 @@ struct CreditDetailView: View {
             Text(errorMessage ?? "")
         }
         .sensoryFeedback(.success, trigger: settleFeedbackCount)
-        .holdsSync(while: confirmingDelete)
+        .holdsSync(while: confirmingDelete || confirmingSettlement)
         .onLedgerRefresh { reload() }
     }
 
@@ -206,9 +208,21 @@ struct CreditDetailView: View {
             if credit.kind == .card {
                 CardScreenshotButton(card: .credit(creditID))
             }
-            if canMarkSettled {
-                CardActionRow(title: CreditFormat.settleButtonTitle(for: credit.kind), symbol: "checkmark.circle") {
-                    markSettled()
+            if manuallySettled {
+                let title = credit.kind == .lent ? "Bỏ đánh dấu đã thu kỳ này" : "Bỏ đánh dấu đã trả kỳ này"
+                CardActionRow(title: title, symbol: "arrow.uturn.backward") {
+                    markSettled(undo: true)
+                }
+            } else if canMarkSettled {
+                let title = CreditFormat.settleButtonTitle(for: credit.kind)
+                CardActionRow(title: title, symbol: "checkmark.circle") {
+                    confirmingSettlement = true
+                }
+                .confirmationDialog(title + "?", isPresented: $confirmingSettlement, titleVisibility: .visible) {
+                    Button("Đánh dấu") { markSettled() }
+                    Button("Hủy", role: .cancel) {}
+                } message: {
+                    Text("Không ghi giao dịch. Số nợ giữ nguyên. Máy sẽ ngừng nhắc kỳ này.")
                 }
             }
         }
@@ -396,7 +410,7 @@ struct CreditDetailView: View {
         } header: {
             Text("Thông tin")
                 .font(AppFont.sectionHeading)
-                .foregroundStyle(.primary)
+                .foregroundStyle(LedgerColors.accent)
                 .textCase(nil)
         }
     }
@@ -442,7 +456,7 @@ struct CreditDetailView: View {
         } header: {
             Text("Lịch sử giao dịch")
                 .font(AppFont.sectionHeading)
-                .foregroundStyle(.primary)
+                .foregroundStyle(LedgerColors.accent)
                 .textCase(nil)
         }
     }
@@ -464,6 +478,8 @@ struct CreditDetailView: View {
             let all = try CreditStore.load(in: context)
             if let found = all.first(where: { $0.id == creditID }) {
                 credit = found
+                let stored = try CreditStore.find(creditID, in: context)
+                manuallySettled = found.status.statementKey != nil && stored.settledStatement == found.status.statementKey
                 draftDetails = try? CreditStore.draft(for: creditID, in: context)
                 entries = try CreditStore.entries(of: creditID, in: context)
             } else {
@@ -476,9 +492,11 @@ struct CreditDetailView: View {
     }
 
     @MainActor
-    private func markSettled() {
+    private func markSettled(undo: Bool = false) {
         do {
-            try CreditStore.markSettled(id: creditID, in: context)
+            guard let key = credit?.status.statementKey else { throw CreditError.schedule }
+            try CreditStore.markSettled(id: creditID, statement: key, undo: undo, in: context)
+            reload()
             settleFeedbackCount += 1
         } catch {
             errorMessage = error.localizedDescription
@@ -510,9 +528,9 @@ private struct CreditDetailHeader: View {
 
     private var heroLabel: String {
         if credit.status.owed < 0 {
-            return "dư có"
+            return "Dư có"
         }
-        return credit.kind == .lent ? "đang cho vay" : "tổng nợ"
+        return credit.kind == .lent ? "Đang cho vay" : "Tổng nợ"
     }
 
     private var heroAmount: String {

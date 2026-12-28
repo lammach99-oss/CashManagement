@@ -45,6 +45,7 @@ public struct ReportBucket: Equatable {
     public let end: Date
     public let incoming: Int64
     public let outgoing: Int64
+    public let hasCountedItems: Bool
     let itemCount: Int
 }
 
@@ -120,7 +121,7 @@ public struct PeriodFigures<ID: Hashable> {
             let part = groups[result.count] ?? []
             let sums = PeriodTotals(part)
             result.append(ReportBucket(start: cursor, end: boundary, incoming: sums.incoming,
-                                       outgoing: sums.outgoing, itemCount: part.count))
+                                       outgoing: sums.outgoing, hasCountedItems: sums.hasCountedItems, itemCount: part.count))
             cursor = boundary
         }
         return result
