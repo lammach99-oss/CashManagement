@@ -12,6 +12,7 @@ enum SettingsRoute: Hashable {
 }
 
 struct SettingsView: View {
+    @ScaledMetric(relativeTo: .callout) private var iconSize: CGFloat = 24
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Environment(\.openURL) private var openURL
@@ -74,7 +75,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Giao diện")
                         .font(AppFont.sectionHeading)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(LedgerColors.accent)
                         .textCase(nil)
                 }
 
@@ -117,7 +118,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Dữ liệu")
                         .font(AppFont.sectionHeading)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(LedgerColors.accent)
                         .textCase(nil)
                 }
 
@@ -125,8 +126,8 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Toggle(isOn: lockToggleBinding) {
                             SettingsRowLabel(
-                                title: "Khóa bằng Face ID",
-                                state: effectiveLockEnabled ? "Đang bật" : "Đang tắt",
+                                title: "Khóa ứng dụng",
+                                state: "Dùng Face ID hoặc mật mã, khóa sau 1 phút.",
                                 stateColor: LedgerColors.secondaryText,
                                 symbol: "faceid"
                             )
@@ -135,9 +136,10 @@ struct SettingsView: View {
                         .disabled(isUpdatingLock)
 
                         if let lockError {
-                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            HStack(alignment: .firstTextBaseline, spacing: 12) {
                                 Image(systemName: "exclamationmark.circle")
                                     .symbolVariant(.none)
+                                    .frame(width: iconSize)
                                     .accessibilityHidden(true)
                                 Text(verbatim: lockError)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -166,7 +168,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Quyền riêng tư")
                         .font(AppFont.sectionHeading)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(LedgerColors.accent)
                         .textCase(nil)
                 }
 
@@ -197,7 +199,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Tự động")
                         .font(AppFont.sectionHeading)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(LedgerColors.accent)
                         .textCase(nil)
                 }
 
@@ -250,7 +252,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Lời nhắc")
                         .font(AppFont.sectionHeading)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(LedgerColors.accent)
                         .textCase(nil)
                 }
 
@@ -269,7 +271,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Hướng dẫn")
                         .font(AppFont.sectionHeading)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(LedgerColors.accent)
                         .textCase(nil)
                 }
 
@@ -353,7 +355,7 @@ struct SettingsView: View {
     private var appearanceRowLabel: some View {
         if dynamicTypeSize.isAccessibilitySize {
             HStack(alignment: .top, spacing: 12) {
-                IconTile(symbol: "circle.lefthalf.filled", size: 24)
+                IconTile(symbol: "circle.lefthalf.filled", size: iconSize)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Chế độ")
@@ -368,7 +370,7 @@ struct SettingsView: View {
                         Image(systemName: "chevron.up.chevron.down")
                             .symbolVariant(.none)
                             .font(AppFont.caption)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(LedgerColors.secondaryText)
                             .accessibilityHidden(true)
                     }
                 }
@@ -378,7 +380,7 @@ struct SettingsView: View {
             .contentShape(Rectangle())
         } else {
             HStack(alignment: .center, spacing: 12) {
-                IconTile(symbol: "circle.lefthalf.filled", size: 24)
+                IconTile(symbol: "circle.lefthalf.filled", size: iconSize)
 
                 Text("Chế độ")
                     .font(AppFont.rowTitle)
@@ -392,7 +394,7 @@ struct SettingsView: View {
                     Image(systemName: "chevron.up.chevron.down")
                         .symbolVariant(.none)
                         .font(AppFont.caption)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(LedgerColors.secondaryText)
                         .accessibilityHidden(true)
                 }
             }
@@ -433,6 +435,7 @@ struct SettingsView: View {
     }
 
     private func deviceSyncStateText(calendar: Calendar) -> String {
+        if deviceSync.message?.isEmpty == false { return "Có thay đổi cần kiểm tra" }
         switch deviceSync.state {
         case .joining, .uploading:
             return "Đang đồng bộ"
@@ -441,10 +444,7 @@ struct SettingsView: View {
                 return "Đang đồng bộ"
             }
             guard let lastSuccess else { return "Đang bật" }
-            if calendar.isDate(lastSuccess, inSameDayAs: referenceNow) {
-                return "Đã đồng bộ \(LedgerFormat.time(lastSuccess, calendar: calendar))"
-            }
-            return "Đã đồng bộ \(LedgerFormat.backupStatusDate(lastSuccess, now: referenceNow, calendar: calendar))"
+            return "Đã đồng bộ \(LedgerFormat.lastSyncDateTime(lastSuccess, now: referenceNow, calendar: calendar))"
         case .joinAgain:
             return "Cần tham gia lại"
         case .failed:
@@ -457,6 +457,8 @@ struct SettingsView: View {
     }
 
     private var deviceSyncStateColor: Color {
+        if deviceSync.message?.isEmpty == false { return LedgerColors.attention }
+        if deviceSync.isOn && deviceSync.state == .needsUpdate { return LedgerColors.attention }
         switch deviceSync.state {
         case .joinAgain:
             return LedgerColors.attention
@@ -470,7 +472,7 @@ struct SettingsView: View {
     private func backupStateText(calendar: Calendar) -> String {
         #if DEBUG
         if DemoScreen.current != nil {
-            return "Đã sao lưu hôm nay, 08:12"
+            return "Đã sao lưu hôm nay lúc 08:12"
         }
         #endif
         let backup = BackupStore.shared
@@ -488,7 +490,7 @@ struct SettingsView: View {
             return "Chưa bật"
         }
         if let lastBackup = backup.lastBackup {
-            return "Đã sao lưu \(LedgerFormat.backupStatusDate(lastBackup, now: referenceNow, calendar: calendar))"
+            return "Đã sao lưu \(LedgerFormat.lastSyncDateTime(lastBackup, now: referenceNow, calendar: calendar))"
         }
         return "Đang chờ bản sao lưu đầu tiên"
     }
@@ -633,7 +635,7 @@ private struct SettingsRowLabel: View {
     let stateColor: Color
     let symbol: String
 
-    private let iconSize: CGFloat = 24
+    @ScaledMetric(relativeTo: .callout) private var iconSize: CGFloat = 24
 
     var body: some View {
         HStack(alignment: dynamicTypeSize.isAccessibilitySize ? .top : .center, spacing: 12) {
@@ -648,8 +650,7 @@ private struct SettingsRowLabel: View {
                 Text(verbatim: state)
                     .font(AppFont.label)
                     .foregroundStyle(stateColor)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                    .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

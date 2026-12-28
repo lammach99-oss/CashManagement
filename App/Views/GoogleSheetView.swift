@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 struct GoogleSheetView: View {
+    @ScaledMetric(relativeTo: .callout) private var iconSize: CGFloat = 24
     var embedded: Bool = false
     var onOpenDeviceSync: (() -> Void)? = nil
 
@@ -21,9 +22,11 @@ struct GoogleSheetView: View {
     private var deviceSync: DeviceSync { DeviceSync.shared }
 
     private static let steps: [String] = [
-        "Trên máy tính, mở file Google Sheet, chọn Tiện ích mở rộng, Apps Script rồi dán nội dung file Code.gs và triển khai thành ứng dụng web.",
-        "Trong file, chọn menu Sổ giao dịch, rồi Kết nối iPhone.",
-        "Mở file trên máy này, sao chép mã ở trang Kết nối iPhone rồi dán vào đây."
+        "Trên máy tính, tạo bảng tính Google riêng tư. Vào Tiện ích mở rộng → Apps Script, thay nội dung tệp bằng toàn bộ Code.gs, lưu rồi tải lại bảng tính.",
+        "Trong Apps Script, chọn Triển khai → Tùy chọn triển khai mới → Chọn loại → Ứng dụng web. Chọn “Thực thi với tư cách: Tôi” và “Người có quyền truy cập: Bất kỳ ai”.",
+        "Bấm Triển khai, chọn tài khoản và cấp quyền. Sao chép URL ứng dụng web kết thúc bằng /exec.",
+        "Trong bảng tính, chọn Sổ giao dịch → Kết nối iPhone, dán URL và xác nhận.",
+        "Trên máy này, mở cùng bảng tính. Sao chép cả ô A2 ở trang Kết nối iPhone rồi dán vào đây."
     ]
 
     private var isConnected: Bool {
@@ -147,7 +150,7 @@ struct GoogleSheetView: View {
         } header: {
             Text("Cách kết nối")
                 .font(AppFont.sectionHeading)
-                .foregroundStyle(.primary)
+                .foregroundStyle(LedgerColors.accent)
                 .textCase(nil)
         }
 
@@ -156,9 +159,10 @@ struct GoogleSheetView: View {
                 codeInputRow
 
                 if let connectError {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Image(systemName: "exclamationmark.circle")
                             .symbolVariant(.none)
+                            .frame(width: iconSize)
                             .accessibilityHidden(true)
                         Text(connectError)
                             .fixedSize(horizontal: false, vertical: true)
@@ -214,7 +218,8 @@ struct GoogleSheetView: View {
     }
 
     private var codeField: some View {
-        SecureField("Mã kết nối", text: $connectionCode)
+        SecureField("Mã kết nối", text: $connectionCode,
+                    prompt: Text("Mã kết nối").foregroundColor(LedgerColors.secondaryText))
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .submitLabel(.done)
@@ -232,10 +237,13 @@ struct GoogleSheetView: View {
 
     private var pasteButton: some View {
         Button {
-            if let pasted = UIPasteboard.general.string {
-                connectionCode = pasted
-                connectError = nil
+            guard let pasted = UIPasteboard.general.string,
+                  !pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                connectError = "Bộ nhớ tạm chưa có văn bản để dán."
+                return
             }
+            connectionCode = pasted
+            connectError = nil
         } label: {
             Text("Dán")
                 .font(AppFont.labelStrong)
@@ -257,7 +265,7 @@ struct GoogleSheetView: View {
 
         Section {
             HStack(alignment: .top, spacing: 12) {
-                IconTile(symbol: "tablecells", size: 24)
+                IconTile(symbol: "tablecells", size: iconSize)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: sheetSync.spreadsheetName ?? "Google Sheet")
@@ -265,7 +273,11 @@ struct GoogleSheetView: View {
                         .foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    if let lastSuccess = deviceSync.lastSuccess ?? sheetSync.lastSuccess {
+                    if deviceSync.message?.isEmpty == false {
+                        Text("Có thay đổi cần kiểm tra")
+                            .font(AppFont.label)
+                            .foregroundStyle(LedgerColors.attention)
+                    } else if let lastSuccess = deviceSync.lastSuccess ?? sheetSync.lastSuccess {
                         Text(verbatim: "Đồng bộ lần cuối \(LedgerFormat.lastSyncDateTime(lastSuccess, now: referenceNow, calendar: calendar))")
                             .font(AppFont.label)
                             .foregroundStyle(LedgerColors.secondaryText)
@@ -286,10 +298,11 @@ struct GoogleSheetView: View {
 
             if !sheetSync.waitingForRestore {
                 if let syncNoticeMessage {
-                    HStack(alignment: .top, spacing: 10) {
+                    HStack(alignment: .top, spacing: 12) {
                         Image(systemName: "exclamationmark.circle")
                             .symbolVariant(.none)
                             .foregroundStyle(syncNeedsRejoin ? LedgerColors.attention : LedgerColors.moneyOut)
+                            .frame(width: iconSize)
                             .accessibilityHidden(true)
                         Text(verbatim: syncNoticeMessage)
                             .font(AppFont.body)
@@ -318,7 +331,7 @@ struct GoogleSheetView: View {
                     openDeviceSync()
                 } label: {
                     HStack(spacing: 12) {
-                        IconTile(symbol: "arrow.triangle.2.circlepath", size: 24)
+                        IconTile(symbol: "arrow.triangle.2.circlepath", size: iconSize)
                         Text("Mở Đồng bộ thiết bị")
                             .font(AppFont.rowTitle)
                             .foregroundStyle(.primary)
@@ -326,7 +339,7 @@ struct GoogleSheetView: View {
                         Image(systemName: "chevron.right")
                             .symbolVariant(.none)
                             .font(AppFont.caption)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(LedgerColors.secondaryText)
                             .accessibilityHidden(true)
                     }
                     .frame(minHeight: 44)
@@ -348,7 +361,7 @@ struct GoogleSheetView: View {
                     HStack(spacing: 12) {
                         IconTile(
                             symbol: "arrow.triangle.2.circlepath",
-                            size: 24,
+                            size: iconSize,
                             tint: sheetSync.status == .syncing ? LedgerColors.secondaryText : .primary
                         )
                         Text("Đồng bộ ngay")
@@ -401,8 +414,9 @@ struct GoogleSheetView: View {
     private var statusRow: some View {
         switch sheetSync.status {
         case .syncing:
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 ProgressView()
+                    .frame(width: iconSize)
                 Text("Đang đồng bộ…")
                     .font(AppFont.body)
                     .foregroundStyle(LedgerColors.secondaryText)
@@ -411,10 +425,11 @@ struct GoogleSheetView: View {
             .accessibilityElement(children: .combine)
 
         case .idle:
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 Image(systemName: "checkmark.circle")
                     .symbolVariant(.none)
                     .foregroundStyle(LedgerColors.moneyIn)
+                    .frame(width: iconSize)
                     .accessibilityHidden(true)
                 Text("Đã đồng bộ")
                     .font(AppFont.body)
@@ -424,10 +439,11 @@ struct GoogleSheetView: View {
             .accessibilityElement(children: .combine)
 
         case .failed(let message):
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "exclamationmark.circle")
                     .symbolVariant(.none)
                     .foregroundStyle(LedgerColors.moneyOut)
+                    .frame(width: iconSize)
                     .accessibilityHidden(true)
                 Text(verbatim: message)
                     .font(AppFont.body)

@@ -48,8 +48,8 @@ struct SetupGuideSheet: View {
         List {
             Section {
                 Text(SheetSync.shared.status != .disconnected
-                     ? "iPhone không cho ứng dụng đọc thông báo của ứng dụng khác. Phím tắt sẽ chuyển thông báo ngân hàng vào sổ này trên máy của bạn; các giao dịch đã đọc sẽ được đồng bộ sang Google Sheet."
-                     : "iPhone không cho ứng dụng đọc thông báo của ứng dụng khác. Phím tắt sẽ chuyển thông báo ngân hàng vào sổ này, ngay trên máy của bạn.")
+                     ? "Máy không cho ứng dụng đọc thông báo của ứng dụng khác. Phím tắt sẽ chuyển thông báo ngân hàng vào sổ này trên máy của bạn. Các giao dịch đã đọc sẽ được đồng bộ sang Google Sheet."
+                     : "Máy không cho ứng dụng đọc thông báo của ứng dụng khác. Phím tắt sẽ chuyển thông báo ngân hàng vào sổ này, ngay trên máy của bạn.")
                     .font(AppFont.body)
                     .foregroundStyle(.primary)
                     .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
@@ -67,7 +67,7 @@ struct SetupGuideSheet: View {
             } header: {
                 Text("Thực hiện một lần cho mỗi ngân hàng")
                     .font(AppFont.sectionHeading)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(LedgerColors.accent)
                     .textCase(nil)
             }
 
@@ -81,7 +81,7 @@ struct SetupGuideSheet: View {
             } header: {
                 Text("Nhập nhanh")
                     .font(AppFont.sectionHeading)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(LedgerColors.accent)
                     .textCase(nil)
             }
 
@@ -111,17 +111,22 @@ struct SetupGuideSheet: View {
             }
             Section {
                 PhotosPicker(selection: $photo, matching: .images, photoLibrary: .shared()) {
-                    Label("Nhập từ ảnh trang Thông báo", systemImage: "photo")
-                        .font(AppFont.rowTitle)
-                        .foregroundStyle(.primary)
-                        .frame(minHeight: 44)
+                    if photo != nil {
+                        ProgressView("Đang đọc ảnh…")
+                    } else {
+                        Label("Nhập từ ảnh trang Thông báo", systemImage: "text.viewfinder")
+                            .font(AppFont.rowTitle)
+                            .foregroundStyle(.primary)
+                            .frame(minHeight: 44)
+                    }
                 }
+                .disabled(photo != nil)
                 .buttonStyle(.plain)
                 .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
                 .listRowSeparatorTint(LedgerColors.separator)
                 .listRowBackground(LedgerColors.canvas)
             } header: {
-                Text("MoMo").font(AppFont.sectionHeading).foregroundStyle(.primary).textCase(nil)
+                Text("MoMo").font(AppFont.sectionHeading).foregroundStyle(LedgerColors.accent).textCase(nil)
             } footer: {
                 Text("Ứng dụng tự đọc số tiền khi bạn chuyển tiền, nhận tiền, nạp tiền hoặc thanh toán qua MoMo. Thông báo từ Phím tắt chưa đọc được sẽ vào mục Cần xem lại. Khi nhập từ ảnh, ứng dụng bỏ qua những mục này. Khi người khác góp tiền vào quỹ, MoMo không gửi thông báo nên bạn hãy chụp trang Trung Tâm Tài Chính để cập nhật số dư.")
                     .font(AppFont.label)

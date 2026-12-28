@@ -7,6 +7,44 @@ final class SyncMergeTests: XCTestCase {
         SyncRecord(kind: kind, id: id, fields: fields)
     }
 
+    func testLimitAndScheduleRoundTripWithLegacyCreditFields() throws {
+        let base = row(.credit, ["limit": .integer(100), "dueDay": .integer(15), "statementDay": .integer(5)])
+        var schedule = base
+        schedule.fields["dueDay"] = .integer(20)
+        var limit = base
+        limit.fields["limit"] = .integer(200)
+        for (local, peer) in [(limit, schedule), (schedule, limit)] {
+            let merged = try XCTUnwrap(SyncMerge.record(base: base, local: local, remote: .upsert(peer)))
+            let legacy = #"{"fields":{"dueDay":20,"limit":200,"statementDay":5},"id":"a","kind":"credit","v":1}"#
+            XCTAssertEqual(try merged.encoded(), Data(legacy.utf8))
+            let decoded = try SyncRecord(decoding: merged.encoded())
+            XCTAssertEqual(decoded.fields, ["limit": .integer(200), "dueDay": .integer(20), "statementDay": .integer(5)])
+            // A peer with the old, combined schedule group edits only the name.
+            var renamed = peer
+            renamed.fields["name"] = .string("Thẻ mẫu")
+            var expected = decoded
+            expected.fields["name"] = .string("Thẻ mẫu")
+            XCTAssertEqual(try SyncMerge.record(base: peer, local: renamed, remote: .upsert(decoded)), expected)
+        }
+    }
+
+    func testHeldCreditPaymentUsesExistingNoticeFields() throws {
+        let base = row(.notice, ["credit": .string("a"), "amount": .integer(50), "isManual": .bool(true),
+                                 "direction": .string(Direction.outgoing.rawValue), "possibleDuplicate": .bool(false),
+                                 "transferKind": .string(Transfer.payDebt.rawValue)])
+        var held = base
+        held.fields["possibleDuplicate"] = .bool(true)
+        var edited = base
+        edited.fields["memo"] = .string("Kỳ đầu")
+        let legacy = #"{"fields":{"amount":50,"credit":"a","direction":"outgoing","isManual":true,"possibleDuplicate":true,"transferKind":"Trả nợ"},"id":"a","kind":"notice","v":1}"#
+        XCTAssertEqual(try held.encoded(), Data(legacy.utf8))
+        let decoded = try SyncRecord(decoding: held.encoded())
+        let merged = try XCTUnwrap(SyncMerge.record(base: base, local: edited, remote: .upsert(decoded)))
+        edited.fields["possibleDuplicate"] = .bool(true)
+        XCTAssertEqual(merged, edited)
+        XCTAssertEqual(try SyncRecord(decoding: merged.encoded()), edited)
+    }
+
     func testOldCreditAndBilledCreditMergeAsOneBalance() throws {
         let old = row(.credit, ["typed": .integer(900), "typedAt": .double(1)])
         XCTAssertNil(try SyncRecord(decoding: old.encoded()).fields["billed"])
@@ -110,7 +148,7 @@ final class SyncMergeTests: XCTestCase {
             (.asset, [["amount", "updatedAt", "holdingsData", "usesGoldTrades"], ["name"],
                       ["colorIndex", "sortOrder"], ["walletRole"], ["isAutomatic"]]),
             (.credit, [["typed", "typedAt", "billed"],
-                       ["dueDateKey", "dueDay", "statementDay", "settledStatement", "installment", "planData", "limit"],
+                       ["dueDateKey", "dueDay", "statementDay", "settledStatement", "installment", "planData"], ["limit"],
                        ["remindersOn", "reminderDays", "hour", "minute"],
                        ["paymentsAreSpending", "spendingCategoryID"], ["name"], ["note"], ["colorIndex"],
                        ["rawKind"], ["createdAt"]]),

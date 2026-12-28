@@ -163,7 +163,7 @@ struct ReportChartCard: View {
             ForEach(bars) { bar in
                 BarMark(
                     x: .value("Kỳ", bar.label),
-                    y: .value("Tiền ra", Double(bar.bucket.outgoing)),
+                    y: .value("Chi tiêu", Double(bar.bucket.outgoing)),
                     width: barWidth
                 )
                 .foregroundStyle(LedgerColors.moneyOut)
@@ -221,7 +221,7 @@ struct ReportChartCard: View {
                 }
             }
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("Tiền ra")
+            .accessibilityLabel("Chi tiêu")
         }
     }
 
@@ -242,7 +242,7 @@ struct ReportChartCard: View {
             }
             .frame(minHeight: 20)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel(LedgerFormat.spoken("\(title), tiền ra \(amountText)"))
+            .accessibilityLabel(LedgerFormat.spoken("\(title), chi tiêu \(amountText)"))
         } else {
             Text(verbatim: " ")
                 .font(AppFont.label)
@@ -278,7 +278,7 @@ struct ReportChartCard: View {
             title = "Tháng \(calendar.component(.month, from: bucket.start))"
         }
         let amount = LedgerFormat.spoken(LedgerFormat.displayAmount(bucket.outgoing))
-        return "\(title), tiền ra \(amount)"
+        return "\(title), chi tiêu \(amount)"
     }
 }
 
@@ -344,9 +344,9 @@ struct ReportTableCard: View {
         HStack(spacing: 8) {
             Text(period == .month ? "Ngày" : "Tháng")
                 .frame(width: nameColumnWidth, alignment: .leading)
-            Text("Tiền vào")
+            Text("Thu nhập")
                 .frame(maxWidth: .infinity, alignment: .trailing)
-            Text("Tiền ra")
+            Text("Chi tiêu")
                 .frame(maxWidth: .infinity, alignment: .trailing)
             if showsNavigationChevron {
                 Color.clear
@@ -362,7 +362,7 @@ struct ReportTableCard: View {
     @ViewBuilder
     private func bucketRow(_ bucket: ReportBucket, isTappable: Bool) -> some View {
         let name = LedgerFormat.bucketRowName(bucket, period: period, calendar: calendar)
-        let isEmpty = bucket.incoming == 0 && bucket.outgoing == 0
+        let isEmpty = !bucket.hasCountedItems
 
         Group {
             if dynamicTypeSize.isAccessibilitySize {
@@ -390,27 +390,20 @@ struct ReportTableCard: View {
                 .minimumScaleFactor(0.85)
                 .frame(width: nameColumnWidth, alignment: .leading)
 
-            if isEmpty {
-                Text(verbatim: "\u{2013}")
-                    .font(AppFont.table)
-                    .foregroundStyle(LedgerColors.secondaryText)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            } else {
-                AmountText(value: LedgerFormat.displayPlainAmount(bucket.incoming))
-                    .font(AppFont.tableStrong)
-                    .foregroundStyle(bucket.incoming > 0 ? LedgerColors.moneyIn : LedgerColors.secondaryText)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+            AmountText(value: isEmpty ? "–" : LedgerFormat.displayPlainAmount(bucket.incoming))
+                .font(AppFont.tableStrong)
+                .foregroundStyle(bucket.incoming > 0 ? LedgerColors.moneyIn : LedgerColors.secondaryText)
+                .frame(maxWidth: .infinity, alignment: .trailing)
 
-                AmountText(value: LedgerFormat.displayPlainAmount(bucket.outgoing))
-                    .font(AppFont.tableStrong)
-                    .foregroundStyle(bucket.outgoing > 0 ? LedgerColors.moneyOut : LedgerColors.secondaryText)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }
+            AmountText(value: isEmpty ? "–" : LedgerFormat.displayPlainAmount(bucket.outgoing))
+                .font(AppFont.tableStrong)
+                .foregroundStyle(bucket.outgoing > 0 ? LedgerColors.moneyOut : LedgerColors.secondaryText)
+                .frame(maxWidth: .infinity, alignment: .trailing)
 
             if showsNavigationChevron {
                 Image(systemName: "chevron.right")
                     .font(AppFont.caption)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(LedgerColors.secondaryText)
                     .frame(width: 10, alignment: .trailing)
                     .opacity(isTappable ? 1 : 0)
                     .accessibilityHidden(true)
@@ -433,43 +426,38 @@ struct ReportTableCard: View {
                 if isTappable {
                     Image(systemName: "chevron.right")
                         .font(AppFont.labelStrong)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(LedgerColors.secondaryText)
                         .accessibilityHidden(true)
                 }
             }
 
-            if isEmpty {
-                Text(verbatim: "\u{2013}")
-                    .font(AppFont.table)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Thu nhập")
+                    .font(AppFont.label)
                     .foregroundStyle(LedgerColors.secondaryText)
-            } else {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Tiền vào")
-                        .font(AppFont.label)
-                        .foregroundStyle(LedgerColors.secondaryText)
-                    AmountText(value: LedgerFormat.displayPlainAmount(bucket.incoming))
-                        .font(AppFont.tableStrong)
-                        .foregroundStyle(bucket.incoming > 0 ? LedgerColors.moneyIn : LedgerColors.secondaryText)
-                }
+                AmountText(value: isEmpty ? "–" : LedgerFormat.displayPlainAmount(bucket.incoming))
+                    .font(AppFont.tableStrong)
+                    .foregroundStyle(bucket.incoming > 0 ? LedgerColors.moneyIn : LedgerColors.secondaryText)
+            }
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Tiền ra")
-                        .font(AppFont.label)
-                        .foregroundStyle(LedgerColors.secondaryText)
-                    AmountText(value: LedgerFormat.displayPlainAmount(bucket.outgoing))
-                        .font(AppFont.tableStrong)
-                        .foregroundStyle(bucket.outgoing > 0 ? LedgerColors.moneyOut : LedgerColors.secondaryText)
-                }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Chi tiêu")
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.secondaryText)
+                AmountText(value: isEmpty ? "–" : LedgerFormat.displayPlainAmount(bucket.outgoing))
+                    .font(AppFont.tableStrong)
+                    .foregroundStyle(bucket.outgoing > 0 ? LedgerColors.moneyOut : LedgerColors.secondaryText)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func accessibilityLabel(for bucket: ReportBucket) -> String {
-        if bucket.incoming == 0 && bucket.outgoing == 0 {
-            let name = LedgerFormat.bucketRowName(bucket, period: period, calendar: calendar)
-            return "\(name), không có giao dịch"
-        }
-        return LedgerFormat.bucketAccessibilityLabel(bucket, period: period, calendar: calendar)
+        let name = LedgerFormat.bucketRowName(bucket, period: period, calendar: calendar)
+            .replacingOccurrences(of: "–", with: " đến ")
+        guard bucket.hasCountedItems else { return "\(name), không có thu chi được tính" }
+        let income = LedgerFormat.displayAmount(bucket.incoming)
+        let spending = LedgerFormat.displayAmount(bucket.outgoing)
+        return LedgerFormat.spoken("\(name), thu nhập \(income), chi tiêu \(spending)")
     }
 }

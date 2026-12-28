@@ -330,7 +330,7 @@ private struct ReminderSources {
         return SignatureReminder.schedule(expiration: expiration, now: now).map { reminder in
             ReminderAlert(key: "signature.\(reminder.hoursBefore)", subject: "signature", fireDate: reminder.fireDate,
                           title: "Chữ ký ứng dụng sắp hết hạn",
-                          body: "\(state). Cài lại bằng Sideloadly để dùng tiếp. Dữ liệu vẫn còn trên iPhone.",
+                          body: "\(state). Cài lại bằng Sideloadly để dùng tiếp. Dữ liệu vẫn còn trên máy.",
                           route: .signature)
         }
     }
@@ -360,9 +360,11 @@ private struct ReminderSources {
         }
         let due = LedgerFormat.dayMonth(reminder.due, calendar: calendar)
         let subject = "credit.\(credit.reminderID)"
+        let name = notificationName(credit.name, fallback: CreditFormat.kindShortTitle(credit.kind))
+        let body = lent ? "Hẹn trả \(due). Mở Sổ giao dịch để xem số cần thu."
+            : "Hạn trả \(due). Mở Sổ giao dịch để xem số cần trả."
         return ReminderAlert(key: "\(subject).\(Int64(reminder.fireDate.timeIntervalSince1970))",
-                             subject: subject, fireDate: reminder.fireDate, title: "\(credit.name) \(suffix)",
-                             body: "Hạn trả \(due). Mở Sổ giao dịch để xem số cần trả.",
-                             route: .credit(credit.reminderID))
+                             subject: subject, fireDate: reminder.fireDate, title: "\(name) \(suffix)",
+                             body: body, route: .credit(credit.reminderID))
     }
 }

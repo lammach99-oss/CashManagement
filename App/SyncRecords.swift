@@ -373,7 +373,7 @@ final class SyncRecords {
         try detachDeletedCredits(changes, prior: prior)
         try reconcileGoldCards()
         if plan.needsRebuild {
-            try flagConcurrentPurchases(prior: prior, sheet: plan.base)
+            try flagConcurrentEntries(prior: prior, sheet: plan.base)
             try PostingSession.stage(.rebuild, in: context)
         }
         try cleanCategories()
@@ -451,8 +451,8 @@ final class SyncRecords {
         }
     }
 
-    // Posting matches bank notifications. Compare only newly typed purchases from opposite devices.
-    private func flagConcurrentPurchases(prior: [SyncRecord], sheet: [SyncRecord]) throws {
+    // Posting matches bank notifications. Compare new manual purchases and credit movements across devices.
+    private func flagConcurrentEntries(prior: [SyncRecord], sheet: [SyncRecord]) throws {
         func ids(_ records: [SyncRecord]) -> Set<String> {
             Set(records.filter { $0.kind == .notice }.map(\.id))
         }
@@ -462,7 +462,7 @@ final class SyncRecords {
         guard !mine.isEmpty, !theirs.isEmpty else { return }
         let purchases = try context.fetch(FetchDescriptor<StoredNotice>()).filter {
             $0.isManual && !$0.isHistoryOnly && !$0.countedByUser && !$0.possibleDuplicate &&
-            $0.transferKind == nil && $0.direction == Direction.outgoing.rawValue && $0.amount != nil
+            $0.amount != nil && ($0.credit != nil || ($0.transferKind == nil && $0.direction == Direction.outgoing.rawValue))
         }.sorted {
             if $0.receivedAt != $1.receivedAt { return $0.receivedAt < $1.receivedAt }
             return ($0.syncID ?? "") < ($1.syncID ?? "")
@@ -470,7 +470,9 @@ final class SyncRecords {
         var candidates = Dictionary(grouping: purchases.filter { theirs.contains($0.syncID ?? "") }, by: \.amount)
         for row in purchases where mine.contains(row.syncID ?? "") {
             if let match = candidates[row.amount]?.firstIndex(where: {
-                $0.card === row.card && $0.credit === row.credit && $0.memo == row.memo &&
+                $0.direction == row.direction && $0.transferKind == row.transferKind &&
+                $0.card === row.card && $0.otherCard === row.otherCard && $0.credit === row.credit &&
+                $0.isCreditOpening == row.isCreditOpening && $0.memo == row.memo &&
                 abs($0.receivedAt.timeIntervalSince(row.receivedAt)) <= 60
             }) {
                 candidates[row.amount]?.remove(at: match)
