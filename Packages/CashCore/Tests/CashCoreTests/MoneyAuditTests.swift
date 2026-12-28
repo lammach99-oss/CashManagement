@@ -96,7 +96,7 @@ extension PostingTests {
 }
 
 extension PostingTests {
-    func testGapEditAndCardChangeNeverPostOrBecomeAMove() throws {
+    func testGapEditNeverPostsAndCannotChangeCardOrBecomeAMove() throws {
         var gap = entry("gap", 20, 250, card: "bank")
         gap.isHistoryOnly = true
         var book = Book(rows: [notice("start", 10, 1_000, .incoming, balance: 1_000),
@@ -107,10 +107,12 @@ extension PostingTests {
         XCTAssertNil(book.rows["gap"]?.enteredAt)
         XCTAssertEqual(book.rows["gap"]?.delta, 0)
         edit.card = "cash"
-        try book.apply(.entry(edit), now: now)
+        XCTAssertThrowsError(try book.apply(.entry(edit), now: now))
+        XCTAssertEqual(book.rows["gap"]?.card, "bank")
         XCTAssertEqual(book.wallet("cash")?.amount, 500)
         XCTAssertEqual(book.rows["gap"]?.isHistoryOnly, true)
-        edit.otherCard = "bank"
+        edit.card = "bank"
+        edit.otherCard = "cash"
         XCTAssertThrowsError(try book.apply(.entry(edit), now: now))
         try book.apply(.delete("gap"), now: now)
         XCTAssertEqual(book.wallet("bank")?.amount, 650)

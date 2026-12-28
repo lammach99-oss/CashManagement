@@ -113,12 +113,21 @@ enum GoldTradeStore {
         try AfterSave.commit(in: context)
     }
 
-    static func linkCard(in context: ModelContext) throws {
-        let stored = try context.fetch(FetchDescriptor<StoredAsset>(sortBy: [SortDescriptor(\.sortOrder)]))
-        let assets = stored.isEmpty ? AssetStore.initialCards() : stored
+    static func firstLinkTarget(in context: ModelContext) throws -> AssetSnapshot? {
+        guard try context.fetchCount(FetchDescriptor<StoredGoldTrade>()) == 0 else { return nil }
+        let cards = try AssetStore.load(in: context)
+        guard let target = try firstLinkTarget(among: sortedAssets(in: context), in: context) else { return nil }
+        return cards.first { $0.id == target.persistentModelID }
+    }
+
+    private static func sortedAssets(in context: ModelContext) throws -> [StoredAsset] {
+        try context.fetch(FetchDescriptor<StoredAsset>(sortBy: [SortDescriptor(\.sortOrder), SortDescriptor(\.name)]))
+    }
+
+    private static func firstLinkTarget(among assets: [StoredAsset], in context: ModelContext) throws -> StoredAsset? {
         let book = assets.first { $0.syncKey == "gold-book" }
         var candidate: StoredAsset?
-        for asset in assets where !asset.isAutomatic {
+        for asset in assets where asset.role == nil {
             let holdings = try asset.holdings()
             guard holdings.coinIDs.isEmpty else { continue }
             if !holdings.isEmpty {
@@ -127,11 +136,18 @@ enum GoldTradeStore {
             }
             if asset.name.caseInsensitiveCompare("Vàng") == .orderedSame { candidate = asset }
         }
-        if candidate == nil, let book, !book.isAutomatic, book.amount == 0,
+        if candidate == nil, let book, book.role == nil, book.amount == 0,
            (book.entries ?? []).isEmpty, (book.otherEntries ?? []).isEmpty, try book.holdings().isEmpty,
            try !context.fetch(FetchDescriptor<StoredRecurring>()).contains(where: { $0.asset === book }) {
             candidate = book
         }
+        return candidate
+    }
+
+    static func linkCard(in context: ModelContext) throws {
+        let stored = try sortedAssets(in: context)
+        let assets = stored.isEmpty ? AssetStore.initialCards() : stored
+        let candidate = try firstLinkTarget(among: assets, in: context)
         // Seed and link in the first trade's save, after all throwing reads.
         if stored.isEmpty {
             for asset in assets { context.insert(asset) }
@@ -148,7 +164,7 @@ enum GoldTradeStore {
             }
             card = StoredAsset(name: name, colorIndex: 2, sortOrder: (assets.last?.sortOrder ?? 0) + 1)
             // Only a new card: the key is the identity other devices already know an existing card by.
-            if book == nil { card.syncKey = "gold-book" }
+            if !assets.contains(where: { $0.syncKey == "gold-book" }) { card.syncKey = "gold-book" }
             context.insert(card)
         }
         card.usesGoldTrades = true

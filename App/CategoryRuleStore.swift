@@ -129,6 +129,20 @@ enum CategoryRuleStore {
         try AfterSave.commit(in: context)
     }
 
+    static func deletionMessage(for category: SpendingCategory, in context: ModelContext) -> String {
+        let id = category.id
+        let budgets = try? context.fetchCount(FetchDescriptor<StoredBudget>(predicate: #Predicate { $0.categoryID == id }))
+        let rules = try? context.fetchCount(FetchDescriptor<StoredCategoryRule>(predicate: #Predicate { $0.categoryID == id }))
+        let recurring = try? context.fetchCount(FetchDescriptor<StoredRecurring>(predicate: #Predicate { $0.categoryID == id }))
+        func count(_ number: Int?, _ name: String) -> String {
+            guard let number, number > 0 else { return name }
+            return "\(number) \(name)"
+        }
+        let removed = [count(budgets, "ngân sách"), count(rules, "quy tắc tự động")].joined(separator: " và ")
+        let cleared = count(recurring, "khoản lặp lại")
+        return "Xóa ngay “\(category.name)” cùng \(removed) liên quan. Giao dịch, \(cleared) và khoản vay liên quan sẽ chuyển về Chưa phân loại."
+    }
+
     static func deletingCategory(_ id: String, in context: ModelContext) throws {
         try AfterSave.begin(in: context)
         try AfterSave.attempt(in: context) {

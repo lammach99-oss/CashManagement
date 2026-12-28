@@ -2,12 +2,20 @@ import CashCore
 import Foundation
 import SwiftData
 
+extension AssetSnapshot {
+    var hasUnpricedHolding: Bool {
+        !holdings.isEmpty && (priceDate == nil || goldPositions.contains { $0.value == nil })
+    }
+}
+
 enum AssetError: LocalizedError {
-    case linkedGold, olderPicture, partialExpense
+    case linkedGold, olderPicture, partialExpense, moMoCard, moMoBank
     case emptyName, duplicateName, invalidAmount, invalidHoldings, automatic, missing, save
 
     var errorDescription: String? {
         switch self {
+        case .moMoCard: return "Thẻ nhận thông báo MoMo không thể lưu số lượng."
+        case .moMoBank: return "Hãy chọn thẻ khác để lưu số dư MoMo."
         case .olderPicture: return "Số dư trên thẻ mới hơn ảnh này. Hãy chụp ảnh mới."
         case .partialExpense: return "Có khoản chi sau lúc chụp chưa được trừ đủ vào thẻ. Hãy chụp ảnh mới."
         case .linkedGold: return "Thẻ này đang dùng sổ vàng. Hãy chỉnh giao dịch trong sổ vàng."
@@ -151,13 +159,23 @@ enum AssetStore {
         return taken
     }
 
+    static func moMoTarget(opened: PersistentIdentifier?, among cards: [AssetSnapshot]) -> PersistentIdentifier? {
+        let choices = cards.filter { !$0.isAutomatic }
+        let linked = choices.filter { $0.role == .cash }
+        if !linked.isEmpty { return linked.count == 1 ? linked.first?.id : nil }
+        if let opened, choices.contains(where: { $0.id == opened }) { return opened }
+        let named = choices.filter { $0.name.lowercased().contains("momo") }
+        return named.count == 1 ? named.first?.id : nil
+    }
+
     static func setAmount(_ amount: Int64, id: PersistentIdentifier, asOf date: Date? = nil,
                           fromMoMo: Bool = false, in context: ModelContext) throws {
         guard (0...Portfolio.maximumAmount).contains(amount) else { throw AssetError.invalidAmount }
         let assets = try context.fetch(FetchDescriptor<StoredAsset>())
         guard let asset = assets.first(where: { $0.persistentModelID == id }) else { throw AssetError.missing }
+        if fromMoMo && asset.isAutomatic { throw AssetError.moMoBank }
         let taken = try pictureDate(date, for: asset, in: context)
-        let assign = fromMoMo && !asset.isAutomatic && !assets.contains { $0.role == .cash }
+        let assign = fromMoMo && !assets.contains { $0.role == .cash }
         try write(amount, to: asset, at: taken, assignMoMo: assign, in: context)
     }
 
@@ -175,6 +193,7 @@ enum AssetStore {
         let asset = try find(id, in: context)
         guard !asset.usesGoldTrades else { throw AssetError.linkedGold }
         guard !asset.isAutomatic else { throw AssetError.invalidHoldings }
+        if asset.role == .cash && !holdings.isEmpty { throw AssetError.moMoCard }
         let previous = try asset.holdings()
         guard previous != holdings else { return }
         for holding in holdings {

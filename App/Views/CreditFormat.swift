@@ -12,7 +12,7 @@ enum CreditFormat {
         return "Vẫn lưu"
     }
 
-    static func warningMessage(_ pendingWarnings: [EntryWarning], now: Date) -> String {
+    static func warningMessage(_ pendingWarnings: [EntryWarning], now: Date, hidden: Bool = LedgerFormat.hidesAmounts) -> String {
         let calendar = LedgerFormat.calendar
         return pendingWarnings.map { warning in
             switch warning {
@@ -22,10 +22,16 @@ enum CreditFormat {
                     now: now,
                     calendar: calendar
                 )
-                let summary = "\(notice.rowTitle) (\(notice.sourceName), \(timeText))"
-                return "Có giao dịch giống vậy: \(summary). Vẫn lưu?"
+                let amount = hidden ? LedgerFormat.maskedAmount : notice.amount.map(LedgerFormat.unsignedAmount) ?? ""
+                let memo = notice.singleLineMemo(hidingAmounts: hidden) ?? notice.sourceName
+                let summary = "Giao dịch tương tự: \(amount), \(memo), \(timeText)."
+                let effect = notice.possibleDuplicate
+                    ? "Khi lưu, giao dịch trên sẽ không được tính vào tổng. Nếu là hai khoản khác nhau, hãy mở giao dịch đó và chọn “Tính giao dịch này”."
+                    : "Khi lưu, cả hai giao dịch đều được tính vào tổng."
+                return LedgerFormat.spoken(summary + " " + effect)
             case .notEnough(let card, let balance):
-                return "Thẻ \(card) chỉ còn \(LedgerFormat.displayAmount(balance)). Lưu và đưa thẻ về 0\u{00A0}₫?"
+                let amount = hidden ? LedgerFormat.maskedAmountSpoken : LedgerFormat.unsignedAmount(balance)
+                return "Thẻ \(card) chỉ còn \(amount). Lưu và đưa thẻ về 0\u{00A0}₫?"
             }
         }.joined(separator: "\n")
     }

@@ -6,6 +6,9 @@ final class PriceTests: XCTestCase {
     private let today = Date(timeIntervalSince1970: 1_798_045_200) // 24 Dec 2026, 00:00 UTC+7
 
     func testVietnameseQuantities() throws {
+        XCTAssertEqual(Quantity.parse("0,125"), Decimal(string: "0.125"))
+        XCTAssertNil(Quantity.parse("0.125"))
+        XCTAssertNil(Quantity.parse("01.125"))
         XCTAssertEqual(Quantity.parse("0,02"), Decimal(string: "0.02"))
         XCTAssertEqual(Quantity.parse("1.000"), 1_000)
         XCTAssertEqual(Quantity.parse(" 1.000,5 "), Decimal(string: "1000.5"))

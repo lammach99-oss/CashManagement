@@ -71,7 +71,8 @@ struct QuantityEntrySection: View {
     let onAddCoinTapped: () -> Void
     let onRetryPrice: () -> Void
 
-    @State private var revealedFields: Set<QuantityFieldFocus> = []
+    @Environment(SheetAmounts.self) private var amounts
+    static let invalidQuantity = "Dùng dấu phẩy cho phần thập phân, ví dụ 0,125."
 
     private var priceStore: PriceStore { PriceStore.shared }
 
@@ -115,7 +116,7 @@ struct QuantityEntrySection: View {
 
         VStack(alignment: .leading, spacing: 14) {
             if asset.usesGoldTrades {
-                let heldChiText = LedgerFormat.displayQuantity(heldChi, unit: "chỉ")
+                let heldChiText = amounts.hidden ? LedgerFormat.maskedAmount : "\(Quantity.text(heldChi)) chỉ"
                 VStack(alignment: .leading, spacing: 6) {
                     if dynamicTypeSize.isAccessibilitySize {
                         VStack(alignment: .leading, spacing: 4) {
@@ -163,8 +164,8 @@ struct QuantityEntrySection: View {
                 if asset.usesGoldTrades {
                     ForEach(asset.goldPositions, id: \.kind) { position in
                         let kind = LedgerFormat.goldKindName(position.kind)
-                        let quantity = LedgerFormat.displayQuantity(position.chi)
-                        let price = position.quote.map { "mua vào " + LedgerFormat.unsignedAmount($0.price.buy / 10) + "/chỉ" }
+                        let quantity = amounts.hidden ? LedgerFormat.maskedAmount : Quantity.text(position.chi)
+                        let price = position.quote.map { "mua vào " + amounts.amount($0.price.buy / 10) + "/chỉ" }
                         let line = "\(kind), \(quantity) chỉ, \(price ?? "chưa có giá")"
                         Text(verbatim: line)
                             .font(AppFont.labelMedium)
@@ -179,7 +180,9 @@ struct QuantityEntrySection: View {
                     }
                 } else if let pricePerChi = goldUnitValue?.amount {
                     let kind = activeGoldKind ?? goldUnitValue?.goldKind ?? asset.goldKind ?? .sjc
-                    Text(verbatim: LedgerFormat.goldBuyPerChiLine(kind: kind, pricePerChi: pricePerChi))
+                    let line = LedgerFormat.goldBuyPerChiLine(kind: kind, pricePerChi: pricePerChi, masked: amounts.hidden)
+                    Text(verbatim: line)
+                        .accessibilityLabel(LedgerFormat.spoken(line))
                         .font(AppFont.labelMedium)
                         .monospacedDigit()
                         .foregroundStyle(.primary)
@@ -291,33 +294,8 @@ struct QuantityEntrySection: View {
 
     @ViewBuilder
     private func goldTextField(alignment: TextAlignment) -> some View {
-        let isMasked = LedgerFormat.hidesAmounts
-            && !goldText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && focusedField.wrappedValue != .gold
-            && !revealedFields.contains(.gold)
-        if isMasked {
-            Button {
-                revealedFields.insert(.gold)
-                Task { @MainActor in
-                    focusedField.wrappedValue = .gold
-                }
-            } label: {
-                Text(verbatim: LedgerFormat.maskedAmount)
-                    .font(AppFont.heading)
-                    .monospacedDigit()
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity, alignment: alignment == .trailing ? .trailing : .leading)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(
-                        LedgerColors.controlFill,
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Số chỉ, \(LedgerFormat.maskedAmountSpoken)")
-            .accessibilityHint("Chạm để nhập số chỉ")
+        if amounts.hidden && !asset.holdings.isEmpty {
+            amounts.maskedField("Số chỉ", alignment: alignment)
         } else {
             TextField("0", text: $goldText)
                 .keyboardType(.decimalPad)
@@ -446,33 +424,8 @@ struct QuantityEntrySection: View {
         alignment: TextAlignment
     ) -> some View {
         let field = QuantityFieldFocus.coin(row.wrappedValue.id)
-        let isMasked = LedgerFormat.hidesAmounts
-            && !row.wrappedValue.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && focusedField.wrappedValue != field
-            && !revealedFields.contains(field)
-        if isMasked {
-            Button {
-                revealedFields.insert(field)
-                Task { @MainActor in
-                    focusedField.wrappedValue = field
-                }
-            } label: {
-                Text(verbatim: LedgerFormat.maskedAmount)
-                    .font(AppFont.strong)
-                    .monospacedDigit()
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity, alignment: alignment == .trailing ? .trailing : .leading)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(
-                        LedgerColors.controlFill,
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Số lượng \(symbol), \(LedgerFormat.maskedAmountSpoken)")
-            .accessibilityHint("Chạm để nhập số lượng")
+        if amounts.hidden && asset.holdings.coinIDs.contains(row.wrappedValue.id) {
+            amounts.maskedField("Số lượng \(symbol)", alignment: alignment)
         } else {
             TextField("0", text: row.text)
                 .keyboardType(.decimalPad)
@@ -512,7 +465,7 @@ struct QuantityEntrySection: View {
         let trimmed = row.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         guard let quantity = Quantity.parse(trimmed) else {
-            return ("Số lượng không hợp lệ.", true)
+            return (Self.invalidQuantity, true)
         }
         guard quantity > 0 else {
             return ("Nhập số lượng lớn hơn 0.", true)
@@ -522,7 +475,7 @@ struct QuantityEntrySection: View {
         }
         if let valued = try? priceStore.value(of: [.coin(id: row.id, quantity: quantity)], in: context),
            let amount = valued.amount {
-            return (LedgerFormat.displayAmount(amount), false)
+            return (amounts.amount(amount), false)
         }
         return ("Chưa có giá", false)
     }

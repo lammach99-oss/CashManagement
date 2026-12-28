@@ -29,6 +29,7 @@ struct BudgetFormTarget: Identifiable, Hashable {
 }
 
 struct BudgetFormSheet: View {
+    @State private var amounts = SheetAmounts()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -53,7 +54,7 @@ struct BudgetFormSheet: View {
     }
 
     private var canSave: Bool {
-        guard expression.problem == nil, let amount = expression.value else { return false }
+        guard !expression.hasPendingOperation, expression.problem == nil, let amount = expression.value else { return false }
         return (1...Portfolio.maximumAmount).contains(amount)
     }
 
@@ -92,7 +93,7 @@ struct BudgetFormSheet: View {
                             expression: expression,
                             activeColor: .primary,
                             accessibilityLabel: "Mức ngân sách \(target.name)",
-                            masksAmount: target.existingLimit != nil && !hasUnsavedChanges && LedgerFormat.hidesAmounts
+                            masksAmount: amounts.hidden && target.existingLimit != nil
                         )
                         .padding(.vertical, 8)
 
@@ -138,6 +139,7 @@ struct BudgetFormSheet: View {
                         onDelete: { expression.deleteLast() },
                         onClear: { expression.clear() }
                     )
+                    .disabled(amounts.hidden && target.existingLimit != nil)
 
                     saveButton
                 }
@@ -150,6 +152,7 @@ struct BudgetFormSheet: View {
             .navigationTitle(target.existingLimit == nil ? "Đặt ngân sách" : "Sửa ngân sách")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { if target.existingLimit != nil { amounts.button } }
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Hủy") {
                         dismiss()
@@ -187,7 +190,7 @@ struct BudgetFormSheet: View {
 
     @MainActor
     private func handleSave() {
-        guard expression.problem == nil,
+        guard !expression.hasPendingOperation, expression.problem == nil,
               let amount = expression.value,
               (1...Portfolio.maximumAmount).contains(amount) else { return }
         do {

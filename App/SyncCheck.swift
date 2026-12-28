@@ -137,6 +137,8 @@ enum SyncCheck {
             try NoticeStore.record(pending, selected: Set(pending.map(\.id)), in: context)
             try expect(false, "late push invalidates review")
         } catch NoticeError.pageChanged {}
+        let refreshed = try NoticeStore.refresh(pending, selected: Set(pending.map(\.id)), in: context)
+        try expect(refreshed.selected == [pending[1].id], "keep the unchanged selection after a late push")
         try expect(try context.fetchCount(FetchDescriptor<StoredNotice>()) == 6, "no partial page after late push")
         let pushed = try NoticeStore.preview([payment(0, "40.000"), payment(-10, "40.000")], in: context)
         try expect(pushed.filter { $0.state == .existing }.count == 1 &&
@@ -188,6 +190,15 @@ enum SyncCheck {
             try NoticeStore.record(conflict, selected: [conflict[0].id], in: context)
             try expect(false, "held row must not release an existing debit")
         } catch NoticeError.manualOverlap {}
+
+        guard let prior = payment(-4_320, "45.000").input else { throw SyncError.invalidRecord }
+        try NoticeStore.record(prior, in: context)
+        try NoticeStore.record(BankNotice(source: .techcombank, title: "- VND 45,000", subtitle: "",
+                                          body: "Chi mẫu", receivedAt: now.addingTimeInterval(-120)), in: context)
+        let candidates = try NoticeStore.preview([payment(-240, "45.000"), payment(0, "45.000")], in: context)
+        let subset = try NoticeStore.review(candidates, selected: [candidates[1].id], in: context)
+        try expect(candidates.map(\.state) == [.possible, .add] && candidates.map(\.held) == [true, false]
+                   && subset.map(\.held) == [false, true], "bank coverage follows selected payments")
 
         // A missing category fails after posting has staged every row.
         let broken = CategoryRule(id: UUID().uuidString, words: ["Quầy mẫu"], source: BankSource.momo.rawValue,

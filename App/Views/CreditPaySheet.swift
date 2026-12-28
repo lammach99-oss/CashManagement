@@ -3,6 +3,7 @@ import SwiftData
 import SwiftUI
 
 struct CreditPaySheet: View {
+    @State private var amounts = SheetAmounts()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -10,10 +11,10 @@ struct CreditPaySheet: View {
     let credit: CreditSnapshot
     let explicitTransfer: Transfer?
 
+    @State private var initialMove: CreditMoveDraft?
     @State private var move: CreditMoveDraft?
     @State private var expression = AmountExpression()
     @State private var initialAmount: Int64?
-    @State private var amountFocused = false
     @State private var walletCards: [AssetSnapshot] = []
     @State private var maxDate = Date()
     @State private var pendingWarnings: [EntryWarning] = []
@@ -51,7 +52,7 @@ struct CreditPaySheet: View {
     }
 
     private var canSave: Bool {
-        guard move != nil, expression.problem == nil, let amount = expression.value else { return false }
+        guard move != nil, !expression.hasPendingOperation, expression.problem == nil, let amount = expression.value else { return false }
         return amount > 0
     }
 
@@ -136,6 +137,7 @@ struct CreditPaySheet: View {
                                 onDelete: { expression.deleteLast() },
                                 onClear: { expression.clear() }
                             )
+                            .disabled(amounts.hidden && initialAmount != nil)
                         }
 
                         saveButton
@@ -152,6 +154,7 @@ struct CreditPaySheet: View {
             .navigationTitle(sheetTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { amounts.button }
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Hủy") {
                         dismiss()
@@ -173,6 +176,9 @@ struct CreditPaySheet: View {
         .onLedgerRefresh {
             if didLoad { reloadCards() } else { loadInitialState() }
         }
+        .interactiveDismissDisabled(expression != AmountExpression(initialAmount) || move?.note != initialMove?.note
+                                    || move?.date != initialMove?.date || move?.card != initialMove?.card)
+        .environment(amounts)
         .holdsSync()
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
@@ -183,14 +189,9 @@ struct CreditPaySheet: View {
             expression: expression,
             activeColor: .primary,
             accessibilityLabel: "Số tiền \(sheetTitle)",
-            masksAmount: LedgerFormat.hidesAmounts && !amountFocused && initialAmount != nil
-                && expression.value == initialAmount && !expression.isCalculation
+            masksAmount: amounts.hidden && initialAmount != nil
         ) {
             isNoteFocused = false
-            amountFocused = true
-        }
-        .onChange(of: isNoteFocused) { _, focused in
-            if focused { amountFocused = false }
         }
     }
 
@@ -291,7 +292,7 @@ struct CreditPaySheet: View {
                 pendingWarnings = []
             }
         } message: {
-            Text(CreditFormat.warningMessage(pendingWarnings, now: maxDate))
+            Text(CreditFormat.warningMessage(pendingWarnings, now: maxDate, hidden: amounts.hidden))
         }
     }
 
@@ -323,6 +324,7 @@ struct CreditPaySheet: View {
             } else {
                 expression = AmountExpression()
             }
+            initialMove = loaded
             move = loaded
             walletCards = try EntryStore.cards(in: context)
         } catch {
@@ -347,7 +349,7 @@ struct CreditPaySheet: View {
     @MainActor
     private func handleSaveTapped() {
         guard var current = move,
-              expression.problem == nil,
+              !expression.hasPendingOperation, expression.problem == nil,
               let amount = expression.value,
               amount > 0 else { return }
         isNoteFocused = false
@@ -376,7 +378,7 @@ struct CreditPaySheet: View {
 
     @MainActor
     private func commitSave(accepting: [EntryWarning]) {
-        guard let current = move, let amount = current.amount else { return }
+        guard canSave, let current = move, let amount = current.amount else { return }
         do {
             let savedID = try CreditStore.record(current, accepting: accepting, in: context)
             QuickEntryRouter.shared.notifyCreditMoveSaved(

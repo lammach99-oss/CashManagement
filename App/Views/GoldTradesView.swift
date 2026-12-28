@@ -28,7 +28,6 @@ struct GoldTradesView: View {
 
     @State private var trades: [GoldTrade] = []
     @State private var ledger: GoldLedger?
-    @State private var typedCardChi: Decimal?
     @State private var formTarget: GoldTradeFormTarget?
     @State private var pendingDeletion: GoldTrade?
     @State private var errorMessage: String?
@@ -68,11 +67,7 @@ struct GoldTradesView: View {
             }
         }
         .sheet(item: $formTarget) { target in
-            GoldTradeFormSheet(
-                target: target,
-                hasExistingTrades: !trades.isEmpty,
-                typedCardChi: typedCardChi
-            )
+            GoldTradeFormSheet(target: target)
         }
         .alert("Không thể thực hiện", isPresented: hasError) {
             Button("Đóng", role: .cancel) {}
@@ -238,7 +233,6 @@ struct GoldTradesView: View {
         do {
             trades = try GoldTradeStore.trades(in: context)
             ledger = try GoldTradeStore.ledger(in: context)
-            typedCardChi = Self.findTypedGoldChi(in: context)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -251,19 +245,6 @@ struct GoldTradesView: View {
         } catch {
             errorMessage = error.localizedDescription
         }
-    }
-
-    @MainActor
-    private static func findTypedGoldChi(in context: ModelContext) -> Decimal? {
-        guard let assets = try? AssetStore.load(in: context) else { return nil }
-        for asset in assets where !asset.usesGoldTrades {
-            for holding in asset.holdings {
-                if case .gold(let chi) = holding, chi > 0 {
-                    return chi
-                }
-            }
-        }
-        return nil
     }
 }
 

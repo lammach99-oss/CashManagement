@@ -266,7 +266,20 @@ enum NoticeStore {
         try review(notices.map { ScreenNotice(id: $0.newID(), notice: $0) }, in: context)
     }
 
-    private static func review(_ page: [ScreenNotice], in context: ModelContext) throws -> [ScreenNotice] {
+    static func refresh(_ page: [ScreenNotice], selected: Set<String>, in context: ModelContext) throws
+        -> (page: [ScreenNotice], selected: Set<String>) {
+        var kept = selected
+        var fresh = try review(page, selected: kept, in: context)
+        // Dropping a changed payment can hand its bank match to another selected payment.
+        while true {
+            let before = kept
+            for (old, new) in zip(page, fresh) where old != new { kept.remove(old.id) }
+            if kept == before { return (fresh, kept) }
+            fresh = try review(page, selected: kept, in: context)
+        }
+    }
+
+    static func review(_ page: [ScreenNotice], selected: Set<String>? = nil, in context: ModelContext) throws -> [ScreenNotice] {
         try ScreenCapture.requireAvailable()
         var session = try PostingSession(in: context)
         var items = page.map { ScreenNotice(id: $0.id, notice: $0.notice) }
@@ -281,6 +294,7 @@ enum NoticeStore {
             items[index].amount = transaction.amount
             items[index].direction = transaction.direction
         }
+        let original = session.result
         let rows = candidates.map { $0.1 }
         let slack = Dictionary(uniqueKeysWithValues: candidates.map { ($0.1.id, items[$0.0].notice.slack) })
         let (existing, possible) = session.result.moMoMatches(in: rows, slack: slack)
@@ -297,11 +311,23 @@ enum NoticeStore {
                 throw NoticeError.pageChanged
             }
         }
+        // Keep identity and overlap decisions for the whole scan. Only saved rows compete for bank coverage.
+        if let selected {
+            let saving = candidates.filter { index, _ in
+                items[index].state == .bank || (items[index].selectable && selected.contains(items[index].id))
+            }
+            var subset = original
+            try subset.apply(.notices(saving.map { $0.1 }), now: Date())
+            for (index, candidate) in candidates {
+                let posted = subset.rows[candidate.id]
+                items[index].held = posted?.possibleDuplicate == true && posted?.matchesEntry == false
+            }
+        }
         return items
     }
 
     static func record(_ page: [ScreenNotice], selected: Set<String>, in context: ModelContext) throws {
-        guard !context.hasChanges, try review(page, in: context) == page else { throw NoticeError.pageChanged }
+        guard !context.hasChanges, try review(page, selected: selected, in: context) == page else { throw NoticeError.pageChanged }
         let saving = page.filter { $0.state == .bank || ($0.selectable && selected.contains($0.id)) }
         guard !saving.isEmpty else { return }
         var expected = [String: Bool]()
@@ -357,8 +383,7 @@ enum NoticeStore {
                         }
                         // Omitting a matched item can free its manual entry to cover a second payment.
                         if posted.matchesEntry { throw NoticeError.manualOverlap }
-                        // Leaving out a possible match can hand its bank row to this one, which then costs nothing extra.
-                        guard posted.possibleDuplicate || expected[key] == false else { throw NoticeError.pageChanged }
+                        guard expected[key] == posted.possibleDuplicate else { throw NoticeError.pageChanged }
                     }
                 }
                 session.apply(in: context)

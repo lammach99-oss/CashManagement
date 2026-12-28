@@ -88,7 +88,9 @@ final class DailyTotal {
     @MainActor static func record(in context: ModelContext, now: Date = Date()) {
         let day = LedgerFormat.vietnamCalendar.startOfDay(for: now)
         do {
-            let totals = try CreditStore.totals(in: context)
+            let assets = try AssetStore.load(in: context)
+            guard !assets.contains(where: \.hasUnpricedHolding) else { return }
+            let totals = try CreditStore.totals(assets: assets, in: context)
             let query = FetchDescriptor<DailyTotal>(predicate: #Predicate { $0.day == day })
             if let row = try context.fetch(query).first {
                 guard row.assets != totals.assets || row.debts != totals.debts || row.lent != totals.lent ||

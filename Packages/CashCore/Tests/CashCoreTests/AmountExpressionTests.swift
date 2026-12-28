@@ -2,6 +2,22 @@ import CashCore
 import XCTest
 
 final class AmountExpressionTests: XCTestCase {
+    func testPendingOperationKeepsPreviewUntilCompletedOrRemoved() {
+        for op in AmountExpression.Operation.allCases {
+            var expression = AmountExpression(85_000)
+            XCTAssertFalse(expression.hasPendingOperation)
+            expression.append(op)
+            XCTAssertTrue(expression.hasPendingOperation)
+            XCTAssertEqual(expression.value, 85_000)
+            expression.append("2")
+            XCTAssertFalse(expression.hasPendingOperation)
+            expression.deleteLast()
+            XCTAssertTrue(expression.hasPendingOperation)
+            expression.deleteLast()
+            XCTAssertFalse(expression.hasPendingOperation)
+        }
+    }
+
     func testEditingThroughAnOperation() {
         var expression = AmountExpression()
         expression.append(.add)
