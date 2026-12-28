@@ -8,6 +8,8 @@ typealias CardChoice = EntryDraft.Card
 
 enum EntryWarning: Equatable {
     case possibleDuplicate(NoticeSnapshot)
+    /// The edited entry was held as a duplicate. Its new values make it count again.
+    case released
     case notEnough(card: String, balance: Int64)
 
     static func == (lhs: Self, rhs: Self) -> Bool {
@@ -16,6 +18,8 @@ enum EntryWarning: Equatable {
             return a.possibleDuplicate == b.possibleDuplicate && a.isSameEntry(as: b)
         case let (.notEnough(card, balance), .notEnough(otherCard, otherBalance)):
             return card == otherCard && balance == otherBalance
+        case (.released, .released):
+            return true
         default:
             return false
         }
@@ -68,10 +72,12 @@ struct PostingSession {
     private let assets: [PersistentIdentifier: StoredAsset]
     let credits: [String: StoredCredit]
     private let original: Money
+    private let edited: PersistentIdentifier?
     private(set) var result: Money
 
     init(in context: ModelContext, including record: StoredNotice? = nil, previewing draft: EntryDraft? = nil,
          removedCredits: [String: Money.Link] = [:]) throws {
+        edited = record?.persistentModelID
         let cards = try context.fetch(FetchDescriptor<StoredAsset>())
         let loans = try context.fetch(FetchDescriptor<StoredCredit>())
         assets = Dictionary(uniqueKeysWithValues: cards.map { ($0.persistentModelID, $0) })
@@ -129,6 +135,8 @@ struct PostingSession {
     var warnings: [EntryWarning] {
         result.warnings.compactMap { warning in
             switch warning {
+            case .duplicate(let id) where id == edited:
+                return .released
             case .duplicate(let id):
                 guard let record = records[id], let posted = result.rows[id] else { return nil }
                 // A fallback match can leave both payments counted. Describe the actual proposed outcome.
@@ -139,6 +147,10 @@ struct PostingSession {
                 return assets[id].map { .notEnough(card: $0.name, balance: amount) }
             }
         }
+    }
+
+    var holdsAnother: Bool {
+        result.rows.values.contains { $0.possibleDuplicate && original.rows[$0.id]?.possibleDuplicate == false }
     }
 
     mutating func propose(_ change: Money.Change, including notices: [StoredNotice] = []) throws {
@@ -264,14 +276,26 @@ enum EntryStore {
         return row
     }
 
-    // The displayed update time may be a later debit. Only a balance reading covers a receipt or notice.
-    static func receiptCard(at date: Date, role: WalletRole = .cash,
-                            in context: ModelContext) throws -> (card: CardChoice, covered: Bool) {
+    static func wallet(_ role: WalletRole, in context: ModelContext) throws -> CardChoice {
         let wallets = try context.fetch(FetchDescriptor<StoredAsset>()).filter { $0.role == role && $0.selectableForEntry }
-        guard wallets.count == 1, let wallet = wallets.first else { return (.none, false) }
-        let bank = role == .automatic ? try AssetStore.bankBalance(in: context) : nil
-        if date <= WalletBalance(updatedAt: wallet.updatedAt, bank: bank, entries: []).anchor { return (.none, true) }
-        return (.asset(wallet.persistentModelID), false)
+        return wallets.count == 1 ? .asset(wallets[0].persistentModelID) : .none
+    }
+
+    // The displayed update time may be a later debit. Only a balance reading covers a receipt or notice.
+    static func coveredCards(_ draft: EntryDraft, in context: ModelContext) throws -> [String] {
+        var ids = [PersistentIdentifier]()
+        if case .asset(let id) = draft.card { ids.append(id) }
+        if let target = draft.targetCardID { ids.append(target) }
+        return try ids.compactMap { id in
+            let card = try AssetStore.find(id, in: context)
+            let bank = card.role == .automatic ? try AssetStore.bankBalance(in: context) : nil
+            let anchor = WalletBalance(updatedAt: card.updatedAt, bank: bank, entries: []).anchor
+            return draft.date <= anchor ? card.name : nil
+        }
+    }
+
+    private static func postsAtPayment(_ row: StoredNotice) -> Bool {
+        row.source != "manual" || row.enteredAt == row.receivedAt || row.otherEnteredAt == row.receivedAt
     }
 
     static func draft(for id: PersistentIdentifier, in context: ModelContext) throws -> EntryDraft {
@@ -279,13 +303,13 @@ enum EntryStore {
         let row = NoticeSnapshot(record)
         var fallback: CardChoice = .none
         if !row.isManual, let role = record.input?.source.profile.wallet {
-            fallback = try receiptCard(at: row.receivedAt, role: role, in: context).card
+            fallback = try wallet(role, in: context)
         }
         return row.draft(defaultCard: fallback, syncID: UUID().uuidString)
     }
 
     private static func prepare(_ draft: EntryDraft, editing id: PersistentIdentifier?,
-                                move: StoredCredit? = nil, preview: Bool = false,
+                                move: StoredCredit? = nil, preview: Bool = false, receipt: Bool = false,
                                 in context: ModelContext) throws -> (StoredNotice, PostingSession) {
         guard let amount = draft.amount, (1...Portfolio.maximumAmount).contains(amount) else { throw EntryError.amount }
         guard draft.date <= Date() else { throw EntryError.invalidDate }
@@ -322,18 +346,18 @@ enum EntryStore {
             return Money.Link(key, kind: credit?.kind ?? (draft.direction == .outgoing ? .lent : .loan),
                               spending: credit?.paymentsAreSpending ?? false, category: category)
         }
-        try session.propose(.entry(value, payment: payment))
+        try session.propose(.entry(value, payment: payment, atPayment: receipt || (id != nil && postsAtPayment(row))))
         return (row, session)
     }
 
-    static func preview(_ draft: EntryDraft, editing id: PersistentIdentifier?,
+    static func preview(_ draft: EntryDraft, editing id: PersistentIdentifier?, receipt: Bool = false,
                         in context: ModelContext) throws -> WalletPreview? {
-        try prepare(draft, editing: id, preview: true, in: context).1.result.preview
+        try prepare(draft, editing: id, preview: true, receipt: receipt, in: context).1.result.preview
     }
 
-    static func warnings(for draft: EntryDraft, editing id: PersistentIdentifier?,
+    static func warnings(for draft: EntryDraft, editing id: PersistentIdentifier?, receipt: Bool = false,
                          in context: ModelContext) throws -> [EntryWarning] {
-        try prepare(draft, editing: id, in: context).1.warnings
+        try prepare(draft, editing: id, receipt: receipt, in: context).1.warnings
     }
 
     @discardableResult
@@ -346,25 +370,16 @@ enum EntryStore {
             draft.content = [draft.content, marker].filter { !$0.isEmpty }.joined(separator: "\n")
         }
         try AfterSave.begin(in: context)
-        let row = try stage(draft, editing: id, accepting: accepting, move: nil, in: context)
-        if receiptMarker != nil {
-            // Both dates post against today's balance. A later picture must cover the receipt at payment time.
-            func postsAfterReading(_ wallet: StoredAsset?) -> Bool {
-                guard let wallet, wallet.role == .cash else { return false }
-                return draft.date > (wallet.updatedAt ?? .distantPast)
-            }
-            if postsAfterReading(row.card) { row.enteredAt = draft.date }
-            if postsAfterReading(row.otherCard) { row.otherEnteredAt = draft.date }
-        }
+        let row = try stage(draft, editing: id, accepting: accepting, move: nil, receipt: receiptMarker != nil, in: context)
         if context.hasChanges { try AfterSave.commit(in: context) }
         return row.persistentModelID
     }
 
     @discardableResult
     static func stage(_ draft: EntryDraft, editing id: PersistentIdentifier?, accepting: [EntryWarning],
-                      move: StoredCredit?, in context: ModelContext) throws -> StoredNotice {
+                      move: StoredCredit?, receipt: Bool = false, in context: ModelContext) throws -> StoredNotice {
         guard move != nil || draft.moveCreditID == nil else { throw CreditError.move }
-        let (row, session) = try prepare(draft, editing: id, move: move, in: context)
+        let (row, session) = try prepare(draft, editing: id, move: move, receipt: receipt, in: context)
         guard session.warnings.allSatisfy({ accepting.contains($0) }) else { throw EntryError.confirm }
         if id != nil, NoticeSnapshot(row).isUnchanged(by: draft) { return row }
         let preference = try context.fetch(FetchDescriptor<EntryPreference>()).first ?? EntryPreference()
@@ -382,7 +397,8 @@ enum EntryStore {
         var session = try PostingSession(in: context)
         try session.propose(.count(id, counted))
         guard let proposed = session.result.rows[id] else { throw EntryError.unavailable }
-        if !counted, let blocker = proposed.duplicateBlocker { throw blocker }
+        // Another copy may take this one's place. Then the undo did what was asked.
+        if !counted, !session.holdsAnother, let blocker = proposed.duplicateBlocker { throw blocker }
         session.apply(in: context)
         try AfterSave.commit(in: context)
     }

@@ -658,18 +658,23 @@ enum SyncCheck {
                        payments.first?.credit?.status(now: Date()).owed == 6_999_683, "one repayment held")
         }
 
-        let loanID = try CreditStore.save(CreditDraft(kind: .loan, name: "Khoản mẫu", amount: 1_000,
-                                                       remindersOn: false), editing: nil, in: a)
-        let loanKey = try CreditStore.find(loanID, in: a).reminderID
-        try await converge("shared loan")
-        var loan = try CreditStore.draft(for: loanID, in: a)
-        loan.paymentsAreSpending = true
-        try CreditStore.save(loan, editing: loanID, in: a)
-        for context in [a, b] {
-            guard let debt = try context.fetch(FetchDescriptor<StoredCredit>()).first(where: { $0.reminderID == loanKey })
-            else { throw SyncError.invalidRecord }
-            let payment = CreditMoveDraft(creditID: debt.persistentModelID, transfer: .payDebt, amount: 213, note: "Trả kỳ hai")
-            try CreditStore.record(payment, accepting: [], in: context)
+        var loanKeys = [String]()
+        // Either device may be the one that changed the setting, so both sync orders are covered.
+        for (editor, amount) in [(a, Int64(213)), (b, 215)] {
+            let loanID = try CreditStore.save(CreditDraft(kind: .loan, name: "Khoản mẫu \(amount)", amount: 1_000,
+                                                           remindersOn: false), editing: nil, in: editor)
+            let loanKey = try CreditStore.find(loanID, in: editor).reminderID
+            loanKeys.append(loanKey)
+            try await converge("shared loan")
+            var loan = try CreditStore.draft(for: loanID, in: editor)
+            loan.paymentsAreSpending = true
+            try CreditStore.save(loan, editing: loanID, in: editor)
+            for context in [a, b] {
+                guard let debt = try context.fetch(FetchDescriptor<StoredCredit>()).first(where: { $0.reminderID == loanKey })
+                else { throw SyncError.invalidRecord }
+                let payment = CreditMoveDraft(creditID: debt.persistentModelID, transfer: .payDebt, amount: amount, note: "Trả kỳ hai")
+                try CreditStore.record(payment, accepting: [], in: context)
+            }
         }
         try EntryStore.save(EntryDraft(amount: 214, content: "Cùng số tiền", card: .credit(id)),
                             editing: nil, accepting: [], in: a)
@@ -680,9 +685,12 @@ enum SyncCheck {
         try await converge("loan payment classified differently offline")
         for context in [a, b] {
             let rows = try context.fetch(FetchDescriptor<StoredNotice>())
-            let repayments = rows.filter { $0.credit?.reminderID == loanKey }
-            try expect(repayments.count == 2 && repayments.filter(\.possibleDuplicate).count == 1 &&
-                       repayments.first?.credit?.status(now: Date()).owed == 787, "one loan repayment counted")
+            for (loanKey, owed) in zip(loanKeys, [Int64(787), 785]) {
+                let repayments = rows.filter { $0.credit?.reminderID == loanKey }
+                let counted = repayments.filter { !$0.possibleDuplicate }
+                try expect(repayments.count == 2 && counted.count == 1 && counted[0].transferKind == nil &&
+                           counted[0].credit?.status(now: Date()).owed == owed, "one loan repayment counted as spending")
+            }
             let distinct = rows.filter { $0.memo == "Cùng số tiền" }
             try expect(distinct.count == 2 && distinct.allSatisfy { !$0.possibleDuplicate }, "card purchase and repayment")
         }
@@ -1222,7 +1230,7 @@ enum SyncCheck {
             card.usesGoldTrades = false
         }
         winner.usesGoldTrades = true
-        for card in try a.fetch(FetchDescriptor<StoredAsset>()) where card.usesGoldTrades && card !== extra {
+        for card in try a.fetch(FetchDescriptor<StoredAsset>()) where card.usesGoldTrades && card !== extra && card !== winner {
             card.usesGoldTrades = false
         }
         try a.save()

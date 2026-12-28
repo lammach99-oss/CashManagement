@@ -206,15 +206,18 @@ enum CreditStore {
             if Credit.isCurrentDue(screenDue, schedule: draft.schedule, now: now, calendar: LedgerFormat.calendar) {
                 bill = draft.billed
             }
-        } else if let previous, let old, previous.billed != nil {
+        } else if let previous, let old {
+            // A debt without a new bill does not reopen a cycle that was marked or actually paid.
+            if retype, draft.kind == .card, previous.schedule == draft.schedule, previous.status.state == .settled,
+               previous.billed != nil || pictureAt != nil {
+                settled = previous.status.statementKey
+            }
             bill = Credit.retainedBill(previous.billed, from: previous.schedule, to: draft.schedule)
             if retype, bill != nil {
                 // Retyping resets the payment anchor. Carry only the remainder of an active bill.
                 if let start = previous.status.statementKey, Credit.dayKey(old.typedAt, calendar: LedgerFormat.calendar) >= start {
-                    if old.settledStatement == start { settled = start }
-                    let status = settled == nil ? previous.status : old.status(now: now, ignoringSettlement: true)
-                    if case .toPay(let remaining, _) = status.state { bill = remaining } else { bill = 0 }
-                    guard (bill ?? 0) <= amount else { throw CreditError.amount }
+                    let status = old.status(now: now, ignoringSettlement: true)
+                    if case .toPay(let remaining, _) = status.state { bill = min(remaining, amount) } else { bill = 0 }
                 } else {
                     bill = nil
                 }
@@ -363,7 +366,7 @@ enum CreditStore {
     }
 
     static func link(notice id: PersistentIdentifier, to creditID: PersistentIdentifier?,
-                     confirmedSpending: Bool = false, in context: ModelContext) throws {
+                     confirmed: Bool = false, in context: ModelContext) throws {
         let link = try creditID.map { id in
             let credit = try find(id, in: context)
             let category = try EntryStore.resolveCategory(credit.spendingCategoryID, direction: .outgoing, in: context)
@@ -375,7 +378,7 @@ enum CreditStore {
         guard let previous = session.result.rows[id] else { throw EntryError.unavailable }
         try session.propose(.link(id, link))
         guard let proposed = session.result.rows[id] else { throw EntryError.unavailable }
-        if !confirmedSpending, proposed.startsSpending(from: previous) { throw EntryError.confirm }
+        if !confirmed, proposed.releasesHold(from: previous) { throw EntryError.confirm }
         session.apply(in: context)
         try AfterSave.commit(in: context)
     }

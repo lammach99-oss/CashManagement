@@ -531,6 +531,7 @@ private struct DebtConfirmation: View {
     @State private var editedDate = false
     @State private var editedLimit = false
     @State private var editedBill = false
+    @State private var acceptedUndated = false
     @State private var loaded = false
     @State private var error: String?
 
@@ -665,6 +666,7 @@ private struct DebtConfirmation: View {
     private func fillDefaults() {
         focus = nil
         error = nil
+        acceptedUndated = false
         if !editedLimit { ceiling = (limit ?? selected?.limit).map { String($0) } ?? "" }
         if !editedDate { date = due ?? selected?.status.due ?? Date() }
         if !editedBill {
@@ -691,6 +693,11 @@ private struct DebtConfirmation: View {
             if !keepBill, let pictureDate,
                Credit.isPreviousBill(Int64(bill), capturedAt: pictureDate, schedule: schedule, now: Date(), calendar: calendar) {
                 error = "Ảnh này thuộc kỳ trước. Hãy chụp ảnh mới hoặc xóa số cần trả."
+                return
+            }
+            if owed != nil, capturedAt == nil, due == nil, !editedDate, !editedBill, !keepBill, !bill.isEmpty, !acceptedUndated {
+                acceptedUndated = true
+                error = "Ảnh không có ngày. Nếu số cần trả là của kỳ đến hạn \(LedgerFormat.dayMonthYear(date, calendar: calendar)), hãy bấm Lưu lần nữa."
                 return
             }
             var draft: CreditDraft

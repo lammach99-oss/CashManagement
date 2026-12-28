@@ -27,7 +27,6 @@ struct QuickEntrySheet: View {
     @State private var keptCardName: String? = nil
     @State private var maxDate = Date()
     @State private var isHistoryOnly = false
-    @State private var coveredWalletID: PersistentIdentifier?
     @State private var adjustedReceiptDate = false
     @State private var showRawNotice = false
     @State private var showingAddCategoryAlert = false
@@ -191,6 +190,7 @@ struct QuickEntrySheet: View {
 
                             contentInputRow
                             receiptDetails(for: currentDraft)
+                            coverageNote(for: currentDraft)
 
                             Rectangle()
                                 .fill(LedgerColors.separator)
@@ -423,23 +423,13 @@ struct QuickEntrySheet: View {
                 Text("Giờ trên biên lai ở tương lai nên đã dùng giờ hiện tại.")
                     .font(AppFont.label)
             }
-            if let coveredWalletID, currentDraft.card == .none || currentDraft.card == .asset(coveredWalletID) {
-                Text(currentDraft.card == .none
-                     ? "Số dư thẻ đã mới hơn biên lai này nên không trừ thêm."
-                     : (currentDraft.direction == .outgoing
-                        ? "Thẻ này sẽ bị trừ tiền lần nữa."
-                        : "Thẻ này sẽ được cộng tiền lần nữa."))
-                    .font(AppFont.label)
-                    .foregroundStyle(LedgerColors.secondaryText)
-            }
             Text(amounts.note(receiptMarker))
                 .accessibilityLabel(LedgerFormat.spoken(amounts.note(receiptMarker)))
                 .font(AppFont.label)
                 .foregroundStyle(LedgerColors.secondaryText)
                 .padding(.bottom, 8)
             if entryKind == .outgoing, let destination,
-               let source = cards.first(where: { $0.role == BankSource.momo.profile.wallet }),
-               source.id != coveredWalletID {
+               let source = cards.first(where: { $0.role == BankSource.momo.profile.wallet }) {
                 Button("Chuyển từ \(source.name) sang \(destination.name)") {
                     switchKind(to: .move)
                     draft?.card = .asset(source.id)
@@ -447,6 +437,19 @@ struct QuickEntrySheet: View {
                 }
                 .frame(minHeight: 44)
             }
+        }
+    }
+
+    // Such an entry posts at its payment time, so a newer balance stays as it is.
+    @ViewBuilder
+    private func coverageNote(for currentDraft: EntryDraft) -> some View {
+        if receiptMarker != nil || reviewSnapshot != nil,
+           let names = try? EntryStore.coveredCards(currentDraft, in: context), !names.isEmpty {
+            Text("Số dư thẻ \(names.joined(separator: " và ")) đã mới hơn giao dịch này nên giữ nguyên.")
+                .font(AppFont.label)
+                .foregroundStyle(LedgerColors.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 8)
         }
     }
 
@@ -465,13 +468,7 @@ struct QuickEntrySheet: View {
     private var dateBinding: Binding<Date> {
         Binding(
             get: { draft?.date ?? maxDate },
-            set: { date in
-                draft?.date = date
-                if receiptMarker != nil {
-                    do { try refreshReceiptCoverage(at: date, among: cards) }
-                    catch { errorMessage = error.localizedDescription }
-                }
-            }
+            set: { draft?.date = $0 }
         )
     }
 
@@ -591,7 +588,7 @@ struct QuickEntrySheet: View {
             current.targetCardID = nil
         }
         do {
-            return try EntryStore.preview(current, editing: editingID, in: context)
+            return try EntryStore.preview(current, editing: editingID, receipt: receiptMarker != nil, in: context)
         } catch EntryError.insufficient {
             guard case .asset(let id) = current.card, let source = cards.first(where: { $0.id == id }),
                   amount > source.amount else { return nil }
@@ -613,18 +610,6 @@ struct QuickEntrySheet: View {
         return card.name
     }
 
-    // A wallet selected before the balance covered the receipt needs a fresh choice.
-    @discardableResult
-    private func refreshReceiptCoverage(at date: Date, among choices: [AssetSnapshot]) throws -> Bool {
-        let receipt = try EntryStore.receiptCard(at: date, in: context)
-        let covered = receipt.covered ? choices.first { $0.role == .cash }?.id : nil
-        let changed = covered != coveredWalletID
-        coveredWalletID = covered
-        guard changed, let covered, draft?.card == .asset(covered) else { return false }
-        draft?.card = .none
-        return true
-    }
-
     @MainActor
     private func reloadChoices() {
         maxDate = Date()
@@ -633,7 +618,6 @@ struct QuickEntrySheet: View {
             categories = try EntryStore.categories(draft.direction, in: context)
             cards = try EntryStore.cards(in: context)
             creditCards = try EntryStore.creditCards(in: context)
-            if receiptMarker != nil { try refreshReceiptCoverage(at: draft.date, among: cards) }
             switch draft.card {
             case .asset(let id):
                 if !cards.contains(where: { $0.id == id }) {
@@ -680,9 +664,8 @@ struct QuickEntrySheet: View {
             case .new:
                 if case .payment(let amount, let date, let reference, let receiver, _)? = target.capture?.reading {
                     adjustedReceiptDate = date > maxDate
-                    let receipt = try EntryStore.receiptCard(at: min(date, maxDate), in: context)
-                    coveredWalletID = receipt.covered ? availableCards.first { $0.role == .cash }?.id : nil
-                    loadedDraft = EntryDraft(amount: amount, content: receiver, date: date, card: receipt.card,
+                    loadedDraft = EntryDraft(amount: amount, content: receiver, date: date,
+                                             card: try EntryStore.wallet(.cash, in: context),
                                              syncID: EntryStore.stableID("receipt\n" + reference))
                 } else {
                     loadedDraft = try EntryStore.newDraft(in: context)
@@ -790,8 +773,6 @@ struct QuickEntrySheet: View {
             current.direction = .outgoing
             if case .asset(let id) = current.card, cards.contains(where: { $0.id == id }) {
                 // Keep valid source asset card.
-            } else if coveredWalletID != nil {
-                current.card = .none
             } else {
                 current.card = cards.first.map { .asset($0.id) } ?? .none
             }
@@ -885,11 +866,6 @@ struct QuickEntrySheet: View {
     private func commitSave(accepting: [EntryWarning]) {
         guard let draft else { return }
         do {
-            if receiptMarker != nil, try refreshReceiptCoverage(at: draft.date, among: EntryStore.cards(in: context)) {
-                isSaving = false
-                errorMessage = "Số dư thẻ đã tính biên lai này. Hãy kiểm tra lại thẻ trước khi lưu."
-                return
-            }
             let savedID = try EntryStore.save(draft, editing: editingID, accepting: accepting,
                                               receiptMarker: receiptMarker, in: context)
             if editingID == nil, let amount = draft.amount {
@@ -926,7 +902,7 @@ struct QuickEntrySheet: View {
             errorMessage = "Đã ghi mã giao dịch này: \(duplicateSummary(prior))."
         } catch EntryError.confirm {
             do {
-                let warnings = try EntryStore.warnings(for: draft, editing: editingID, in: context)
+                let warnings = try EntryStore.warnings(for: draft, editing: editingID, receipt: receiptMarker != nil, in: context)
                 guard !warnings.isEmpty else {
                     isSaving = false
                     return

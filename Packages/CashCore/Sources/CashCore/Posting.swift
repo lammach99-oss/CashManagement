@@ -122,8 +122,8 @@ public struct Posting<ID: Hashable & Comparable> {
                        transfer: transfer, creditKind: creditKind)
         }
 
-        public func startsSpending(from previous: Row) -> Bool {
-            previous.possibleDuplicate && direction == .outgoing && item.isCounted
+        public func releasesHold(from previous: Row) -> Bool {
+            previous.possibleDuplicate && !possibleDuplicate
         }
 
         public var duplicateBlocker: DuplicateBlocker? {
@@ -192,7 +192,8 @@ public struct Posting<ID: Hashable & Comparable> {
     }
 
     public enum Change {
-        case entry(Row, payment: Link? = nil)
+        // A receipt or a completed notice posts at its payment time, so a later balance already covers it.
+        case entry(Row, payment: Link? = nil, atPayment: Bool = false)
         case notice(Row)
         case notices([Row])
         case delete(ID)
@@ -270,6 +271,7 @@ public struct Posting<ID: Hashable & Comparable> {
         var incomingNotices = [Row]()
         var deleting: Row?
         var proposed: ID?
+        var paid = false
         func put(_ row: Row) {
             affected.insert(row.id)
             rows[row.id] = row
@@ -285,12 +287,13 @@ public struct Posting<ID: Hashable & Comparable> {
             put(row)
         }
         switch change {
-        case .entry(var row, let payment):
+        case .entry(var row, let payment, let atPayment):
+            paid = atPayment
             guard row.notice == nil, (1...Portfolio.maximumAmount).contains(row.amount) else {
                 throw Failure.invalidAmount
             }
             let old = rows[row.id]
-            try prepare(&row, old: old, payment: payment, now: now)
+            try prepare(&row, old: old, payment: payment, atPayment: atPayment, now: now)
             if let old, old.notice == nil {
                 let samePayment = old.amount == row.amount && old.direction == row.direction &&
                     old.card == row.card && old.otherCard == row.otherCard && old.creditID == row.creditID
@@ -436,7 +439,7 @@ public struct Posting<ID: Hashable & Comparable> {
             pairCountedTopUps(ordered, transactions: transactions)
         }
         if let id = proposed, var row = rows[id] {
-            try post(&row, before: before, now: now)
+            try post(&row, before: before, atPayment: paid, now: now)
             rows[id] = row
         }
     }
@@ -534,7 +537,12 @@ public struct Posting<ID: Hashable & Comparable> {
         return row
     }
 
-    private func prepare(_ row: inout Row, old: Row?, payment: Link?, now: Date) throws {
+    private func postingTime(_ recorded: Date?, of row: Row, old: Row?, atPayment: Bool, now: Date) -> Date {
+        if let recorded, !atPayment || old?.date == row.date { return recorded }
+        return atPayment ? row.date : now
+    }
+
+    private func prepare(_ row: inout Row, old: Row?, payment: Link?, atPayment: Bool, now: Date) throws {
         if let card = row.card, cards[card]?.selectable != true {
             guard let old, old.card == card, old.amount == row.amount, old.direction == row.direction,
                   old.otherCard == row.otherCard else { throw Failure.unavailable }
@@ -559,7 +567,8 @@ public struct Posting<ID: Hashable & Comparable> {
             row.transfer = .betweenCards
             row.categoryID = old?.categoryID
             row.categoryName = old?.categoryName
-            row.otherEnteredAt = old?.otherCard == target ? old?.otherEnteredAt ?? now : now
+            row.otherEnteredAt = postingTime(old?.otherCard == target ? old?.otherEnteredAt : nil, of: row, old: old,
+                                             atPayment: atPayment, now: now)
         } else if let old, locked {
             guard old.transfer != .betweenCards, old.direction == row.direction, row.creditID == nil else {
                 throw Failure.invalidMove
@@ -733,7 +742,7 @@ public struct Posting<ID: Hashable & Comparable> {
         }
     }
 
-    private mutating func post(_ row: inout Row, before: Self, now: Date) throws {
+    private mutating func post(_ row: inout Row, before: Self, atPayment: Bool, now: Date) throws {
         let old = before.rows[row.id]
         if let old, !old.possibleDuplicate, let id = old.card, id != row.card, let card = cards[id], card.selectable, old.delta > 0,
            let entered = old.enteredAt, let wallet = before.wallet(id), old.delta > wallet.amount,
@@ -755,7 +764,8 @@ public struct Posting<ID: Hashable & Comparable> {
         guard let id = row.card, let card = cards[id] else { return }
         let reading = card.role == .automatic ? bank : nil
         if let old, old.card == id, old.amount == row.amount, old.direction == row.direction,
-           old.otherCard == row.otherCard, row.possibleDuplicate || reading == nil || old.date == row.date {
+           old.otherCard == row.otherCard, !atPayment || old.date == row.date,
+           row.possibleDuplicate || reading == nil || old.date == row.date {
             row.enteredAt = old.enteredAt
             row.delta = old.delta
             rows[row.id] = row
@@ -764,7 +774,7 @@ public struct Posting<ID: Hashable & Comparable> {
         }
         let wallet = card.wallet(rows.values.filter { $0.id != row.id }, bank: reading)
         // A later bank balance remains authoritative, so editing a covered move corrects only the other card.
-        let entered = old?.card == id ? old?.enteredAt ?? now : now
+        let entered = postingTime(old?.card == id ? old?.enteredAt : nil, of: row, old: old, atPayment: atPayment, now: now)
         guard let result = wallet.posting(row.amount, row.direction, at: entered,
                                           coveredAt: reading == nil ? nil : row.coveredAt) else {
             throw Failure.invalidAmount
@@ -772,6 +782,10 @@ public struct Posting<ID: Hashable & Comparable> {
         if row.transfer == .betweenCards, result.delta != -row.amount { throw Failure.insufficientFunds }
         row.enteredAt = entered
         row.delta = result.delta
+        if row.possibleDuplicate {
+            preview = .remaining(wallet.amount)
+            return
+        }
         preview = result.preview
         if case .missing = preview { warnings.append(.notEnough(id, wallet.amount)) }
     }

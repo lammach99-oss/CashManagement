@@ -29,6 +29,8 @@ enum CreditFormat {
                     ? "Khi lưu, giao dịch trên sẽ không được tính vào tổng. Nếu là hai khoản khác nhau, hãy mở giao dịch đó và chọn “Tính giao dịch này”."
                     : "Khi lưu, cả hai giao dịch đều được tính vào tổng."
                 return LedgerFormat.spoken(summary + " " + effect)
+            case .released:
+                return "Giao dịch này đang được xem là trùng nên chưa tính. Khi lưu, giao dịch sẽ được tính vào tổng."
             case .notEnough(let card, let balance):
                 let amount = hidden ? LedgerFormat.maskedAmountSpoken : LedgerFormat.unsignedAmount(balance)
                 return "Thẻ \(card) chỉ còn \(amount). Lưu và đưa thẻ về 0\u{00A0}₫?"
