@@ -125,6 +125,24 @@ public struct CreditReminder: Equatable {
 }
 
 public enum Credit {
+    public static func parseAmount(_ raw: String, allowZero: Bool = true) -> Int64? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let digits: String
+        if let separator = text.first(where: { !$0.isASCII || !$0.isNumber }) {
+            guard "., \u{00A0}".contains(separator) else { return nil }
+            let groups = text.split(separator: separator, omittingEmptySubsequences: false)
+            guard (1...3).contains(groups[0].count), groups.dropFirst().allSatisfy({ $0.count == 3 }) else {
+                return nil
+            }
+            digits = groups.joined()
+        } else {
+            digits = text
+        }
+        guard digits.allSatisfy({ $0.isASCII && $0.isNumber }), let value = Int64(digits),
+              value <= Portfolio.maximumAmount, allowZero || value > 0 else { return nil }
+        return value
+    }
+
     /// Local calendar days stored as YYYYMMDD, independent of the device time zone.
     public static func dayKey(_ date: Date, calendar: Calendar) -> Int {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
@@ -218,7 +236,7 @@ public enum Credit {
             if index == 0, case .toPay = status.state { offsets.insert(-1) }
             let days = calendar.dateComponents([.day], from: today, to: due).day ?? 0
             for offset in offsets where offset <= days {
-                guard let day = calendar.date(byAdding: .day, value: -offset, to: due), day >= first,
+                guard let day = calendar.date(byAdding: .day, value: -offset, to: due), due >= first,
                       let fire = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day),
                       fire > now, seen.insert(fire).inserted else { continue }
                 reminders.append(CreditReminder(fireDate: fire, due: due, daysLeft: offset))

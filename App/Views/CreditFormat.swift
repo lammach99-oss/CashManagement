@@ -362,31 +362,22 @@ enum CreditFormat {
         return value
     }
 
+    static func prompt(_ text: String) -> Text {
+        Text(verbatim: text).foregroundColor(LedgerColors.secondaryText)
+    }
+
+    static func amountHint(allowZero: Bool) -> String {
+        let minimum = allowZero ? 0 : 1
+        return "Nhập từ \(minimum) đến \(LedgerFormat.plainAmount(Portfolio.maximumAmount)) đồng, như 1250000 hoặc 1.250.000."
+    }
+
+    static func repaymentMessage(_ count: Int) -> String {
+        "\(count) giao dịch cũ sẽ thay đổi trong báo cáo. Danh mục đã chọn riêng có thể bị thay thế."
+    }
+
     /// Parses a whole-đồng amount from a user text field (supports plain digits or dot/comma/space thousand separators).
     static func parseAmount(_ raw: String, allowZero: Bool = true) -> Int64? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        var digits = ""
-        for scalar in trimmed.unicodeScalars {
-            if scalar.value >= 48 && scalar.value <= 57 {
-                digits.unicodeScalars.append(scalar)
-            } else if scalar == "." || scalar == "," || scalar == " " || scalar == "\u{00A0}" {
-                continue
-            } else {
-                return nil
-            }
-        }
-        guard !digits.isEmpty else { return nil }
-        let stripped = String(digits.drop { $0 == "0" })
-        if stripped.isEmpty {
-            return allowZero ? 0 : nil
-        }
-        guard stripped.count <= 12,
-              let value = Int64(stripped),
-              value <= Portfolio.maximumAmount else {
-            return nil
-        }
-        return value
+        Credit.parseAmount(raw, allowZero: allowZero)
     }
 
     static func installmentProblemMessage(_ problem: InstallmentProblem) -> String {
@@ -632,7 +623,7 @@ struct LoanSpendingQuestionCard: View {
                         Image(systemName: "chevron.right")
                             .symbolVariant(.none)
                             .font(AppFont.caption)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(LedgerColors.secondaryText)
                             .accessibilityHidden(true)
                     }
                     .frame(minHeight: 44)

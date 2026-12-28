@@ -95,7 +95,7 @@ struct BudgetSection: View {
                 Image(systemName: "chevron.right")
                     .symbolVariant(.none)
                     .font(AppFont.caption)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(LedgerColors.secondaryText)
                     .accessibilityHidden(true)
             }
             .padding(.vertical, 10)

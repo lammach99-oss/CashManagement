@@ -10,6 +10,9 @@ struct InstallmentCalculatorSheet: View {
 
     let editingID: PersistentIdentifier?
     let demoPrefill: Bool
+    let onSaved: @MainActor (CreditKind) -> Void
+    @State private var revealed = false
+    @State private var initialInputs: [AnyHashable] = []
 
     private static let monthPresets = [3, 6, 9, 12, 18, 24]
 
@@ -57,14 +60,23 @@ struct InstallmentCalculatorSheet: View {
 
     init(
         editingID: PersistentIdentifier? = nil,
-        demoPrefill: Bool = false
+        demoPrefill: Bool = false,
+        onSaved: @escaping @MainActor (CreditKind) -> Void = { _ in }
     ) {
         self.editingID = editingID
         self.demoPrefill = demoPrefill
+        self.onSaved = onSaved
     }
 
     private var isEditing: Bool {
         editingID != nil
+    }
+
+    private var masked: Bool { isEditing && LedgerFormat.hidesAmounts && !revealed }
+
+    private var inputs: [AnyHashable] {
+        [priceText, cashPriceText, downPaymentText, months, customMonthsText, isUsingCustomMonths,
+         rateText, method, upfrontMode, upfrontFeeText, monthlyFeeText]
     }
 
     private var effectiveMonths: Int? {
@@ -78,21 +90,19 @@ struct InstallmentCalculatorSheet: View {
 
     private var currentEvaluation: Evaluation {
         let trimmedPrice = priceText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedPrice.isEmpty else {
-            return .empty
-        }
-        guard let price = CreditFormat.parseAmount(trimmedPrice, allowZero: false) else {
-            return .error(CreditFormat.installmentProblemMessage(.price))
+        let price = CreditFormat.parseAmount(trimmedPrice, allowZero: false)
+        if !trimmedPrice.isEmpty && price == nil {
+            return .error("Giá mua. " + CreditFormat.amountHint(allowZero: false))
         }
 
-        let cashPrice: Int64
+        let cashPrice: Int64?
         let trimmedCash = cashPriceText.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedCash.isEmpty {
             cashPrice = price
         } else if let parsed = CreditFormat.parseAmount(trimmedCash, allowZero: false) {
             cashPrice = parsed
         } else {
-            return .error(CreditFormat.installmentProblemMessage(.cashPrice))
+            return .error("Giá trả thẳng. " + CreditFormat.amountHint(allowZero: false))
         }
 
         let downPayment: Int64
@@ -102,7 +112,7 @@ struct InstallmentCalculatorSheet: View {
         } else if let parsed = CreditFormat.parseAmount(trimmedDown, allowZero: true) {
             downPayment = parsed
         } else {
-            return .error(CreditFormat.installmentProblemMessage(.downPayment))
+            return .error("Trả trước. " + CreditFormat.amountHint(allowZero: true))
         }
 
         guard let effectiveMonths else {
@@ -127,7 +137,7 @@ struct InstallmentCalculatorSheet: View {
             switch upfrontMode {
             case .amount:
                 guard let value = CreditFormat.parseAmount(trimmedUpfront, allowZero: true) else {
-                    return .error(CreditFormat.installmentProblemMessage(.fee))
+                    return .error("Phí ban đầu. " + CreditFormat.amountHint(allowZero: true))
                 }
                 upfront = .amount(value)
             case .percent:
@@ -145,9 +155,10 @@ struct InstallmentCalculatorSheet: View {
         } else if let value = CreditFormat.parseAmount(trimmedMonthlyFee, allowZero: true) {
             monthlyFee = value
         } else {
-            return .error(CreditFormat.installmentProblemMessage(.fee))
+            return .error("Phí mỗi tháng. " + CreditFormat.amountHint(allowZero: true))
         }
 
+        guard let price, let cashPrice else { return .empty }
         let plan = InstallmentPlan(
             price: price,
             cashPrice: cashPrice,
@@ -204,7 +215,13 @@ struct InstallmentCalculatorSheet: View {
                         .foregroundStyle(LedgerColors.moneyOut)
                     }
 
-                    comparisonHero(evaluation: evaluation)
+                    if masked {
+                        Button("Hiện số") { revealed = true }
+                            .font(AppFont.strong)
+                            .frame(minHeight: 44)
+                    } else {
+                        comparisonHero(evaluation: evaluation)
+                    }
 
                     itemGroup
 
@@ -254,9 +271,11 @@ struct InstallmentCalculatorSheet: View {
                         plan: valid.plan,
                         result: valid.result,
                         editingID: editingID,
-                        existingDraft: existingDraft
+                        existingDraft: existingDraft,
+                        revealed: $revealed
                     ) {
                         savedFromChild = true
+                        onSaved(.loan)
                     }
                 }
             }
@@ -273,6 +292,7 @@ struct InstallmentCalculatorSheet: View {
                 }
             }
         }
+        .interactiveDismissDisabled(didLoad && initialInputs != inputs)
         .holdsSync()
         .presentationDetents([.large])
     }
@@ -402,11 +422,6 @@ struct InstallmentCalculatorSheet: View {
             }
 
             VStack(alignment: .leading, spacing: 10) {
-                metricLine(
-                    label: "Mỗi tháng",
-                    value: LedgerFormat.plainAmount(result.monthlyPayment)
-                )
-
                 if let effectiveRate = result.effectiveMonthlyRate {
                     let rateFormatted = CreditFormat.decimalText(effectiveRate, maxFractionDigits: 2)
                     VStack(alignment: .leading, spacing: 3) {
@@ -569,11 +584,11 @@ struct InstallmentCalculatorSheet: View {
                 .foregroundStyle(.primary)
                 .accessibilityAddTraits(.isHeader)
 
-            monthsSection
-
-            hairline
-
-            rateRow
+            if !masked {
+                monthsSection
+                hairline
+                rateRow
+            }
 
             hairline
 
@@ -656,7 +671,7 @@ struct InstallmentCalculatorSheet: View {
                         .font(AppFont.label)
                         .foregroundStyle(LedgerColors.secondaryText)
                     Spacer(minLength: 8)
-                    TextField("12", text: $customMonthsText)
+                    TextField("12", text: $customMonthsText, prompt: CreditFormat.prompt("12"))
                         .keyboardType(.numberPad)
                         .multilineTextAlignment(.trailing)
                         .font(AppFont.strong)
@@ -677,7 +692,7 @@ struct InstallmentCalculatorSheet: View {
 
     @ViewBuilder
     private var rateRow: some View {
-        let field = TextField("0", text: $rateText)
+        let field = TextField("0", text: $rateText, prompt: CreditFormat.prompt("0"))
             .keyboardType(.decimalPad)
             .multilineTextAlignment(dynamicTypeSize.isAccessibilitySize ? .leading : .trailing)
             .font(AppFont.strong)
@@ -780,7 +795,10 @@ struct InstallmentCalculatorSheet: View {
     }
 
     private func upfrontField(alignment: TextAlignment) -> some View {
-        TextField("0", text: $upfrontFeeText)
+        let hidden = masked && focusedField != .upfrontFee && !upfrontFeeText.isEmpty
+        let hint = hidden ? LedgerFormat.maskedAmount : "0"
+        return TextField("Phí ban đầu", text: hidden ? .constant("") : $upfrontFeeText, prompt: CreditFormat.prompt(hint))
+            .accessibilityValue(hidden ? LedgerFormat.maskedAmountSpoken : upfrontFeeText)
             .keyboardType(upfrontMode == .percent ? .decimalPad : .numberPad)
             .multilineTextAlignment(alignment)
             .font(AppFont.strong)
@@ -814,7 +832,10 @@ struct InstallmentCalculatorSheet: View {
         text: Binding<String>,
         field: CalcField
     ) -> some View {
-        let input = TextField(placeholder, text: text)
+        let hidden = masked && focusedField != field && !text.wrappedValue.isEmpty
+        let hint = hidden ? LedgerFormat.maskedAmount : placeholder
+        let input = TextField(title, text: hidden ? .constant("") : text, prompt: CreditFormat.prompt(hint))
+            .accessibilityValue(hidden ? LedgerFormat.maskedAmountSpoken : text.wrappedValue)
             .keyboardType(.numberPad)
             .multilineTextAlignment(dynamicTypeSize.isAccessibilitySize ? .leading : .trailing)
             .font(AppFont.strong)
@@ -859,12 +880,12 @@ struct InstallmentCalculatorSheet: View {
 
     private func scheduleGroup(result: InstallmentResult) -> some View {
         DisclosureGroup(
-            "Lịch trả từng kỳ (\(result.periods.count) kỳ)",
+            masked ? "Lịch trả từng kỳ" : "Lịch trả từng kỳ (\(result.periods.count) kỳ)",
             isExpanded: $showSchedule
         ) {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(result.periods.enumerated()), id: \.element.number) { index, period in
-                    InstallmentPeriodRow(period: period, allowsMasking: false)
+                    InstallmentPeriodRow(period: period, allowsMasking: masked)
                         .padding(.vertical, 6)
                     if index < result.periods.count - 1 {
                         hairline
@@ -880,14 +901,21 @@ struct InstallmentCalculatorSheet: View {
     // MARK: - Sticky Bottom Bar
 
     private func stickyBottomBar(evaluation: Evaluation) -> some View {
-        let monthlyText = evaluation.validPair.map { LedgerFormat.unsignedAmount($0.result.monthlyPayment) } ?? "\u{2013}"
-        let isValid = evaluation.validPair != nil
+        let monthlyText = evaluation.validPair.map {
+            masked ? LedgerFormat.maskedAmount : LedgerFormat.unsignedAmount($0.result.monthlyPayment)
+        } ?? "\u{2013}"
+        let isValid = evaluation.validPair != nil && loadError == nil
 
         return VStack(spacing: 0) {
             hairline
 
             VStack(alignment: .leading, spacing: 10) {
-                if dynamicTypeSize.isAccessibilitySize {
+                if let message = loadError ?? evaluation.errorText {
+                    Text(verbatim: message)
+                        .font(AppFont.label)
+                        .foregroundStyle(LedgerColors.moneyOut)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if dynamicTypeSize.isAccessibilitySize {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Mỗi tháng")
                             .font(AppFont.label)
@@ -899,7 +927,7 @@ struct InstallmentCalculatorSheet: View {
                             .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: monthlyText)
                     }
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Mỗi tháng trả \(monthlyText).")
+                    .accessibilityLabel(LedgerFormat.spoken("Mỗi tháng trả \(monthlyText)."))
                 } else {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Text("Mỗi tháng")
@@ -913,7 +941,7 @@ struct InstallmentCalculatorSheet: View {
                             .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: monthlyText)
                     }
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Mỗi tháng trả \(monthlyText).")
+                    .accessibilityLabel(LedgerFormat.spoken("Mỗi tháng trả \(monthlyText)."))
                 }
 
                 if focusedField == nil {
@@ -923,7 +951,7 @@ struct InstallmentCalculatorSheet: View {
                         Text(isEditing ? "Lưu thay đổi" : "Lưu thành khoản trả góp")
                             .font(AppFont.strong)
                             .foregroundStyle(LedgerColors.onAccent)
-                            .frame(maxWidth: .infinity, minHeight: 50, maxHeight: 50)
+                            .frame(maxWidth: .infinity, minHeight: 50)
                             .background(
                                 isValid ? LedgerColors.action : LedgerColors.action.opacity(0.4),
                                 in: RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -953,6 +981,7 @@ struct InstallmentCalculatorSheet: View {
     private func loadInitialState() {
         guard !didLoad else { return }
         didLoad = true
+        defer { initialInputs = inputs }
 
         if let editingID {
             do {
@@ -1017,8 +1046,14 @@ private struct InstallmentSaveSheet: View {
     let result: InstallmentResult
     let editingID: PersistentIdentifier?
     let existingDraft: CreditDraft?
+    @Binding var revealed: Bool
+    @State private var initialInputs: [AnyHashable] = []
+    @State private var repaymentCount = 0
+    @State private var confirmingRepayments = false
     let onSaved: @MainActor () -> Void
 
+    @FocusState private var editingName: Bool
+    @FocusState private var editingNote: Bool
     @State private var name = ""
     @State private var firstDueDate = Date()
     @State private var paidPeriods = 0
@@ -1033,6 +1068,13 @@ private struct InstallmentSaveSheet: View {
     @State private var note = ""
     @State private var errorMessage: String?
     @State private var didLoad = false
+
+    private var masked: Bool { editingID != nil && LedgerFormat.hidesAmounts && !revealed }
+
+    private var inputs: [AnyHashable] {
+        [name, firstDueDate, paidPeriods, paymentsAreSpending, spendingCategoryID ?? "",
+         remindersOn, daysBefore, reminderHour, reminderMinute, note]
+    }
 
     private var trimmedName: String {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1056,7 +1098,13 @@ private struct InstallmentSaveSheet: View {
             VStack(spacing: 0) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
-                        summaryHeader
+                        if masked {
+                            Button("Hiện số") { revealed = true }
+                                .font(AppFont.strong)
+                                .frame(minHeight: 44)
+                        } else {
+                            summaryHeader
+                        }
 
                         hairline
 
@@ -1088,7 +1136,9 @@ private struct InstallmentSaveSheet: View {
                             Text("Ghi chú (không bắt buộc)")
                                 .font(AppFont.label)
                                 .foregroundStyle(LedgerColors.secondaryText)
-                            TextField("Thêm ghi chú…", text: $note, axis: .vertical)
+                            TextField("Thêm ghi chú…", text: protectedText($note, focused: editingNote),
+                                      prompt: CreditFormat.prompt("Thêm ghi chú…"), axis: .vertical)
+                                .focused($editingNote)
                                 .font(AppFont.body)
                                 .lineLimit(1...3)
                                 .padding(.horizontal, 12)
@@ -1125,7 +1175,7 @@ private struct InstallmentSaveSheet: View {
                     Text(editingID == nil ? "Lưu khoản trả góp" : "Lưu thay đổi")
                         .font(AppFont.strong)
                         .foregroundStyle(LedgerColors.onAccent)
-                        .frame(maxWidth: .infinity, minHeight: 50, maxHeight: 50)
+                        .frame(maxWidth: .infinity, minHeight: 50)
                         .background(
                             trimmedName.isEmpty ? LedgerColors.action.opacity(0.4) : LedgerColors.action,
                             in: RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -1133,6 +1183,12 @@ private struct InstallmentSaveSheet: View {
                 }
                 .buttonStyle(TactilePressStyle(pressedScale: 0.98, pressedOpacity: 0.9))
                 .disabled(trimmedName.isEmpty)
+                .confirmationDialog("Cập nhật các lần trả cũ?", isPresented: $confirmingRepayments, titleVisibility: .visible) {
+                    Button("Cập nhật") { savePlan(confirmedCount: repaymentCount) }
+                    Button("Hủy", role: .cancel) {}
+                } message: {
+                    Text(CreditFormat.repaymentMessage(repaymentCount))
+                }
                 .frame(maxWidth: ReadableColumn.maxWidth)
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
@@ -1161,8 +1217,14 @@ private struct InstallmentSaveSheet: View {
             outgoingCategories = (try? EntryStore.categories(.outgoing, in: context)) ?? outgoingCategories
             loadInitialState()
         }
+        .interactiveDismissDisabled(didLoad && inputs != initialInputs)
         .holdsSync()
         .presentationDetents([.large])
+    }
+
+    private func protectedText(_ text: Binding<String>, focused: Bool) -> Binding<String> {
+        guard masked && !focused else { return text }
+        return .constant(LedgerFormat.displayNote(text.wrappedValue))
     }
 
     private var summaryHeader: some View {
@@ -1172,7 +1234,7 @@ private struct InstallmentSaveSheet: View {
             AmountText(value: LedgerFormat.unsignedAmount(result.monthlyPayment), smallerCurrency: true)
                 .font(AppFont.hero)
                 .foregroundStyle(.primary)
-            Text(verbatim: "mỗi tháng, còn lại \(LedgerFormat.plainAmount(amount)) (\(remainingPeriods)/\(plan.months) kỳ)")
+            Text(verbatim: "Mỗi tháng, còn lại \(LedgerFormat.plainAmount(amount)) (\(remainingPeriods)/\(plan.months) kỳ)")
                 .font(AppFont.label)
                 .monospacedDigit()
                 .foregroundStyle(LedgerColors.secondaryText)
@@ -1189,7 +1251,9 @@ private struct InstallmentSaveSheet: View {
                 Text("Tên khoản trả góp")
                     .font(AppFont.label)
                     .foregroundStyle(LedgerColors.secondaryText)
-                TextField("Ví dụ: Trả góp Laptop", text: $name)
+                TextField("Ví dụ: Trả góp Laptop", text: protectedText($name, focused: editingName),
+                          prompt: CreditFormat.prompt("Ví dụ: Trả góp Laptop"))
+                    .focused($editingName)
                     .font(AppFont.body)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
@@ -1226,7 +1290,11 @@ private struct InstallmentSaveSheet: View {
 
             hairline
 
-            if dynamicTypeSize.isAccessibilitySize {
+            if masked {
+                Text("Đã ẩn số kỳ đã trả")
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.secondaryText)
+            } else if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(verbatim: "Số kỳ đã trả: \(clampedPaidPeriods)/\(plan.months)")
                         .font(AppFont.rowTitle)
@@ -1271,6 +1339,7 @@ private struct InstallmentSaveSheet: View {
     private func loadInitialState() {
         guard !didLoad else { return }
         didLoad = true
+        defer { initialInputs = inputs }
 
         if let existing = existingDraft {
             name = existing.name
@@ -1299,7 +1368,7 @@ private struct InstallmentSaveSheet: View {
     }
 
     @MainActor
-    private func savePlan() {
+    private func savePlan(confirmedCount: Int? = nil) {
         let calendar = LedgerFormat.calendar
         let dueDay = calendar.component(.day, from: firstDueDate)
 
@@ -1321,6 +1390,11 @@ private struct InstallmentSaveSheet: View {
         draft.minute = reminderMinute
 
         do {
+            if let count = try draft.changedRepayments(editing: editingID, in: context), count != confirmedCount {
+                repaymentCount = count
+                confirmingRepayments = true
+                return
+            }
             try CreditStore.save(draft, editing: editingID, in: context)
             if draft.remindersOn {
                 Task { await Reminders.shared.requestPermissionIfNeeded() }

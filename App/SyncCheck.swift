@@ -282,6 +282,10 @@ enum SyncCheck {
         let repayment = CreditMoveDraft(creditID: localLoan, transfer: .payDebt, amount: 45_000,
                                        date: debit.receivedAt.addingTimeInterval(-60))
         try CreditStore.record(repayment, accepting: [], in: b)
+        var reclassified = try CreditStore.draft(for: localLoan, in: b)
+        try expect(try reclassified.changedRepayments(editing: localLoan, in: b) == nil, "unchanged repayment rule")
+        reclassified.paymentsAreSpending = true
+        try expect(try reclassified.changedRepayments(editing: localLoan, in: b) == 1, "one old repayment changes")
         let beforeJoin = script.pushes
         try await second.device.join(password: password, replacingLocalData: true)
         guard let joined = try b.fetch(FetchDescriptor<StoredNotice>()).first(where: { $0.syncID == debitID })
@@ -610,6 +614,31 @@ enum SyncCheck {
         let exported = try JSONEncoder().encode(CreditStore.sheetCredits(in: b))
         let rows = try JSONSerialization.jsonObject(with: exported) as? [[String: Any]]
         try expect(rows?.contains { ($0["toPay"] as? Int) == 1_250_000 } == true, "bill on peer sheet")
+
+        let statementKey = try CreditStore.find(id, in: a).status(now: Date()).statementKey
+        try CreditStore.markSettled(id: id, statement: statementKey, in: a)
+        try expect(try CreditStore.newMove(for: id, in: a).amount == nil, "marked bill has no default payment")
+        try CreditStore.markSettled(id: id, statement: statementKey, undo: true, in: a)
+        try expect(try CreditStore.newMove(for: id, in: a).amount == card.billed, "undo restores amount due")
+
+        let creditKey = try CreditStore.find(id, in: a).reminderID
+        let beforePayment = cardA.wallet(bank: nil).amount
+        for context in [a, b] {
+            guard let credit = try context.fetch(FetchDescriptor<StoredCredit>()).first(where: { $0.reminderID == creditKey })
+            else { throw SyncError.invalidRecord }
+            let wallet = context === a ? cardA : cardB
+            let payment = CreditMoveDraft(creditID: credit.persistentModelID, transfer: .payDebt, amount: 317,
+                                          card: .asset(wallet.persistentModelID), note: "Trả kỳ đầu")
+            try CreditStore.record(payment, accepting: [], in: context)
+        }
+        try await converge("same card repayment on both devices")
+        for context in [a, b] {
+            let payments = try context.fetch(FetchDescriptor<StoredNotice>()).filter { $0.memo == "Trả kỳ đầu" }
+            let wallet = context === a ? cardA : cardB
+            try expect(wallet.wallet(bank: nil).amount == beforePayment - 317 &&
+                       payments.count == 2 && payments.filter(\.possibleDuplicate).count == 1 &&
+                       payments.first?.credit?.status(now: Date()).owed == 6_999_683, "one repayment held")
+        }
 
         step = "migration and replacement"
         let directory = try BackupArchive.temporaryDirectory()

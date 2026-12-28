@@ -15,7 +15,7 @@ enum BackupError: LocalizedError {
         case .notConnected: return "Hãy kết nối Google Sheet trước khi sao lưu hoặc khôi phục."
         case .network: return "Không kết nối được Google Sheet. Hãy thử lại."
         case .sheetFull: return "Không đủ chỗ trên Google Sheet để lưu bản sao."
-        case .storage: return "Không đọc hoặc ghi được dữ liệu. Hãy mở khóa iPhone và kiểm tra dung lượng."
+        case .storage: return "Không đọc hoặc ghi được dữ liệu. Hãy mở khóa máy và kiểm tra dung lượng."
         }
     }
 }
@@ -26,7 +26,11 @@ enum BackupError: LocalizedError {
     private(set) var isOn = false
     private(set) var lastBackup: Date?
     private(set) var isWorking = false
-    private(set) var lastError: String?
+    private(set) var uploadError: String?
+    private var storageError: String?
+    var lastError: String? { storageError ?? uploadError }
+    var canRetryUpload: Bool { storageError == nil && uploadError != nil }
+    var needsJoin: Bool { DeviceSync.shared.historyFound && !DeviceSync.shared.isOn }
     private(set) var restoreState = RestoreState.idle
     var restorePending: Bool { restoreState == .staged }
     var writeError: NoticeError? {
@@ -46,7 +50,7 @@ enum BackupError: LocalizedError {
 
     func refreshPreviousDate() {
         do { previousDataDate = try RestoreFiles.previousDate() }
-        catch { lastError = BackupError.storage.localizedDescription }
+        catch { storageError = BackupError.storage.localizedDescription }
     }
 
     private static let revisionKey = "backup.revision"
@@ -57,14 +61,15 @@ enum BackupError: LocalizedError {
         guard !BackupEnvironment.demo else { return }
         lastBackup = UserDefaults.standard.object(forKey: Self.dateKey) as? Date
         do { isOn = try BackupKey.read() != nil }
-        catch { lastError = BackupError.storage.localizedDescription }
+        catch { storageError = BackupError.storage.localizedDescription }
     }
 
     func resetHistory() {
         UserDefaults.standard.removeObject(forKey: Self.uploadedKey)
         UserDefaults.standard.removeObject(forKey: Self.dateKey)
         lastBackup = nil
-        lastError = nil
+        storageError = nil
+        uploadError = nil
     }
 
     static func changed() {
@@ -76,7 +81,8 @@ enum BackupError: LocalizedError {
         guard !BackupEnvironment.demo, !restorePending else { throw BackupError.storage }
         guard !isWorking else { throw SheetSyncError.busy }
         isWorking = true
-        lastError = nil
+        storageError = nil
+        uploadError = nil
     }
 
     private func failure(_ error: Error) -> Error {
@@ -87,14 +93,17 @@ enum BackupError: LocalizedError {
         case let sheet as SheetSyncError: safe = sheet
         default: safe = BackupError.storage
         }
-        lastError = safe.localizedDescription
         return safe
     }
 
-    private func perform<T>(_ work: () async throws -> T) async throws -> T {
+    private func perform<T>(upload: Bool = false, _ work: () async throws -> T) async throws -> T {
         try begin()
         defer { isWorking = false }
-        do { return try await work() } catch { throw failure(error) }
+        do { return try await work() } catch {
+            let safe = failure(error)
+            if upload { uploadError = safe.localizedDescription }
+            throw safe
+        }
     }
 
     func setPassword(_ password: String) async throws {
@@ -125,7 +134,7 @@ enum BackupError: LocalizedError {
 
     func backUpIfNeeded() async {
         guard !BackupEnvironment.demo, !restoreState.blocksWrites, !isWorking,
-              !SheetSync.shared.waitingForRestore, SheetSync.shared.backupConnection != nil else { return }
+              !needsJoin, !SheetSync.shared.waitingForRestore, SheetSync.shared.backupConnection != nil else { return }
         if !isOn { isOn = (try? BackupKey.read()) != nil }
         guard isOn else { return }
         let defaults = UserDefaults.standard
@@ -151,7 +160,8 @@ enum BackupError: LocalizedError {
     }
 
     func backUpNow() async throws {
-        try await perform {
+        guard !needsJoin else { throw SheetSyncError.syncOn }
+        try await perform(upload: true) {
             let target = try connection()
             try await SheetSync.shared.prepareBackup(on: target)
             let (data, revision) = try await archive()

@@ -175,7 +175,9 @@ struct ReportView: View {
                                 }
                             )
                         } else {
-                            Text("Không có giao dịch trong kỳ này.")
+                            Text(snapshots.contains { $0.receivedAt >= report.start && $0.receivedAt < report.end }
+                                 ? "Không có thu chi được tính trong kỳ này."
+                                 : "Không có giao dịch trong kỳ này.")
                                 .font(AppFont.label)
                                 .foregroundStyle(LedgerColors.secondaryText)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -324,7 +326,7 @@ struct ReportView: View {
                 .foregroundStyle(.primary)
                 .contentTransition(reduceMotion ? .identity : .numericText())
                 .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: report.totals.outgoing)
-                .accessibilityLabel("Tiền ra, \(LedgerFormat.spoken(outgoingText))")
+                .accessibilityLabel("Chi tiêu, \(LedgerFormat.spoken(outgoingText))")
 
             if report.totals.refunds > 0 {
                 let refund = "Đã trừ hoàn tiền \(LedgerFormat.displayAmount(report.totals.refunds))"
@@ -347,7 +349,7 @@ struct ReportView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel(LedgerFormat.spoken(comparison))
             } else if report.totals.refunds == 0 {
-                Text("Đã chi")
+                Text("Chi tiêu")
                     .font(AppFont.label)
                     .foregroundStyle(LedgerColors.secondaryText)
             }
@@ -687,7 +689,7 @@ private struct ReportPeriodRow: View {
             Button(action: onPrevious) {
                 Image(systemName: "chevron.left")
                     .font(AppFont.labelStrong)
-                    .foregroundStyle(canGoPrevious ? Color.primary : LedgerColors.mutedDay)
+                    .foregroundStyle(canGoPrevious ? LedgerColors.secondaryText : LedgerColors.mutedDay)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
@@ -698,7 +700,7 @@ private struct ReportPeriodRow: View {
             Button(action: onNext) {
                 Image(systemName: "chevron.right")
                     .font(AppFont.labelStrong)
-                    .foregroundStyle(canGoNext ? Color.primary : LedgerColors.mutedDay)
+                    .foregroundStyle(canGoNext ? LedgerColors.secondaryText : LedgerColors.mutedDay)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
@@ -768,7 +770,7 @@ private struct ReportFlowColumns: View {
 
     private var incomingColumn: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Tiền vào")
+            Text("Thu nhập")
                 .font(AppFont.label)
                 .foregroundStyle(LedgerColors.secondaryText)
             AmountText(value: LedgerFormat.displayPlainAmount(incoming))
@@ -813,7 +815,7 @@ private struct ReportTopExpensesSection: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Image(systemName: "chevron.right")
                                 .font(AppFont.caption)
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(LedgerColors.secondaryText)
                                 .accessibilityHidden(true)
                         }
                         .padding(.vertical, 10)

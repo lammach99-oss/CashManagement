@@ -26,6 +26,19 @@ final class CreditTests: XCTestCase {
         CreditEntry(amount: amount, date: date, since: since ?? date)
     }
 
+    func testWholeDongRequiresConsistentThousands() {
+        for value in ["1250000", "1.250.000", "1,250,000", " 1 250 000 ", "1\u{a0}250\u{a0}000"] {
+            XCTAssertEqual(Credit.parseAmount(value), 1_250_000, value)
+        }
+        for value in ["", "1.250.000,00", "1.250,000", "1,5", "1.23", "1..000", "1  000",
+                      ".000", "1000.", "1000.000", "-10", "10đ", "1 250\u{a0}000", "1000000000000"] {
+            XCTAssertNil(Credit.parseAmount(value), value)
+        }
+        XCTAssertNil(Credit.parseAmount("0", allowZero: false))
+        XCTAssertEqual(Credit.parseAmount("0"), 0)
+        XCTAssertEqual(Credit.parseAmount(String(Portfolio.maximumAmount)), Portfolio.maximumAmount)
+    }
+
     func testNewCardCanAlreadyHaveABillDueYesterday() {
         let now = date(12, 26, year: 2026)
         let terms = CreditTerms(kind: .card, schedule: .monthly(dueDay: 25, statementDay: nil))
@@ -62,7 +75,10 @@ final class CreditTests: XCTestCase {
         XCTAssertEqual(reminders(terms, early, now: now).first, date(1, 31, 9))
         let earlyAlerts = Credit.reminders(status: early, terms: terms, daysBefore: [7, 0], hour: 9, minute: 0,
                                          cycles: 2, now: now, calendar: calendar)
-        XCTAssertEqual(earlyAlerts.map(\.fireDate), [date(1, 31, 9), date(2, 22, 9), date(2, 29, 9)])
+        XCTAssertEqual(earlyAlerts.map(\.fireDate), [date(1, 24, 9), date(1, 31, 9), date(2, 22, 9), date(2, 29, 9)])
+        let advance = Credit.reminders(status: early, terms: terms, daysBefore: [7, 1], hour: 9, minute: 0,
+                                       cycles: 1, now: now, calendar: calendar)
+        XCTAssertEqual(advance.map(\.fireDate), [date(1, 24, 9), date(1, 30, 9)])
         XCTAssertEqual(status(terms, date(1, 20)).state, .notYet)
         XCTAssertEqual(status(terms, date(1, 31)).state, .toPay(amount: 30, daysLeft: 0))
         XCTAssertEqual(status(terms, date(2, 20)).due, date(2, 29))

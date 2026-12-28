@@ -288,12 +288,16 @@ enum CreditStore {
         }
     }
 
-    static func markSettled(id: PersistentIdentifier, in context: ModelContext) throws {
+    static func markSettled(id: PersistentIdentifier, statement: Int? = nil, undo: Bool = false,
+                            in context: ModelContext) throws {
         let credit = try find(id, in: context)
         let now = Date()
-        guard case .monthly = credit.schedule, let key = credit.status(now: now).statementKey else { throw CreditError.schedule }
+        guard case .monthly = credit.schedule, let key = credit.status(now: now).statementKey,
+              statement == nil || statement == key, !undo || credit.settledStatement == key else {
+            throw CreditError.schedule
+        }
         try AfterSave.begin(in: context)
-        credit.settledStatement = key
+        credit.settledStatement = undo ? nil : key
         credit.updatedAt = now
         try AfterSave.commit(in: context)
     }
@@ -304,7 +308,7 @@ enum CreditStore {
         var amount: Int64?
         if case .toPay(let due, _) = status.state {
             amount = due
-        } else if status.owed > 0 {
+        } else if status.state == .open, status.owed > 0 {
             amount = min(credit.installment ?? status.owed, status.owed)
         }
         return CreditMoveDraft(creditID: id, transfer: credit.kind == .lent ? .collect : .payDebt,

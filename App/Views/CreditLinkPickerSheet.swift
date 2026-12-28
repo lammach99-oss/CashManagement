@@ -14,14 +14,25 @@ struct CreditLinkPickerSheet: View {
     @State private var errorMessage: String?
     @State private var direction: Direction?
     @State private var categories: [SpendingCategory] = []
+    @State private var categoryID: String?
+    @State private var hasCategory = false
+    @State private var covered: Set<PersistentIdentifier> = []
 
     private func effect(for credit: CreditSnapshot) -> String {
-        if let direction, let transfer = Transfer.move(for: credit.kind, direction: direction),
-           transfer.isSpending(for: credit.kind, paymentsAreSpending: credit.paymentsAreSpending) {
-            let category = categories.first { $0.id == credit.spendingCategoryID }
-            return "Tính vào chi tiêu, \(category?.name ?? "Chưa phân loại")"
+        let move = direction.flatMap { Transfer.move(for: credit.kind, direction: $0) }
+        let spending = move?.isSpending(for: credit.kind, paymentsAreSpending: credit.paymentsAreSpending) == true
+        let category = spending ? categories.first { $0.id == credit.spendingCategoryID } : nil
+        var text = spending ? "Tính vào chi tiêu, \(category?.name ?? "Chưa phân loại")"
+            : "Chuyển tiền, không tính vào thu nhập hay chi tiêu"
+        guard credit.id != selectedCreditID else { return text }
+        if hasCategory && (category == nil || categoryID != category?.id) {
+            text += category == nil ? ". Gắn sẽ xóa danh mục hiện tại" : ". Gắn sẽ thay danh mục hiện tại"
+            text += ". Bỏ gắn không khôi phục danh mục cũ"
         }
-        return "Chuyển tiền, không tính vào thu nhập hay chi tiêu"
+        if covered.contains(credit.id) {
+            text += ". Giao dịch có trước hoặc cùng lúc nhập số dư nên số nợ không đổi"
+        }
+        return text
     }
 
     private var hasError: Binding<Bool> {
@@ -134,7 +145,7 @@ struct CreditLinkPickerSheet: View {
                 } header: {
                     Text("Khoản tín dụng phù hợp")
                         .font(AppFont.sectionHeading)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(LedgerColors.accent)
                         .textCase(nil)
                 }
             }
@@ -165,7 +176,12 @@ struct CreditLinkPickerSheet: View {
     @MainActor
     private func loadChoices() {
         do {
-            direction = try EntryStore.record(noticeID, in: context).direction.flatMap(Direction.init(rawValue:))
+            let row = try EntryStore.record(noticeID, in: context)
+            direction = row.direction.flatMap(Direction.init(rawValue:))
+            categoryID = row.categoryID
+            hasCategory = row.categoryID != nil || row.categoryName != nil
+            let credits = try context.fetch(FetchDescriptor<StoredCredit>())
+            covered = Set(credits.filter { row.receivedAt <= $0.typedAt }.map(\.persistentModelID))
             categories = try EntryStore.categories(.outgoing, in: context)
             choices = try CreditStore.choices(forNotice: noticeID, in: context)
         } catch {
