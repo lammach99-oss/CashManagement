@@ -211,9 +211,10 @@ enum CreditStore {
             if retype, bill != nil {
                 // Retyping resets the payment anchor. Carry only the remainder of an active bill.
                 if let start = previous.status.statementKey, Credit.dayKey(old.typedAt, calendar: LedgerFormat.calendar) >= start {
-                    if case .toPay(let remaining, _) = previous.status.state { bill = remaining } else { bill = 0 }
+                    if old.settledStatement == start { settled = start }
+                    let status = settled == nil ? previous.status : old.status(now: now, ignoringSettlement: true)
+                    if case .toPay(let remaining, _) = status.state { bill = remaining } else { bill = 0 }
                     guard (bill ?? 0) <= amount else { throw CreditError.amount }
-                    if previous.status.state == .settled { settled = start }
                 } else {
                     bill = nil
                 }

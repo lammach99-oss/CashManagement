@@ -42,6 +42,34 @@ final class PostingTests: XCTestCase {
         XCTAssertNil(book.rows["peer"]?.coveredAt)
     }
 
+    func testManualEditsKeepHoldAndCountOverrideUntilPaymentChanges() throws {
+        var held = entry("held", 10, card: "cash")
+        held.enteredAt = time(11)
+        held.delta = -123
+        held.possibleDuplicate = true
+        var book = Book(rows: [held, notice("bank", 15, balance: 500)],
+                        cards: [.init(id: "cash", role: .automatic)])
+        var edit = entry("held", 20, card: "cash")
+        edit.categoryID = "food"
+        try book.apply(.entry(edit), now: now)
+        XCTAssertEqual(book.rows["held"]?.possibleDuplicate, true)
+        XCTAssertEqual(book.rows["bank"]?.matchesEntry, false)
+        XCTAssertEqual(book.preview, .remaining(500))
+        XCTAssertTrue(book.warnings.isEmpty)
+
+        try book.apply(.count("held", true), now: now)
+        try book.apply(.entry(edit), now: now)
+        XCTAssertEqual(book.rows["held"]?.countedByUser, true)
+        try book.apply(.count("held", false), now: now)
+        XCTAssertEqual(book.rows["held"]?.possibleDuplicate, true)
+
+        edit.amount = 50
+        try book.apply(.entry(edit), now: now)
+        XCTAssertEqual(book.warnings, [.duplicate("held")])
+        XCTAssertEqual(book.rows["held"]?.possibleDuplicate, false)
+        XCTAssertEqual(book.rows["held"]?.countedByUser, false)
+    }
+
     func testOverlappingWindowsReassignAcrossAmountDateDirectionAndDeletion() throws {
         var book = Book()
         var a = entry("a", 0, 456), b = entry("b", 1800, 456)

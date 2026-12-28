@@ -263,6 +263,14 @@ public struct Posting<ID: Hashable & Comparable> {
             }
             let old = rows[row.id]
             try prepare(&row, old: old, payment: payment, now: now)
+            if let old, old.notice == nil {
+                let samePayment = old.amount == row.amount && old.direction == row.direction &&
+                    old.card == row.card && old.otherCard == row.otherCard && old.creditID == row.creditID
+                row.possibleDuplicate = samePayment && old.possibleDuplicate
+                row.countedByUser = samePayment && old.countedByUser
+                // A replacement must be confirmed even if no bank notice matches its new amount.
+                if old.possibleDuplicate && !samePayment { warnings.append(.duplicate(old.id)) }
+            }
             put(row)
             if !row.isHistoryOnly { proposed = row.id }
         case .notice(let row):
@@ -699,7 +707,7 @@ public struct Posting<ID: Hashable & Comparable> {
 
     private mutating func post(_ row: inout Row, before: Self, now: Date) throws {
         let old = before.rows[row.id]
-        if let old, let id = old.card, id != row.card, let card = cards[id], card.selectable, old.delta > 0,
+        if let old, !old.possibleDuplicate, let id = old.card, id != row.card, let card = cards[id], card.selectable, old.delta > 0,
            let entered = old.enteredAt, let wallet = before.wallet(id), old.delta > wallet.amount,
            WalletBalance.postingDate(entered, coveredAt: card.role == .automatic ? old.coveredAt : nil) > wallet.anchor {
             warnings.append(.notEnough(id, wallet.amount))
@@ -719,7 +727,7 @@ public struct Posting<ID: Hashable & Comparable> {
         guard let id = row.card, let card = cards[id] else { return }
         let reading = card.role == .automatic ? bank : nil
         if let old, old.card == id, old.amount == row.amount, old.direction == row.direction,
-           old.otherCard == row.otherCard, reading == nil || old.date == row.date {
+           old.otherCard == row.otherCard, row.possibleDuplicate || reading == nil || old.date == row.date {
             row.enteredAt = old.enteredAt
             row.delta = old.delta
             rows[row.id] = row

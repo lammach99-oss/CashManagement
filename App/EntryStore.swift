@@ -264,11 +264,13 @@ enum EntryStore {
         return row
     }
 
-    // The wallet's displayed update time can also be a later debit. Only a balance reading covers a receipt.
-    static func receiptCard(at date: Date, in context: ModelContext) throws -> (card: CardChoice, covered: Bool) {
-        let wallets = try context.fetch(FetchDescriptor<StoredAsset>()).filter { $0.role == .cash && $0.selectableForEntry }
+    // The displayed update time may be a later debit. Only a balance reading covers a receipt or notice.
+    static func receiptCard(at date: Date, role: WalletRole = .cash,
+                            in context: ModelContext) throws -> (card: CardChoice, covered: Bool) {
+        let wallets = try context.fetch(FetchDescriptor<StoredAsset>()).filter { $0.role == role && $0.selectableForEntry }
         guard wallets.count == 1, let wallet = wallets.first else { return (.none, false) }
-        if let balanceDate = wallet.updatedAt, date <= balanceDate { return (.none, true) }
+        let bank = role == .automatic ? try AssetStore.bankBalance(in: context) : nil
+        if date <= WalletBalance(updatedAt: wallet.updatedAt, bank: bank, entries: []).anchor { return (.none, true) }
         return (.asset(wallet.persistentModelID), false)
     }
 
@@ -277,8 +279,7 @@ enum EntryStore {
         let row = NoticeSnapshot(record)
         var fallback: CardChoice = .none
         if !row.isManual, let role = record.input?.source.profile.wallet {
-            let matches = try cards(in: context).filter { $0.role == role }
-            if matches.count == 1, let card = matches.first { fallback = .asset(card.id) }
+            fallback = try receiptCard(at: row.receivedAt, role: role, in: context).card
         }
         return row.draft(defaultCard: fallback, syncID: UUID().uuidString)
     }
@@ -346,6 +347,15 @@ enum EntryStore {
         }
         try AfterSave.begin(in: context)
         let row = try stage(draft, editing: id, accepting: accepting, move: nil, in: context)
+        if receiptMarker != nil {
+            // Both dates post against today's balance. A later picture must cover the receipt at payment time.
+            func postsAfterReading(_ wallet: StoredAsset?) -> Bool {
+                guard let wallet, wallet.role == .cash else { return false }
+                return draft.date > (wallet.updatedAt ?? .distantPast)
+            }
+            if postsAfterReading(row.card) { row.enteredAt = draft.date }
+            if postsAfterReading(row.otherCard) { row.otherEnteredAt = draft.date }
+        }
         if context.hasChanges { try AfterSave.commit(in: context) }
         return row.persistentModelID
     }

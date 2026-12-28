@@ -371,7 +371,7 @@ final class SyncRecords {
             try write(change)
         }
         try detachDeletedCredits(changes, prior: prior)
-        try reconcileGoldCards()
+        try reconcileCards(state: state)
         if plan.needsRebuild {
             try flagConcurrentEntries(prior: prior, sheet: plan.base)
             try PostingSession.stage(.rebuild, in: context)
@@ -433,9 +433,14 @@ final class SyncRecords {
         }
     }
 
-    private func reconcileGoldCards() throws {
-        let cards = try context.fetch(FetchDescriptor<StoredAsset>()).filter(\.usesGoldTrades)
+    private func reconcileCards(state: StoredSyncState) throws {
+        let assets = try context.fetch(FetchDescriptor<StoredAsset>())
             .sorted { ($0.syncKey ?? "") < ($1.syncKey ?? "") }
+        for card in assets where card.role == .cash && !card.selectableForEntry {
+            card.walletRole = ""
+            state.appendMessage("Thẻ \(card.name) đang lưu số lượng nên không nhận thông báo MoMo.")
+        }
+        let cards = assets.filter(\.usesGoldTrades)
         if cards.isEmpty, try context.fetchCount(FetchDescriptor<StoredGoldTrade>()) > 0 {
             try GoldTradeStore.linkCard(in: context)
         }
@@ -460,6 +465,13 @@ final class SyncRecords {
         let mine = here.subtracting(old).subtracting(there)
         let theirs = there.subtracting(old).subtracting(here)
         guard !mine.isEmpty, !theirs.isEmpty else { return }
+        func movement(_ row: StoredNotice) -> String? {
+            // A loan repayment recorded as spending has no transfer label.
+            if row.credit?.kind == .loan, row.direction == Direction.outgoing.rawValue {
+                return Transfer.payDebt.rawValue
+            }
+            return row.transferKind
+        }
         let purchases = try context.fetch(FetchDescriptor<StoredNotice>()).filter {
             $0.isManual && !$0.isHistoryOnly && !$0.countedByUser && !$0.possibleDuplicate &&
             $0.amount != nil && ($0.credit != nil || ($0.transferKind == nil && $0.direction == Direction.outgoing.rawValue))
@@ -470,7 +482,7 @@ final class SyncRecords {
         var candidates = Dictionary(grouping: purchases.filter { theirs.contains($0.syncID ?? "") }, by: \.amount)
         for row in purchases where mine.contains(row.syncID ?? "") {
             if let match = candidates[row.amount]?.firstIndex(where: {
-                $0.direction == row.direction && $0.transferKind == row.transferKind &&
+                $0.direction == row.direction && movement($0) == movement(row) &&
                 $0.card === row.card && $0.otherCard === row.otherCard && $0.credit === row.credit &&
                 $0.isCreditOpening == row.isCreditOpening && $0.memo == row.memo &&
                 abs($0.receivedAt.timeIntervalSince(row.receivedAt)) <= 60

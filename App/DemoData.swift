@@ -226,6 +226,38 @@ enum DemoScreen: String {
                                           body: "Số dư: VND 312,000", receivedAt: taken), in: context)
         guard try EntryStore.receiptCard(at: taken.addingTimeInterval(1), in: context).card == .asset(id)
         else { fatalError("screenCheck: a later debit is not a balance reading") }
+        let debit = EntryDraft(amount: 900, card: .asset(bank.id))
+        try EntryStore.save(debit, editing: nil, accepting: [], in: context)
+        for source in [BankSource.techcombank, .momo] {
+            let target = source == .momo ? id : bank.id
+            for offset in [-1.0, 0, 1] {
+                let row = StoredNotice(BankNotice(source: source, title: "Mẫu", subtitle: "", body: "",
+                                                  receivedAt: taken.addingTimeInterval(offset)))
+                context.insert(row)
+                try AfterSave.saveOnly(context)
+                let draft = try EntryStore.draft(for: row.persistentModelID, in: context)
+                guard draft.card == (offset > 0 ? .asset(target) : .none)
+                else { fatalError("screenCheck: unread notice balance boundary") }
+            }
+        }
+        let paid = taken.addingTimeInterval(10)
+        let picture = taken.addingTimeInterval(20)
+        var receipt = EntryDraft(amount: 1_000, date: paid, card: .asset(id))
+        guard try EntryStore.preview(receipt, editing: nil, in: context) == .remaining(297_000)
+        else { fatalError("screenCheck: receipt preview") }
+        try EntryStore.save(receipt, editing: nil, accepting: [], receiptMarker: "Biên lai mẫu A", in: context)
+        guard try EntryStore.cards(in: context).first(where: { $0.id == id })?.amount == 297_000
+        else { fatalError("screenCheck: receipt debit") }
+        receipt = EntryDraft(amount: 2_000, date: paid, card: .asset(id), targetCardID: bank.id)
+        try EntryStore.save(receipt, editing: nil, accepting: [], receiptMarker: "Biên lai mẫu B", in: context)
+        receipt = EntryDraft(amount: 4_000, date: paid, card: .asset(bank.id), targetCardID: id)
+        try EntryStore.save(receipt, editing: nil, accepting: [], receiptMarker: "Biên lai mẫu C", in: context)
+        try EntryStore.save(EntryDraft(amount: 500, date: paid, card: .asset(id)), editing: nil, accepting: [], in: context)
+        let later = try AssetStore.pictureBalance(326_000, id: id, asOf: picture, in: context)
+        try AssetStore.setAmount(326_000, id: id, asOf: picture, in: context)
+        guard later.entryCount == 2, later.amount == 298_500,
+              try EntryStore.cards(in: context).first(where: { $0.id == id })?.amount == later.amount
+        else { fatalError("screenCheck: picture covers receipts but keeps later debit and manual entry") }
         for target in [id, bank.id] {
             do {
                 try AssetStore.setAmount(1, id: target, asOf: earlier, in: context)
