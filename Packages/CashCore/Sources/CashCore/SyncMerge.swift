@@ -70,7 +70,7 @@ public struct SyncMerge: Sendable {
                 }
             }
 
-            if key.kind == .assetFlow || key.kind == .assetDay {
+            if key.kind == .assetCapital || key.kind == .assetChange {
                 if current == nil && there == nil { continue }
                 guard let owner = (current ?? there ?? before)?.fields["assetKey"],
                       case .string(let id) = owner, !id.isEmpty,
@@ -136,11 +136,10 @@ public struct SyncMerge: Sendable {
                                 sheet: SyncRecord?, deleted: Bool) throws -> SyncRecord? {
         guard key.kind.isKnown else { return sheet }
         if key.kind == .day { return sheet ?? local }
-        if key.kind == .assetDay {
-            guard let local, let sheet else { return sheet ?? local }
-            let left = local.fields["readAt"]?.dateValue ?? .distantPast
-            let right = sheet.fields["readAt"]?.dateValue ?? .distantPast
-            return left > right ? local : sheet
+        if key.kind == .assetChange {
+            let rows = [base, local, sheet].compactMap { $0 }
+            guard rows.allSatisfy({ sameContent($0, rows.first) }) else { throw SyncError.invalidRecord }
+            return sheet ?? local ?? base
         }
         if deleted || (base != nil && local == nil) { return nil }
         guard let local, !sameContent(local, base) else { return sheet }
@@ -210,7 +209,7 @@ private extension SyncKind {
 
     static let schema: [Self: [[String]]] = [
         .category: [["name"], ["direction"]],
-        .asset: [["amount", "updatedAt", "holdingsData", "holdingsUpdatedAt", "usesGoldTrades"], ["name"],
+        .asset: [["amount", "updatedAt", "holdingsData", "usesGoldTrades"], ["name"],
                  ["colorIndex", "sortOrder"], ["isAutomatic"], ["walletRole"]],
         .credit: [["typed", "typedAt", "billed"],
                   ["dueDateKey", "dueDay", "statementDay", "settledStatement", "installment", "planData"], ["limit"],
@@ -229,8 +228,8 @@ private extension SyncKind {
         .gold: [["entryOrder"], ["isBuy"], ["code"], ["quantity"], ["pricePerChi"], ["date"], ["note"]],
         .gap: [["key"], ["entryID"]],
         .day: [["assets"], ["debts"], ["lent"], ["overpaid"]],
-        .assetFlow: [["assetKey", "date", "amount", "before", "isOpening", "isPurchase"]],
-        .assetDay: [["assetKey", "day", "value", "holdingsData", "readAt"]],
+        .assetCapital: [["assetKey", "date", "amount"]],
+        .assetChange: [["assetKey", "date", "amount", "holdingsData", "moved", "before", "saleData"]],
         .summary: [["enabled"]]
     ]
 

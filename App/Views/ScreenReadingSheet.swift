@@ -831,6 +831,14 @@ private struct BalanceConfirmation: View {
     @State private var loaded = false
     @State private var error: String?
     @State private var preview: WalletBalance?
+    @State private var before: Int64?
+    @State private var moved = false
+
+    private var difference: Int64? {
+        guard !amounts.hidden, let before, preview != nil else { return nil }
+        return AmountEntrySheet.difference(from: before, to: Int64(amount))
+    }
+
     @State private var issue: String?
 
     private var selected: AssetSnapshot? { cards.first { $0.id == selection.id } }
@@ -839,7 +847,7 @@ private struct BalanceConfirmation: View {
     var body: some View {
         ConfirmationPage(title: "Kiểm tra số dư", capturedAt: capturedAt, backTitle: backTitle, chooseAnother: chooseAnother,
                          loaded: loaded, canSave: selected != nil && preview != nil,
-                         edited: loaded && (selection != initialSelection || amount != String(value)),
+                         edited: loaded && (selection != initialSelection || amount != String(value) || moved),
                          error: $error, save: save, finishEditing: { focus = nil }) {
             if asOf == openedAt {
                 Text("Không xác định được giờ chụp. Số dư được tính từ lúc mở ảnh này.")
@@ -869,6 +877,7 @@ private struct BalanceConfirmation: View {
             }
             Divider()
             ConfirmationMoney(title: "Số dư trên ảnh", value: $amount, field: .amount, focus: $focus)
+            if let difference { MovementChoice(change: difference, moved: $moved) }
             if let issue {
                 Text(issue).font(AppFont.strong)
             } else if let preview, preview.entryCount > 0 {
@@ -877,7 +886,10 @@ private struct BalanceConfirmation: View {
             }
         }
         .onLedgerRefresh(load)
-        .onChange(of: selection) { _, _ in updatePreview() }
+        .onChange(of: selection) { _, _ in
+            moved = false
+            updatePreview()
+        }
         .onChange(of: amount) { _, _ in updatePreview() }
     }
 
@@ -903,10 +915,15 @@ private struct BalanceConfirmation: View {
     private func updatePreview() {
         issue = nil
         preview = nil
+        before = nil
         guard let selected else { return }
         do {
             guard let value = Int64(amount), (0...Portfolio.maximumAmount).contains(value) else {
                 throw AssetError.invalidAmount
+            }
+            if selected.role == nil {
+                let card = try AssetStore.find(selected.id, in: context)
+                before = try AssetPerformanceStore.balance(card, at: asOf, in: context)
             }
             preview = try AssetStore.pictureBalance(value, id: selected.id, asOf: asOf, in: context)
         } catch {
@@ -915,7 +932,7 @@ private struct BalanceConfirmation: View {
     }
 
     private func save() {
-        guard loaded, let selected, let preview, let value = Int64(amount) else { return }
+        guard loaded, !amounts.hidden, let selected, let preview, let value = Int64(amount) else { return }
         focus = nil
         do {
             try ScreenCapture.requireAvailable()
@@ -926,7 +943,8 @@ private struct BalanceConfirmation: View {
                 error = "Số dư hoặc giao dịch đã thay đổi. Hãy kiểm tra lại trước khi lưu."
                 return
             }
-            try AssetStore.setAmount(value, id: selected.id, asOf: asOf, fromMoMo: fromMoMo, in: context)
+            try AssetStore.setAmount(value, id: selected.id, asOf: asOf, fromMoMo: fromMoMo,
+                                     moneyMoved: moved ? difference : nil, in: context)
             loaded = false
             dismiss()
         } catch {

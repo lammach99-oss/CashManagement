@@ -23,25 +23,12 @@ struct AssetPerformanceSection: View {
     private struct Request: Equatable {
         let date: Date
         let range: NetWorthSeries.Range
-    }
-
-    struct HistoryRequest: Equatable {
-        let day: Date
-        let completed: Date
         let ids: Set<String>
         let retry: Int
-
-        init(now: Date, ids: Set<String>, retry: Int) {
-            day = Prices.calendar.startOfDay(for: now)
-            completed = CoinHistory.lastCompleted(at: now)
-            self.ids = ids
-            self.retry = retry
-        }
     }
 
     private var missingToday: Bool {
-        asset.updatedAt == nil || asset.hasUnpricedHolding
-            || (history?.kind == .book && history?.performance.summary.profit == nil)
+        asset.updatedAt == nil || asset.hasUnpricedHolding || history?.performance.summary.value == nil
     }
 
     var body: some View {
@@ -55,7 +42,8 @@ struct AssetPerformanceSection: View {
                     PerformanceChart(history: history, missingToday: missingToday)
                     let error = errorMessage ?? history.priceError
                     if let message = error ?? (history.pricesMissing ? "Chưa có đủ giá cho các ngày." : nil) {
-                        status(message, canRetry: !history.pricesLoading)
+                        let canFetch = missingToday || !history.performance.missingCoins.isDisjoint(with: Coins.all.map(\.id))
+                        status(message, canRetry: canFetch && !history.pricesLoading)
                     }
                     PerformanceDays(history: history, missingToday: missingToday)
                         .padding(.top, 4)
@@ -71,8 +59,7 @@ struct AssetPerformanceSection: View {
                 CapitalSheet(id: asset.id, history: history)
             }
         }
-        .onChange(of: Request(date: referenceNow, range: range)) { load() }
-        .task(id: HistoryRequest(now: referenceNow, ids: asset.holdings.coinIDs, retry: retry)) {
+        .task(id: Request(date: referenceNow, range: range, ids: asset.holdings.coinIDs, retry: retry)) {
             // History saves do not publish a ledger revision. Always reread on reappearance.
             let force = retry != handledRetry
             handledRetry = retry
@@ -80,14 +67,25 @@ struct AssetPerformanceSection: View {
             if history == nil && DemoScreen.variant == .capitalForm { editingCapital = true }
             #endif
             load()
-            if force {
+            if force && missingToday {
                 await onRefreshPrices()
                 guard !Task.isCancelled else { return }
                 load()
             }
-            guard history?.kind == .coins, let ids = history?.coinIDs, !Task.isCancelled else { return }
-            await PriceStore.shared.refreshHistory(ids, force: force, in: context)
-            if !Task.isCancelled { load() }
+            var refresh = force
+            while let history, !history.coinIDs.isEmpty, !Task.isCancelled {
+                let due = CoinHistory.nextClose(after: Date())
+                let ids = history.performance.missingCoins.intersection(Coins.all.map(\.id))
+                if !ids.isEmpty {
+                    await PriceStore.shared.refreshHistory(ids, force: refresh, in: context)
+                    guard !Task.isCancelled else { return }
+                    load()
+                }
+                refresh = false
+                do { try await Task.sleep(for: .seconds(max(0, due.timeIntervalSinceNow))) }
+                catch { return }
+                load()
+            }
         }
     }
 
@@ -239,7 +237,7 @@ private struct PerformanceChart: View {
                     .accessibilityHidden(true)
                 }
             } else {
-                Text("Từ hôm nay, ứng dụng ghi lại giá trị mỗi ngày.")
+                Text("Biểu đồ sẽ hiện khi có đủ hai ngày.")
                     .font(AppFont.label)
                     .foregroundStyle(LedgerColors.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -250,14 +248,14 @@ private struct PerformanceChart: View {
     private func readout(_ point: AssetPerformance.Point) -> some View {
         let series = history.performance
         let today = point.day == series.points.last?.day
-        let missing = today && missingToday
+        let missing = !point.quoted || (today && missingToday)
         let profit: Int64?
         let roi: Double?
         if today {
             // The gold ledger rounds combined profit separately from cost and value.
             profit = missing ? nil : series.summary.profit
             roi = series.summary.roi
-        } else if let capital = point.capital {
+        } else if !missing, let capital = point.capital {
             let gain = Int128(point.value) - Int128(capital)
             profit = Int64(clamping: gain)
             roi = capital > 0 ? Double(gain) * 100 / Double(capital) : nil
@@ -286,7 +284,8 @@ private struct PerformanceChart: View {
 
     private func chartSummary(_ points: [AssetPerformance.Point], capital: Bool) -> String {
         let title = history.kind == .balance ? "Biểu đồ số dư" : capital ? "Biểu đồ giá trị và vốn" : "Biểu đồ giá trị"
-        guard !LedgerFormat.hidesAmounts, let first = points.first, let last = points.last else {
+        guard !LedgerFormat.hidesAmounts, let first = points.first(where: { $0.quoted }),
+              let last = points.last(where: { $0.quoted }) else {
             return "\(title), \(LedgerFormat.maskedAmountSpoken)"
         }
         let start = LedgerFormat.dayMonthYear(first.day, calendar: calendar)
@@ -309,16 +308,14 @@ private struct PerformanceDays: View {
     private var rows: [Row] {
         let series = history.performance
         let balance = history.kind == .balance
-        var value = Int128(series.summary.value)
         var result = [Row]()
-        for day in series.days {
+        for (index, day) in series.days.enumerated() {
             let today = day.day == series.points.last?.day
-            guard today || day.gain != 0 else { continue }
-            let amount = balance ? Int64(exactly: value) : day.gain
+            let changed = index + 1 < series.days.count && series.days[index + 1].value != day.value
+            guard today || (balance ? changed : day.gain != 0) else { continue }
+            let amount = balance ? day.value : day.gain
             result.append(Row(day: day.day, amount: today && missingToday ? nil : amount, percent: day.percent))
             if result.count > limit { break }
-            // Balance cards have no flows. Walk back from today so sampling never drops a day's balance.
-            if balance { value -= Int128(day.gain) }
         }
         return result
     }

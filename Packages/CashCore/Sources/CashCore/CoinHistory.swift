@@ -34,6 +34,10 @@ public enum CoinHistory {
         return Prices.calendar.startOfDay(for: Date(timeIntervalSince1970: midnight - 86_400))
     }
 
+    public static func nextClose(after now: Date) -> Date {
+        Date(timeIntervalSince1970: (floor(now.timeIntervalSince1970 / 86_400) + 1) * 86_400)
+    }
+
     public static func days(_ data: Data, through now: Date) throws -> [CoinDay] {
         let chart = try JSONDecoder().decode(Chart.self, from: data)
         var days = [Date: CoinDay]()

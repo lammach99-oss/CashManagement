@@ -181,7 +181,7 @@ final class SyncRecords {
         }, fields: [
             .init("name", \.name), .init("isAutomatic", \.isAutomatic), .init("walletRole", \.walletRole),
             .init("amount", \.amount), .init("updatedAt", \.updatedAt), .init("holdingsData", \.holdingsData),
-            .init("holdingsUpdatedAt", \.holdingsUpdatedAt), .init("usesGoldTrades", \.usesGoldTrades),
+            .init("usesGoldTrades", \.usesGoldTrades),
             .init("colorIndex", \.colorIndex), .init("sortOrder", \.sortOrder)
         ], index: { links.assets[$0] = $1 }, removing: {
             try RecurringStore.deletingCard(.asset($0.persistentModelID), in: context)
@@ -270,25 +270,24 @@ final class SyncRecords {
         }, fields: [.init("assets", \.assets), .init("debts", \.debts),
                     .init("lent", \.lent), .init("overpaid", \.overpaid)], include: { $0.day < today })
 
-        try register(StoredAssetFlow.self, .assetFlow, id: { row in
-            guard UUID(uuidString: row.key) != nil, !row.assetKey.isEmpty, row.amount != 0,
-                  (-Portfolio.maximumAmount...Portfolio.maximumAmount).contains(row.amount),
-                  !row.isPurchase || row.isOpening,
-                  !row.isOpening || (row.amount > 0 && row.key == StoredAssetFlow.openingKey(row.assetKey))
-            else { return nil }
+        try register(StoredCapital.self, .assetCapital, id: { row in
+            guard !row.assetKey.isEmpty, (1...Portfolio.maximumAmount).contains(row.amount),
+                  row.key == StoredCapital.openingKey(row.assetKey) else { return nil }
             return row.key
         }, other: ["key"], make: { id in
-            StoredAssetFlow(key: id, assetKey: "", date: today, amount: 0)
-        }, fields: [.init("assetKey", \.assetKey), .init("date", \.date), .init("amount", \.amount),
-                    .init("before", \.before), .init("isOpening", \.isOpening), .init("isPurchase", \.isPurchase)])
+            StoredCapital(key: id, assetKey: "", date: today, amount: 0)
+        }, fields: [.init("assetKey", \.assetKey), .init("date", \.date), .init("amount", \.amount)])
 
-        try register(StoredAssetDay.self, .assetDay, id: { row in
-            guard !row.assetKey.isEmpty, row.day < today, row.day == calendar.startOfDay(for: row.day) else { return nil }
-            return row.assetKey + "|" + String(Credit.dayKey(row.day, calendar: calendar))
-        }, other: [], make: { _ in
-            StoredAssetDay(assetKey: "", day: today, value: 0)
-        }, fields: [.init("assetKey", \.assetKey), .init("day", \.day), .init("value", \.value),
-                    .init("holdingsData", \.holdingsData), .init("readAt", \.readAt)], include: { $0.day < today })
+        try register(StoredAssetChange.self, .assetChange, id: { row in
+            guard UUID(uuidString: row.key) != nil, !row.assetKey.isEmpty,
+                  (-Portfolio.maximumAmount...Portfolio.maximumAmount).contains(row.moved),
+                  (try? row.change()) != nil else { return nil }
+            return row.key
+        }, other: ["key"], make: { id in
+            StoredAssetChange(key: id, assetKey: "", date: today, amount: nil)
+        }, fields: [.init("assetKey", \.assetKey), .init("date", \.date), .init("amount", \.amount),
+                    .init("holdingsData", \.holdingsData), .init("moved", \.moved),
+                    .init("before", \.before), .init("saleData", \.saleData)])
 
         try register(StoredSummaryPreference.self, .summary, id: { _ in "summary" }, other: [], make: { _ in StoredSummaryPreference() },
                      fields: [.init("enabled", \.enabled)])
@@ -298,9 +297,9 @@ final class SyncRecords {
         let marker = StoredSyncBase.historyMarker
         guard try context.fetchCount(FetchDescriptor<StoredSyncBase>(predicate: #Predicate { $0.kind == marker })) == 0
         else { return }
-        let flow = SyncKind.assetFlow.rawValue, day = SyncKind.assetDay.rawValue
+        let capital = SyncKind.assetCapital.rawValue, change = SyncKind.assetChange.rawValue
         let rows = try context.fetch(FetchDescriptor<StoredSyncBase>(predicate: #Predicate {
-            $0.kind == flow || $0.kind == day
+            $0.kind == capital || $0.kind == change
         }))
         guard !rows.isEmpty else { return }
         let keys = Set(assets.compactMap(\.syncKey))
@@ -326,9 +325,7 @@ final class SyncRecords {
 
     private static func fill<T>(_ row: T, from record: SyncRecord, fields: [Field<T>]) throws {
         for field in fields {
-            if record.fields[field.name] == nil,
-               (record.kind == .credit && field.name == "billed") ||
-               (record.kind == .asset && field.name == "holdingsUpdatedAt") {
+            if record.fields[field.name] == nil, record.kind == .credit && field.name == "billed" {
                 try field.set(row, .null)
                 continue
             }
@@ -354,7 +351,6 @@ final class SyncRecords {
             index(key, row)
             var values = Dictionary(uniqueKeysWithValues: fields.map { ($0.name, $0.get(row)) })
             if kind == .credit, values["billed"] == .null { values["billed"] = nil }
-            if kind == .asset, values["holdingsUpdatedAt"] == .null { values["holdingsUpdatedAt"] = nil }
             local.append(SyncRecord(kind: kind, id: key, fields: values))
         }
         writers[kind] = { [context] change in
@@ -512,7 +508,6 @@ final class SyncRecords {
             } else {
                 row.usesGoldTrades = false
                 row.holdingsData = nil
-                row.holdingsUpdatedAt = nil
                 row.amount = 0
             }
         }

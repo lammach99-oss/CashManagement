@@ -9,8 +9,8 @@ final class SyncMergeTests: XCTestCase {
 
     func testHistoryFollowsAssetDeletionInEitherOrderEvenForConcurrentAdditions() throws {
         let asset = row(.asset, ["name": .string("Quỹ mẫu")])
-        let flow = row(.assetFlow, ["assetKey": .string("a"), "amount": .integer(40)])
-        let day = row(.assetDay, ["assetKey": .string("a"), "value": .integer(55)])
+        let flow = row(.assetCapital, ["assetKey": .string("a"), "amount": .integer(40)])
+        let day = row(.assetChange, ["assetKey": .string("a"), "amount": .integer(55)])
         let additions = [flow, day].map(SyncChange.upsert)
         let deleted = [flow, day].map { SyncChange.delete($0.key) }
         let remote = try SyncMerge(base: [asset], local: [asset, flow, day], remote: [.delete(asset.key)])
@@ -25,27 +25,27 @@ final class SyncMergeTests: XCTestCase {
         XCTAssertEqual(try SyncMerge(base: joined.base, local: [], remote: []).upload, deleted)
     }
 
-    func testLatestReadingWinsWholeAssetCloseAndSheetWinsTies() throws {
+    func testSimultaneousChangesSurviveInEitherOrderAndCannotBeRewritten() throws {
         let asset = row(.asset, [:])
-        var mine = row(.assetDay, ["assetKey": .string("a"), "value": .integer(55), "holdingsData": .null])
-        var peer = row(.assetDay, ["assetKey": .string("a"), "value": .integer(50), "holdingsData": .string("AQ==")])
-        let time = Date(timeIntervalSince1970: 1_700_000_000)
-        mine.fields["readAt"] = .date(time)
-        peer.fields["readAt"] = .date(time.addingTimeInterval(-1))
-        XCTAssertEqual(try SyncMerge.record(base: nil, local: mine, remote: .upsert(peer)), mine)
-        XCTAssertEqual(try SyncMerge.record(base: nil, local: peer, remote: .upsert(mine)), mine)
-        peer.fields["readAt"] = .date(time)
-        let plan = try SyncMerge(base: [asset], local: [asset, mine], remote: [.upsert(peer)])
-        XCTAssertEqual(plan.apply, [.upsert(peer)])
-        XCTAssertTrue(plan.upload.isEmpty)
-        XCTAssertTrue(try SyncMerge(base: plan.base, local: [asset, peer], remote: []).upload.isEmpty)
+        let mine = row(.assetChange, ["assetKey": .string("a"), "moved": .integer(20)], id: "first")
+        let peer = row(.assetChange, ["assetKey": .string("a"), "moved": .integer(30)], id: "second")
+        for (a, b) in [(mine, peer), (peer, mine)] {
+            let plan = try SyncMerge(base: [asset], local: [asset, a], remote: [.upsert(b)])
+            XCTAssertEqual(plan.apply, [.upsert(b)])
+            XCTAssertEqual(plan.upload, [.upsert(a)])
+            let settled = try SyncMerge(base: plan.base + [a], local: [asset, a, b], remote: [])
+            XCTAssertTrue(settled.apply.isEmpty && settled.upload.isEmpty)
+            var rewrite = a
+            rewrite.fields["moved"] = .integer(99)
+            XCTAssertThrowsError(try SyncMerge.record(base: a, local: a, remote: .upsert(rewrite)))
+        }
     }
 
     func testLegacyPeerPreservesBothHistoryKindsAcrossJoinAndEdit() throws {
         let asset = row(.asset, ["name": .string("Quỹ mẫu")])
-        let kinds: [SyncKind] = [.assetFlow, .assetDay]
+        let kinds: [SyncKind] = [.assetCapital, .assetChange]
         let unknown = try kinds.map { kind -> SyncRecord in
-            let bytes = try row(kind, ["assetKey": .string("a"), "value": .integer(55)]).encoded()
+            let bytes = try row(kind, ["assetKey": .string("a"), "amount": .integer(55)]).encoded()
             var decoded = try SyncRecord(decoding: bytes)
             XCTAssertEqual(decoded.kind, kind)
             // Simulate the old order table, where neither string was registered.
@@ -197,7 +197,7 @@ final class SyncMergeTests: XCTestCase {
                 ["categoryID", "categoryName"], ["memo"],
                 ["source", "title", "subtitle", "body", "templateVersion", "missingTemplate"]
             ]),
-            (.asset, [["amount", "updatedAt", "holdingsData", "holdingsUpdatedAt", "usesGoldTrades"], ["name"],
+            (.asset, [["amount", "updatedAt", "holdingsData", "usesGoldTrades"], ["name"],
                       ["colorIndex", "sortOrder"], ["walletRole"], ["isAutomatic"]]),
             (.credit, [["typed", "typedAt", "billed"],
                        ["dueDateKey", "dueDay", "statementDay", "settledStatement", "installment", "planData"], ["limit"],

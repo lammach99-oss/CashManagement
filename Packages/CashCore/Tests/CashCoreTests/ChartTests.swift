@@ -38,6 +38,12 @@ final class AllocationTests: XCTestCase {
         var updatedAt: Date? = Date()
     }
 
+    func testAllocationSharesRemainAvailableIndependentlyOfAmountDisplay() {
+        let shares = Portfolio.percents([150, 50])
+        let ring = Allocation([Card(id: 1, amount: 150, percent: shares[0]), Card(id: 2, amount: 50, percent: shares[1])])
+        XCTAssertEqual(ring.slices.map(\.percentText), ["75%", "25%"])
+    }
+
     func testEligibilityStableOrderAndSelection() {
         let a = Card(id: 1, amount: 25, percent: 25)
         let b = Card(id: 2, amount: 25, percent: 25)

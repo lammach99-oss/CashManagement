@@ -1,8 +1,50 @@
-import CashCore
+@testable import CashCore
 import Foundation
 import XCTest
 
 final class PortfolioTests: XCTestCase {
+    // The balance shown on the bank card must not change with the faster timeline.
+    func testBankBalanceMatchesThePlainRule() {
+        typealias Row = (account: String?, balance: Int64, amount: Int64?, date: Date)
+        func plain(_ rows: [Row]) -> BankBalance? {
+            func last(_ rows: [Row]) -> Row? { rows.max(by: { $0.date < $1.date }) }
+            var parts = [BankBalance]()
+            for (account, group) in Dictionary(grouping: rows, by: \.account) {
+                guard let account, let latest = last(group) else { continue }
+                var balance = latest.balance
+                if !account.trimmingCharacters(in: .whitespaces).isEmpty {
+                    let recent = group.filter { latest.date.timeIntervalSince($0.date) <= MissingNotices.reorderWindow }
+                    let ends = recent.filter { (end: Row) -> Bool in
+                        !recent.contains { (next: Row) -> Bool in
+                            guard let amount = next.amount, amount != 0 else { return false }
+                            return end.balance + amount == next.balance
+                        }
+                    }
+                    if ends.count == 1 { balance = ends[0].balance }
+                }
+                parts.append(BankBalance(amount: balance, date: latest.date))
+            }
+            if let date = parts.map(\.date).max() {
+                return BankBalance(amount: parts.reduce(0) { $0 + $1.amount }, date: date)
+            }
+            return last(rows).map { BankBalance(amount: $0.balance, date: $0.date) }
+        }
+        var random = SystemRandomNumberGenerator()
+        for _ in 0..<3_000 {
+            var rows = [Row]()
+            var seconds = 0.0
+            for _ in 0..<Int.random(in: 1...9, using: &random) {
+                seconds += Double([1, 60, 400, 2_000].randomElement(using: &random)!)
+                rows.append((["A", "B", " ", nil].randomElement(using: &random)!, Int64.random(in: 1...5, using: &random) * 10,
+                             [nil, 0, -10, 10, 20, -30].randomElement(using: &random)!, Date(timeIntervalSince1970: seconds)))
+            }
+            let readings = rows.shuffled(using: &random).map {
+                BalanceReading(account: $0.account, balance: $0.balance, date: $0.date, amount: $0.amount)
+            }
+            XCTAssertEqual(Portfolio.bankBalance(readings), plain(rows), "\(rows)")
+        }
+    }
+
     func testBankDaysCarryQuietAccounts() {
         let day = Prices.calendar.startOfDay(for: Date(timeIntervalSince1970: 1_700_000_000))
         let next = day.addingTimeInterval(86_400)
@@ -10,7 +52,8 @@ final class PortfolioTests: XCTestCase {
                     BalanceReading(account: "B", balance: 200, date: day),
                     BalanceReading(account: "A", balance: 100, date: day),
                     BalanceReading(account: nil, balance: 500, date: next)]
-        XCTAssertEqual(Portfolio.bankDays(rows, calendar: Prices.calendar).map(\.amount), [300, 310])
+        let history = AssetPerformance(changes: [], bank: rows, range: .all, today: next)
+        XCTAssertEqual(history.points.map(\.value), [300, 310])
     }
 
     func testTotalSaturatesAtBothLimits() {

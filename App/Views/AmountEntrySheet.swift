@@ -138,8 +138,12 @@ struct AmountEntrySheet: View {
     }
 
     private var computedResult: Int64? {
-        guard let typed = entry.value else { return nil }
-        return Portfolio.result(current: currentAmount, entry: typed, mode: mode)
+        Self.result(current: currentAmount, entry: entry.value, mode: mode, hidden: amounts.hidden)
+    }
+
+    static func result(current: Int64, entry: Int64?, mode: EntryMode, hidden: Bool) -> Int64? {
+        guard !needsReveal(mode: mode, hidden: hidden), let entry else { return nil }
+        return Portfolio.result(current: current, entry: entry, mode: mode)
     }
 
     static func difference(from current: Int64, to result: Int64?) -> Int64? {
@@ -148,7 +152,7 @@ struct AmountEntrySheet: View {
     }
 
     static func needsReveal(mode: EntryMode, hidden: Bool) -> Bool {
-        hidden && mode == .set
+        hidden && mode != .add
     }
 
     private var asksAboutMovement: Bool {
@@ -170,6 +174,7 @@ struct AmountEntrySheet: View {
     }
 
     private var amountValidationError: String? {
+        guard !needsReveal else { return nil }
         if asset.hasUnpricedHolding {
             return "Chưa có giá để tính phần chênh lệch."
         }
@@ -241,7 +246,7 @@ struct AmountEntrySheet: View {
                             if needsReveal {
                                 amounts.button.frame(minHeight: 44)
                             } else if let amountChange {
-                                differenceRow(amountChange)
+                                MovementChoice(change: amountChange, moved: $moved)
                             }
 
                             if asset.isAutomatic {
@@ -418,19 +423,6 @@ struct AmountEntrySheet: View {
         .holdsSync()
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
-    }
-
-    private func differenceRow(_ change: Int64) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Phần chênh lệch").font(AppFont.rowTitle)
-            Picker("Phần chênh lệch", selection: $moved) {
-                Text(change > 0 ? "Tiền nạp thêm" : "Tiền rút ra").tag(true)
-                Text("Lời lỗ").tag(false)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(minHeight: 44)
-        }
     }
 
     private var deletionMessage: String {
@@ -826,5 +818,23 @@ private struct AmountNoteCard: View {
             .foregroundStyle(LedgerColors.onNote.opacity(0.92))
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityLabel(LedgerFormat.spoken(text))
+    }
+}
+
+struct MovementChoice: View {
+    let change: Int64
+    @Binding var moved: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Phần chênh lệch").font(AppFont.rowTitle)
+            Picker("Phần chênh lệch", selection: $moved) {
+                Text(change > 0 ? "Tiền nạp thêm" : "Tiền rút ra").tag(true)
+                Text("Lời lỗ").tag(false)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(minHeight: 44)
+        }
     }
 }

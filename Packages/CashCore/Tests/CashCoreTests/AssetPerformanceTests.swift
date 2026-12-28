@@ -3,287 +3,313 @@ import Foundation
 import XCTest
 
 final class AssetPerformanceTests: XCTestCase {
-    private let calendar = Prices.calendar
-
     private let first = Prices.calendar.date(from: DateComponents(year: 2024, month: 1, day: 1))!
 
     private func date(_ day: Int, hour: Int = 0) -> Date {
         first.addingTimeInterval(TimeInterval((day - 1) * 86_400 + hour * 3_600))
     }
 
-    private func flow(_ day: Int, _ amount: Int64, before: Int64? = nil, hour: Int = 0) -> MoneyFlow {
-        MoneyFlow(date: date(day, hour: hour), amount: amount, before: before)
+    private func flow(_ day: Int, _ amount: Int64, hour: Int = 0) -> MoneyFlow {
+        MoneyFlow(date: date(day, hour: hour), amount: amount)
     }
 
-    func testReplayRecomputesClosesAndWithdrawalBasisFromSurvivingPostings() {
-        let first = date(1, hour: 9)
-        let opening = MoneyFlow(date: first, amount: 80, isOpening: true)
-        func replay(_ postings: [MoneyFlow], revalued: Bool) -> AssetPerformance {
-            let second = revalued ? date(2, hour: 9) : first
-            let rows = AssetPerformance.replay(readings: [
-                (date(1), 100, first), (date(2), revalued ? 200 : 100, second),
-                (date(3), revalued ? 150 : 100, revalued ? date(3) : first)
-            ], postings: postings, calendar: calendar)
-            return AssetPerformance(values: rows.values, flows: [opening] + rows.flows, tracksCapital: false,
-                                    range: .all, today: date(3), calendar: calendar)
+    private func typed(_ day: Int, _ amount: Int64, hour: Int = 0, moved: Int64 = 0, before: Int64? = nil) -> AssetChange {
+        AssetChange(date: date(day, hour: hour), state: .typed(amount), moved: moved, before: before)
+    }
+
+    func testWithdrawalBeforeAnotherReadingSameDayOrTomorrow() {
+        for next in [2, 3] {
+            let changes = [typed(1, 100), typed(2, 200, hour: 9), typed(next, 150, hour: 18, before: 150)]
+            let book = AssetPerformance(changes: changes, postings: [flow(2, -50, hour: 12)],
+                                        opening: flow(1, 80), range: .all, today: date(3))
+            XCTAssertEqual(book.summary.capital, 60)
+            XCTAssertEqual(book.summary.profit, 90)
+            XCTAssertEqual(book.summary.roi, 150)
+            XCTAssertEqual(book.days.map(\.gain), [0, 100, 0])
         }
+    }
+
+    private func coins(_ day: Int, _ count: Decimal, hour: Int = 0, moved: Int64 = 0,
+                       before: Int64? = nil, sale: AssetChange.Sale? = nil) -> AssetChange {
+        AssetChange(date: date(day, hour: hour), state: .holdings([.coin(id: "a", quantity: count)]),
+                    moved: moved, before: before, sale: sale)
+    }
+
+    private func live(_ day: Int, _ price: Decimal) -> [String: CoinPrice] {
+        ["a": CoinPrice(vnd: price, date: date(day))]
+    }
+
+    func testCorrectionsNeverBecomeReturnsIncludingAcrossLaterReadings() {
         for amount: Int64 in [20, 10, 0] {
-            let entries = amount == 0 ? [] : [flow(2, -amount, hour: 12)]
-            let result = replay(entries, revalued: false)
-            XCTAssertEqual(result.points.map(\.value), [100, 100 - amount, 100 - amount])
-            XCTAssertEqual(result.days.map(\.gain), [0, 0, 0])
-            XCTAssertEqual(result.summary.capital, 80 - amount * 4 / 5)
+            let entries = amount == 0 ? [] : [flow(2, -amount)]
+            let book = AssetPerformance(changes: [typed(1, 100)], postings: entries, opening: flow(1, 80),
+                                        range: .all, today: date(3))
+            XCTAssertEqual(book.points.map(\.value), [100, 100 - amount, 100 - amount])
+            XCTAssertEqual(book.days.map(\.gain), [0, 0, 0])
+            XCTAssertEqual(book.summary.capital, 80 - amount * 4 / 5)
+            let fixed = AssetPerformance(changes: [typed(1, 100), typed(3, 80, before: 80)],
+                                         postings: entries, range: .all, today: date(3))
+            XCTAssertEqual(fixed.points.map(\.value), [100, 100 - amount, 80])
+            XCTAssertEqual(fixed.days.map(\.gain), [0, 0, 0])
         }
-        let changed = replay([flow(2, -50, hour: 12)], revalued: true)
-        XCTAssertEqual(changed.summary.capital, 60)
-        XCTAssertEqual(changed.summary.profit, 90)
-        let earlier = replay([flow(2, -50, hour: 8)], revalued: true)
-        XCTAssertEqual(earlier.summary.capital, 40)
-        XCTAssertEqual(earlier.points[1].value, 200)
     }
 
-    func testOpeningStartsCapitalBetweenMovementsWithoutChangingDailyGain() {
-        let moves = [flow(1, 80), flow(2, 20, hour: 8),
-                     MoneyFlow(date: date(2, hour: 9), amount: 90, isOpening: true),
-                     flow(2, -40, before: 120, hour: 10), flow(3, 10)]
-        let book = AssetPerformance(values: [(date(1), 100), (date(2), 80), (date(3), 91)],
-                                    flows: moves, tracksCapital: false, range: .all, today: date(3), calendar: calendar)
+    func testOpeningResetsOnlyCostAndTypedMovementsAreIndependent() {
+        let changes = [typed(1, 100), typed(2, 120, hour: 8, moved: 20, before: 100),
+                       typed(2, 80, hour: 10, moved: -40, before: 120), typed(3, 91, before: 90)]
+        let entries = [flow(3, 10)]
+        let book = AssetPerformance(changes: changes, postings: entries, opening: flow(2, 90, hour: 9),
+                                    range: .all, today: date(3))
+        let removed = AssetPerformance(changes: changes, postings: entries, range: .all, today: date(3))
+        XCTAssertEqual(book.days, removed.days)
+        XCTAssertEqual(book.days.map(\.gain), [1, 0, 0])
         XCTAssertEqual(book.points.map(\.capital), [nil, 60, 70])
-        XCTAssertEqual(book.days.map(\.gain), [1, 0, 20])
-        XCTAssertEqual(book.days[1].percent, 0)
         XCTAssertEqual(book.summary.realised, 10)
         XCTAssertEqual(book.summary.profit, 21)
         XCTAssertEqual(book.summary.roi, 30)
+        XCTAssertNil(removed.summary.capital)
+        let deposit = AssetPerformance(changes: Array(changes.prefix(2)), opening: flow(1, 100),
+                                       range: .all, today: date(2, hour: 12))
+        XCTAssertEqual(deposit.summary.capital, 120)
+        XCTAssertEqual(deposit.summary.roi, 0)
+        XCTAssertEqual(deposit.days.first?.gain, 0)
     }
 
-    func testFirstWithdrawalUsesKnownBalanceEvenBeforeTrackingStarts() {
-        let opening = MoneyFlow(date: date(1, hour: 1), amount: 90, isOpening: true)
-        for flows in [[opening, flow(1, -40, before: 120, hour: 2)], [flow(1, -40, before: 120)]] {
-            let book = AssetPerformance(values: [(date(1), 85)], flows: flows, tracksCapital: false,
-                                        range: .all, today: date(1), calendar: calendar)
-            XCTAssertEqual(book.days.first?.gain, 5)
-            XCTAssertEqual(book.days.first?.percent ?? 0, 500.0 / 120, accuracy: 0.000001)
+    func testSaleUsesQuantityEvenWithoutAPriceAndPersistsTheRatio() throws {
+        let two = coins(1, 2), one = coins(2, 1)
+        for prices: [String: CoinPrice] in [live(2, 100), live(2, 40), [:]] {
+            let sale = try XCTUnwrap(AssetChange.Sale(from: two.state.holdings, to: one.state.holdings, prices: prices))
+            let saved = try JSONDecoder().decode(AssetChange.Sale.self, from: JSONEncoder().encode(sale))
+            let changes = [two, coins(2, 1, moved: -90, before: 80, sale: saved)]
+            let book = AssetPerformance(changes: changes, opening: flow(1, 200), live: live(2, 100),
+                                        range: .all, today: date(2))
+            XCTAssertEqual(book.summary.capital, 100)
+            XCTAssertEqual(book.summary.realised, -10)
+            XCTAssertEqual(book.summary.profit, 0)
+            XCTAssertEqual(book.summary.roi, 0)
+            XCTAssertEqual(book.days.first?.gain, -10)
         }
-    }
-
-    func testOpeningClearsRealisedAndDoesNotMoveAnUnquotedBalance() {
-        let moves = [flow(1, 100), flow(2, -60, before: 120),
-                     MoneyFlow(date: date(3), amount: 45, isOpening: true)]
-        let book = AssetPerformance(values: [], flows: moves, tracksCapital: true,
-                                    range: .all, today: date(3), calendar: calendar)
-        XCTAssertEqual(book.points.map(\.capital), [100, 50, 45])
-        XCTAssertEqual(book.points.map(\.value), [100, 60, 60])
-        XCTAssertEqual(book.summary.realised, 0)
-        XCTAssertEqual(book.days.first?.gain, 0)
-    }
-
-    func testBuyAddWithdrawCloseAndReenter() {
-        let moves = [flow(5, 80), flow(3, -60, before: 240), flow(1, 100),
-                     flow(4, -150, before: 150), flow(2, 60)]
-        let book = AssetPerformance(values: [(date(4), 0), (date(2), 200), (date(1), 100),
-                                             (date(3), 180), (date(5), 100)],
-                                    flows: moves, tracksCapital: true, range: .all, today: date(5), calendar: calendar)
-        XCTAssertEqual(book.points.map(\.capital), [100, 160, 120, 0, 80])
-        XCTAssertEqual(book.days.map(\.gain), [20, -30, 40, 40, 0])
-        XCTAssertEqual(book.days.map(\.day), [date(5), date(4), date(3), date(2), date(1)])
-        XCTAssertEqual(book.days[1].percent ?? 0, -100.0 / 6, accuracy: 0.000001)
-        XCTAssertEqual(book.days[2].percent, 20)
-        XCTAssertEqual(book.days[3].percent, 25)
-        XCTAssertEqual(book.summary.value, 100)
-        XCTAssertEqual(book.summary.capital, 80)
-        XCTAssertEqual(book.summary.profit, 20)
-        XCTAssertEqual(book.summary.roi, 25)
-        XCTAssertEqual(book.summary.realised, 50)
-    }
-
-    func testFlowBeforeFirstReadingAndSeveralMovesOnMissingDay() {
-        let moves = [flow(3, -50, hour: 20), flow(1, 100), flow(3, 80, hour: 8)]
-        let book = AssetPerformance(values: [(date(2, hour: 23), 120), (date(5), 165)],
-                                    flows: moves, tracksCapital: true, range: .all, today: date(6), calendar: calendar)
-        XCTAssertEqual(book.points.map(\.value), [100, 120, 150, 150, 165, 165])
-        XCTAssertEqual(book.points.map(\.capital), [100, 100, 135, 135, 135, 135])
-        XCTAssertEqual(book.days.map(\.day), [date(6), date(5), date(3), date(2), date(1)])
-        XCTAssertEqual(book.days.map(\.gain), [0, 15, 0, 20, 0])
-        XCTAssertEqual(book.days.map(\.percent), [0, 10, 0, 20, 0])
-        XCTAssertEqual(book.summary.realised, 5)
-    }
-
-    func testSameDayGrossDepositsAndRoundedCostOfLoss() {
-        // The sale removes 2.5 rounded to 3. The last sale takes the remaining 2.
-        let moves = [flow(1, 5), flow(1, -2, before: 4)]
-        let first = AssetPerformance(values: [(date(1), 2)], flows: moves, tracksCapital: true,
-                                     range: .all, today: date(1), calendar: calendar)
-        XCTAssertEqual(first.days.count, 1)
-        XCTAssertEqual(first.days.first?.gain, -1)
-        XCTAssertEqual(first.days.first?.percent, -20)
-        XCTAssertEqual(first.summary.capital, 2)
-        XCTAssertEqual(first.summary.realised, -1)
-        let closed = AssetPerformance(values: [(date(1), 2), (date(2), 0)], flows: moves + [flow(2, -1, before: 1)],
-                                      tracksCapital: true, range: .all, today: date(2), calendar: calendar)
+        let all = try XCTUnwrap(AssetChange.Sale(from: one.state.holdings, to: [], prices: [:]))
+        let sale = AssetChange(date: date(3), state: .typed(0), moved: -90, before: 120, sale: all)
+        let closed = AssetPerformance(changes: [one, sale], opening: flow(2, 100),
+                                      prices: ["a": [CoinDay(day: date(2), vnd: 120)]], range: .all, today: date(3))
+        XCTAssertEqual(closed.summary.value, 0)
         XCTAssertEqual(closed.summary.capital, 0)
-        XCTAssertEqual(closed.summary.realised, -2)
+        XCTAssertEqual(closed.summary.realised, -10)
         XCTAssertNil(closed.summary.roi)
     }
 
-    func testUntrackedOpeningValueZeroAndVietnameseMidnight() {
-        let midnight = date(2)
-        let book = AssetPerformance(values: [(midnight, 0), (midnight.addingTimeInterval(-1), 75),
-                                             (date(3), 10), (date(1), 50)],
-                                    flows: [], tracksCapital: false, range: .all, today: date(3), calendar: calendar)
-        XCTAssertEqual(book.points.map(\.value), [75, 0, 10])
-        XCTAssertTrue(book.points.allSatisfy { $0.capital == nil })
-        XCTAssertEqual(book.days.map(\.gain), [10, -75, 0])
-        XCTAssertEqual(book.days.map(\.percent), [nil, -100, nil])
-        XCTAssertNil(book.summary.capital)
-        XCTAssertNil(book.summary.profit)
-        XCTAssertNil(book.summary.roi)
-        XCTAssertNil(book.summary.realised)
+    func testMultipleCoinsUseUnroundedCommonPricesOrRejectSale() throws {
+        let pair: [Holding] = [.coin(id: "a", quantity: 2), .coin(id: "b", quantity: 1)]
+        let next: [Holding] = [.coin(id: "a", quantity: 1), pair[1]]
+        XCTAssertNil(AssetChange.Sale(from: pair, to: next, prices: live(2, 40)))
+        var prices = live(2, 40)
+        prices["b"] = CoinPrice(vnd: 120, date: date(2))
+        let sale = try XCTUnwrap(AssetChange.Sale(from: pair, to: next, prices: prices))
+        let changes = [AssetChange(date: date(1), state: .holdings(pair)),
+                       AssetChange(date: date(2), state: .holdings(next), moved: -90, sale: sale)]
+        let book = AssetPerformance(changes: changes, opening: flow(1, 200), live: prices, range: .all, today: date(2))
+        XCTAssertEqual(book.summary.capital, 160)
+        XCTAssertEqual(book.summary.realised, 50)
     }
 
-    func testLimitsKeepTheFullIntermediateAmountAndClampOnlyTheResult() {
-        let book = AssetPerformance(values: [(date(1), .max), (date(2), 0)],
-                                    flows: [flow(1, .max), flow(1, .max), flow(2, .min, before: .max)],
-                                    tracksCapital: true, range: .all, today: date(2), calendar: calendar)
-        XCTAssertEqual(book.points.map(\.capital), [Int64.max, 0])
-        XCTAssertEqual(book.days.map(\.gain), [1, -Int64.max])
-        XCTAssertEqual(book.summary.realised, Int64.min + 2)
-        let deposits = [flow(1, .max), flow(1, .max), flow(1, .max)]
-        let partial = AssetPerformance(values: [(date(2), 1)], flows: deposits + [flow(2, 1 - Int64.max, before: .max)],
-                                       tracksCapital: true, range: .all, today: date(2), calendar: calendar)
-        XCTAssertEqual(partial.summary.capital, 3)
-        XCTAssertEqual(partial.summary.profit, -2)
-        XCTAssertEqual(partial.summary.realised, Int64.min)
-        let open = AssetPerformance(values: [(date(1), .max)], flows: deposits, tracksCapital: true,
-                                    range: .all, today: date(1), calendar: calendar)
-        XCTAssertEqual(open.summary.roi ?? 0, -200.0 / 3, accuracy: 0.000001)
-        let large = AssetPerformance(values: [(date(1), .min), (date(2), .max)],
-                                     flows: [], tracksCapital: false, range: .all, today: date(2), calendar: calendar)
-        XCTAssertEqual(large.days.first?.gain, Int64.max)
-        XCTAssertNil(large.days.first?.percent)
-    }
-
-    func testRangeStartsWithCarryAndUsesPreviousCloseEvenAtTheEdge() {
-        let end = calendar.date(from: DateComponents(year: 2024, month: 2, day: 5))!
-        let moves = [flow(1, 100), flow(4, -20, before: 100), flow(6, 10), flow(50, 500)]
-        func book(_ range: NetWorthSeries.Range, reading: Int) -> AssetPerformance {
-            AssetPerformance(values: [(date(1), 100), (date(4), 80), (date(reading), 96), (date(50), 777)],
-                             flows: moves, tracksCapital: true, range: range, today: end, calendar: calendar)
+    func testPaymentSurvivesRemovedOpeningAndTypedConversionOvernight() {
+        let changes = [typed(1, 100), coins(2, 1, moved: 50, before: 100)]
+        let book = AssetPerformance(changes: changes, opening: flow(2, 50), live: live(2, 150),
+                                    range: .all, today: date(2))
+        let removed = AssetPerformance(changes: changes, live: live(2, 150), range: .all, today: date(2))
+        XCTAssertEqual(book.days, removed.days)
+        XCTAssertEqual(book.days.map(\.gain), [0, 0])
+        XCTAssertEqual(book.summary.capital, 50)
+        XCTAssertNil(removed.summary.capital)
+        for delta: Int64 in [-20, 20] {
+            let value = 100 + delta
+            let states = [typed(1, 100), coins(1, 1, hour: 12, before: value), typed(3, value)]
+            let prices = ["a": [CoinDay(day: date(1), vnd: Decimal(value)), CoinDay(day: date(2), vnd: Decimal(value))]]
+            let history = AssetPerformance(changes: states, postings: [flow(1, delta, hour: 10)],
+                                           opening: flow(1, delta < 0 ? 80 : 100, hour: 9),
+                                           prices: prices, range: .all, today: date(3))
+            XCTAssertEqual(history.points.map(\.value), [value, value, value])
+            XCTAssertEqual(history.days.map(\.gain), [0, 0, 0])
+            XCTAssertEqual(history.summary.capital, delta < 0 ? 64 : 120)
+            XCTAssertEqual(history.summary.profit, delta < 0 ? 16 : 0)
         }
-        let month = book(.month, reading: 7)
-        XCTAssertEqual(month.summary, book(.all, reading: 7).summary)
-        XCTAssertEqual(month.summary.capital, 90)
-        XCTAssertEqual(month.summary.profit, 6)
-        XCTAssertEqual(month.points.first?.day, date(5))
-        XCTAssertEqual(month.points.first?.value, 80)
-        XCTAssertEqual(month.points.first?.capital, 80)
-        XCTAssertEqual(month.days.map(\.day), [end, date(7), date(6)])
-        let edge = book(.month, reading: 5)
-        XCTAssertEqual(edge.points.first?.value, 96)
-        XCTAssertEqual(edge.days.last?.gain, 16)
-        XCTAssertEqual(edge.days.last?.percent, 20)
     }
 
-    func testLongChartPrioritisesExtremesAndCapitalWithoutSamplingTheList() {
-        let values = (1...365).map { i -> (Date, Int64) in
-            (date(i), i == 131 ? 0 : i == 132 ? 400 : 100)
-        }
-        for count in [5, 119, 120, 200] {
-            let moves = (1...count).map { flow($0, 1) }
-            let book = AssetPerformance(values: values, flows: moves, tracksCapital: true,
-                                        range: .all, today: date(365), calendar: calendar)
-            let dates = book.points.map(\.day)
-            XCTAssertEqual(dates, Set(dates).sorted())
-            XCTAssertLessThanOrEqual(dates.count, 120)
-            XCTAssertEqual(dates.first, date(1))
-            XCTAssertEqual(dates.last, date(365))
-            XCTAssertTrue(dates.contains(date(131)))
-            XCTAssertTrue(dates.contains(date(132)))
-            if count == 5 { XCTAssertEqual(Array(dates.prefix(5)), (1...5).map { date($0) }) }
-            XCTAssertEqual(book.days.count, 365)
-        }
-        let short = AssetPerformance(values: [], flows: (1...95).map { flow($0, 1) }, tracksCapital: true,
-                                     range: .all, today: date(120), calendar: calendar)
-        XCTAssertEqual(short.points.count, 120)
+    func testFirstHoldingsBackfillOnlyUntilNextChange() {
+        let prices = ["a": (1...10).map { CoinDay(day: date($0), vnd: 100) }]
+        let book = AssetPerformance(changes: [coins(11, 1), coins(11, 2, hour: 1, moved: 100)],
+                                    opening: flow(1, 100), prices: prices, live: live(11, 100),
+                                    range: .all, today: date(11, hour: 8))
+        XCTAssertEqual(book.points.map(\.value), Array(repeating: 100, count: 10) + [200])
+        XCTAssertTrue(book.days.allSatisfy { $0.gain == 0 })
+        XCTAssertEqual(book.summary.capital, 200)
+        let paid = AssetPerformance(changes: [coins(11, 1, moved: 100), coins(11, 2, hour: 1, moved: 100)],
+                                    opening: flow(1, 100), prices: prices, live: live(11, 100),
+                                    range: .all, today: date(11, hour: 8))
+        XCTAssertEqual(paid.days, book.days)
+        XCTAssertEqual(paid.summary.capital, 200)
     }
 
-    func testCoinQuantitiesBackfillToFirstFlowAndMissingQuotesHoldTheWholeWallet() {
-        let first: [Holding] = [.coin(id: "small", quantity: 1_000_000_000), .coin(id: "other", quantity: 2)]
-        let next: [Holding] = [.coin(id: "small", quantity: 2_000_000_000), .coin(id: "other", quantity: 1)]
-        let small = Decimal(125) / 10_000_000_000
-        let prices = [
-            "small": [CoinDay(day: date(1), vnd: 1), CoinDay(day: date(4), vnd: 1),
-                      CoinDay(day: date(2), vnd: small), CoinDay(day: date(5), vnd: small)],
-            "other": [CoinDay(day: date(1), vnd: 1), CoinDay(day: date(2), vnd: 10),
-                      CoinDay(day: date(5), vnd: 20)]
-        ]
-        let live = ["small": CoinPrice(vnd: small * 2, date: date(6)),
-                    "other": CoinPrice(vnd: 21, date: date(6))]
-        let book = AssetPerformance.coins(quantities: [(date(5), next), (date(3), first)], prices: prices,
-                                          live: live, flows: [flow(2, 30), flow(4, 5)], range: .all, today: date(6))
-        XCTAssertEqual(book.points.first?.day, date(2))
-        XCTAssertEqual(book.points.map(\.value), [32, 32, 37, 45, 71])
-        XCTAssertEqual(book.days.map(\.day), [date(6), date(5), date(4), date(2)])
-        XCTAssertEqual(book.days.map(\.gain), [26, 8, 0, 2])
-        XCTAssertEqual(book.summary.profit, 36)
-        XCTAssertEqual(book.summary.capital, 35)
+    func testFirstPurchaseAndLaterFiftyCountOnceAndRoundHalfUp() {
+        let changes = [coins(1, 2), coins(2, 3, moved: 50)]
+        let book = AssetPerformance(changes: changes, opening: flow(1, 100), live: live(2, 50),
+                                    range: .all, today: date(2))
+        XCTAssertEqual(book.summary.capital, 150)
+        XCTAssertEqual(book.summary.profit, 0)
+        let small = AssetPerformance(changes: [typed(1, 4), typed(2, 2, moved: -2, before: 4)],
+                                     opening: flow(1, 5), range: .all, today: date(2))
+        XCTAssertEqual(small.summary.capital, 2)
+        XCTAssertEqual(small.summary.realised, -1)
     }
 
-    func testIncompleteQuotesCarryNetEvenWhenExecutionPricesDiffer() {
-        let holdings: [Holding] = [.coin(id: "a", quantity: 1)]
-        let moves = [flow(1, 100), flow(2, 20, before: 140), flow(3, -10, before: 150)]
-        let book = AssetPerformance.coins(quantities: [(date(1), holdings)], prices: [:],
-                                          live: ["a": CoinPrice(vnd: 110, date: date(4))],
-                                          flows: moves, range: .all, today: date(4))
-        XCTAssertEqual(book.points.map(\.value), [100, 120, 110, 110])
-        XCTAssertEqual(book.days.map(\.gain), [0, 0, 0, 0])
-        XCTAssertEqual(book.summary.capital, 112)
-    }
-
-    func testTypedDaysLimitCoinBackfillAndKeepPostingsInCapital() {
-        let holding = Holding.coin(id: "a", quantity: 1)
-        let prices = ["a": [CoinDay(day: date(1), vnd: 900), CoinDay(day: date(2), vnd: 900)]]
-        let opening = MoneyFlow(date: date(1, hour: 9), amount: 100, isOpening: true)
-        let book = AssetPerformance.coins(quantities: [(date(3), [holding])], prices: prices,
-                                          live: ["a": CoinPrice(vnd: 120, date: date(3))],
-                                          flows: [opening, flow(2, 20)], tracksCapital: false,
-                                          typed: [(date(1), 100), (date(2), 120)], range: .all, today: date(3))
+    func testMissingQuoteCarriesMovementsAndDoesNotInventLiveProfit() {
+        let changes = [coins(1, 1), coins(2, Decimal(12) / 10, moved: 20, before: 140)]
+        let prices = ["a": [CoinDay(day: date(1), vnd: 100)]]
+        let book = AssetPerformance(changes: changes, opening: flow(1, 100), prices: prices, live: live(3, 100),
+                                    range: .all, today: date(3, hour: 8))
         XCTAssertEqual(book.points.map(\.value), [100, 120, 120])
-        XCTAssertEqual(book.summary.capital, 120)
         XCTAssertEqual(book.days.map(\.gain), [0, 0, 0])
+        XCTAssertEqual(book.days[1].percent, 0)
+        XCTAssertEqual(book.missingCoins, ["a"])
+        let missing = AssetPerformance(changes: changes, opening: flow(1, 100), prices: prices, range: .all, today: date(2))
+        XCTAssertNil(missing.summary.value)
+        XCTAssertNil(missing.summary.profit)
+        XCTAssertNil(missing.summary.roi)
+        XCTAssertEqual(missing.summary.capital, 120)
     }
 
-    func testFirstPaymentAfterTypedDaysStartsCapitalWithoutErasingPriorMovements() {
-        let purchase = MoneyFlow(date: date(3, hour: 10), amount: 30, isOpening: true, isPurchase: true)
-        let book = AssetPerformance.coins(quantities: [(date(3), [.coin(id: "a", quantity: 1)])], prices: [:],
-                                          live: ["a": CoinPrice(vnd: 150, date: date(3))],
-                                          flows: [flow(2, 20), purchase], tracksCapital: false,
-                                          typed: [(date(1), 100), (date(2), 120)], range: .all, today: date(3))
-        XCTAssertEqual(book.points.map(\.capital), [nil, nil, 30])
-        XCTAssertEqual(book.days.map(\.gain), [0, 0, 0])
+    func testOnlyRepairableClosesIncludingFormerCoinsAndSevenAMBoundary() {
+        let prices = ["a": (36...400).map { CoinDay(day: date($0), vnd: 100) }]
+        let book = AssetPerformance(changes: [coins(401, 1)], opening: flow(1, 100), prices: prices,
+                                    live: live(401, 100), range: .all, today: date(401, hour: 8))
+        XCTAssertEqual(book.points.first?.day, date(36))
+        XCTAssertTrue(book.missingCoins.isEmpty)
+        XCTAssertTrue(book.days.allSatisfy { $0.gain == 0 })
+        let states = [coins(1, 1), typed(2, 100)]
+        let early = date(2, hour: 6).addingTimeInterval(1800)
+        XCTAssertEqual(CoinHistory.nextClose(after: early), date(2, hour: 7))
+        XCTAssertEqual(CoinHistory.nextClose(after: date(2, hour: 7)), date(3, hour: 7))
+        XCTAssertTrue(AssetPerformance(changes: states, range: .all, today: early).missingCoins.isEmpty)
+        XCTAssertEqual(AssetPerformance(changes: states, range: .all, today: date(2, hour: 8)).missingCoins, ["a"])
+        let repaired = AssetPerformance(changes: states, prices: ["a": [CoinDay(day: date(1), vnd: 100)]],
+                                        range: .all, today: date(2, hour: 8))
+        XCTAssertTrue(repaired.missingCoins.isEmpty)
+        XCTAssertEqual(repaired.points.map(\.value), [100, 100])
     }
 
-    func testCoinMovementWithoutPurchaseKeepsEarlierDaysUntracked() {
-        let holding = Holding.coin(id: "a", quantity: 1)
-        let prices = ["a": [CoinDay(day: date(1), vnd: 10), CoinDay(day: date(2), vnd: 15)]]
-        let book = AssetPerformance.coins(quantities: [(date(1), [holding])], prices: prices, live: [:],
-                                          flows: [flow(2, 4)], tracksCapital: false, range: .all, today: date(3))
-        XCTAssertEqual(book.points.map(\.value), [10, 15, 15])
-        XCTAssertEqual(book.days.map(\.gain), [0, 1, 0])
+    func testSameDaySaleAndReentryKeepsBothPaymentsWithoutOpening() throws {
+        let one = coins(1, 1)
+        let sale = try XCTUnwrap(AssetChange.Sale(from: one.state.holdings, to: [], prices: [:]))
+        let sold = AssetChange(date: date(1, hour: 1), state: .typed(0), moved: -90, before: 100, sale: sale)
+        XCTAssertFalse(AssetChange.hasHeldCoins([typed(1, 100)]))
+        XCTAssertTrue(AssetChange.hasHeldCoins([one, sold]))
+        let changes = [one, sold, coins(1, 1, hour: 2, moved: 100, before: 0)]
+        let book = AssetPerformance(changes: changes, live: live(1, 100), range: .all, today: date(1, hour: 3))
         XCTAssertNil(book.summary.capital)
+        XCTAssertEqual(book.days.first?.gain, -10)
     }
 
-    func testIncompleteLiveWalletAndEmptyQuantityReading() {
-        let coins: [Holding] = [.coin(id: "a", quantity: 2), .coin(id: "b", quantity: 3)]
-        let prices = ["a": [CoinDay(day: date(1), vnd: 1)], "b": [CoinDay(day: date(1), vnd: 2)]]
-        let live = ["a": CoinPrice(vnd: 100, date: date(2))]
-        let held = AssetPerformance.coins(quantities: [(date(1), coins)], prices: prices, live: live,
-                                          flows: [], range: .all, today: date(2))
-        XCTAssertEqual(held.summary.value, 8)
-        XCTAssertNil(held.summary.capital)
-        let sold = AssetPerformance.coins(quantities: [(date(1), coins), (date(2), [])], prices: prices, live: [:],
-                                          flows: [flow(1, 7), flow(2, -8, before: 8)], range: .all, today: date(3))
-        XCTAssertEqual(sold.points.map(\.value), [8, 0, 0])
-        XCTAssertEqual(sold.summary.realised, 1)
+    func testDeletingFundingDoesNotTurnClampedExpensesIntoGains() {
+        let book = AssetPerformance(changes: [typed(1, 0)], postings: [flow(2, -20), flow(3, 30)],
+                                    range: .all, today: date(3))
+        XCTAssertEqual(book.points.map(\.value), [0, 0, 10])
+        XCTAssertEqual(book.days.map(\.gain), [0, 0, 0])
+    }
+
+    func testBankCarriesAccountsAndReplaysOnlyLaterPostings() {
+        let rows = [BalanceReading(account: "A", balance: 100, date: date(1)),
+                    BalanceReading(account: "A", balance: 110, date: date(2, hour: 10))]
+        let covered = WalletBalance.postingDate(date(2, hour: 10).addingTimeInterval(300), coveredAt: date(2, hour: 10))
+        let postings = [MoneyFlow(date: covered, amount: 10), flow(2, -20, hour: 12)]
+        let book = AssetPerformance(changes: [], postings: postings, bank: rows, range: .all, today: date(3))
+        XCTAssertEqual(book.points.map(\.value), [100, 90, 90])
+        XCTAssertEqual(book.days.map(\.gain), [0, 0, 0])
+        let both = rows + [BalanceReading(account: "B", balance: 200, date: date(1))]
+        let carried = AssetPerformance(changes: [], bank: both, range: .all, today: date(2, hour: 12))
+        XCTAssertEqual(carried.points.map(\.value), [300, 310])
+    }
+
+    func testVietnameseMidnightTiesAndMovingBetweenCards() {
+        let expense = MoneyFlow(date: date(2).addingTimeInterval(-60), amount: -20)
+        let book = AssetPerformance(changes: [typed(1, 100)], postings: [expense, flow(2, 10)],
+                                    range: .all, today: date(2))
+        XCTAssertEqual(book.points.map(\.value), [80, 90])
+        let tied = AssetPerformance(changes: [typed(1, 100), typed(2, 120)], postings: [flow(2, 20)],
+                                    range: .all, today: date(2))
+        XCTAssertEqual(tied.summary.value, 120)
+        XCTAssertTrue(tied.days.allSatisfy { $0.gain == 0 })
+        for entries: [MoneyFlow] in [[], [expense]] {
+            let card = AssetPerformance(changes: [typed(1, 100)], postings: entries, range: .all, today: date(2))
+            XCTAssertEqual(card.summary.value, entries.isEmpty ? 100 : 80)
+            XCTAssertTrue(card.days.allSatisfy { $0.gain == 0 })
+        }
+    }
+
+    func testGoldWithoutBookAndRangeBoundary() {
+        let changes = [AssetChange(date: date(1), state: .holdings([.gold(chi: 1)]))]
+        let prices: [GoldKind: [GoldDay]] = [.sjc: [GoldDay(day: date(1), buy: 100_000_000, sell: 100_000_000)],
+                                            .ring: [GoldDay(day: date(2), buy: 120_000_000, sell: 120_000_000)]]
+        let book = AssetPerformance(changes: changes, gold: prices, range: .all, today: date(5))
+        XCTAssertEqual(book.days.map(\.gain), [0, 2_000_000, 0, 0, 0])
+        let month = AssetPerformance(changes: [typed(1, 80), typed(5, 96)], range: .month, today: date(36))
+        XCTAssertEqual(month.points.first?.day, date(5))
+        XCTAssertEqual(month.days.last?.gain, 16)
+        XCTAssertEqual(month.days.last?.percent, 20)
+    }
+
+    func testRandomWalletConservationAndDeletionAcrossRevaluations() {
+        var seed: UInt64 = 173
+        func random(_ limit: Int) -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1
+            return Int((seed >> 32) % UInt64(limit))
+        }
+        for _ in 0..<50 {
+            var changes = [typed(1, 100_000)]
+            var entries = [MoneyFlow]()
+            var balance: Int64 = 100_000
+            var reading = balance
+            var anchor = date(1)
+            var net: Int64 = 0
+            for day in 2...35 {
+                let amount = Int64(random(201) - 100)
+                entries.append(flow(day, amount, hour: 9))
+                balance += amount
+                net += amount
+                if random(4) == 0 {
+                    let difference = Int64(random(201) - 100)
+                    let moved = random(2) == 0 ? difference : 0
+                    reading = balance + difference
+                    anchor = date(day, hour: 10)
+                    changes.append(typed(day, reading, hour: 10, moved: moved, before: balance))
+                    balance = reading
+                    net += moved
+                }
+            }
+            func replay() -> AssetPerformance {
+                let wallet = WalletBalance(typed: reading, updatedAt: anchor, entries: entries.map { ($0.date, $0.amount) })
+                let book = AssetPerformance(changes: changes, postings: entries, range: .all, today: date(36))
+                XCTAssertEqual(book.summary.value, wallet.amount)
+                XCTAssertEqual(book.days.reduce(Int64(0)) { $0 + $1.gain + $1.moved }, wallet.amount - 100_000)
+                return book
+            }
+            let book = replay()
+            XCTAssertEqual(book.days.reduce(net) { $0 + $1.gain }, balance - 100_000)
+            entries.remove(at: random(entries.count))
+            XCTAssertEqual(replay().days.map(\.gain), book.days.map(\.gain))
+        }
+    }
+
+    func testTenYearsWithFiveThousandLinkedPostings() {
+        let entries = (1...5000).map { flow(1 + $0 % 3650, 1, hour: 9) }
+        let changes = (1...3651).map { typed($0, 10_000 + Int64($0)) }
+        let book = AssetPerformance(changes: changes, postings: entries, opening: flow(1, 10_000),
+                                    range: .all, today: date(3651))
+        XCTAssertEqual(book.days.count, 3651)
+        XCTAssertLessThanOrEqual(book.points.count, 120)
+        XCTAssertEqual(book.summary.value, 13_651)
+        XCTAssertEqual(book.summary.capital, 15_000)
+        XCTAssertEqual(book.days.reduce(Int64(0)) { $0 + $1.gain }, 3650 - 5000)
     }
 
     private func trade(_ day: Int, _ chi: Decimal, _ price: Int64, sell: Bool = false,

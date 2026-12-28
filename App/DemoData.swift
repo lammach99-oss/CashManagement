@@ -65,20 +65,18 @@ enum DemoScreen: String {
               AmountEntrySheet.difference(from: 100, to: nil) == nil else {
             fatalError("screenCheck: amount difference")
         }
+        for guess: Int64 in [99, 100, 101] {
+            guard AmountEntrySheet.result(current: 100, entry: guess, mode: .subtract, hidden: true) == nil,
+                  AmountEntrySheet.result(current: 100, entry: guess, mode: .add, hidden: true) == 100 + guess
+            else { fatalError("screenCheck: hidden subtraction") }
+        }
         guard AmountEntrySheet.needsReveal(mode: .set, hidden: true),
               !AmountEntrySheet.needsReveal(mode: .add, hidden: true),
-              !AmountEntrySheet.needsReveal(mode: .subtract, hidden: true),
+              AmountEntrySheet.needsReveal(mode: .subtract, hidden: true),
               !AmountEntrySheet.needsReveal(mode: .set, hidden: false),
               PerformanceFormat.percent(50, hidden: true) == LedgerFormat.maskedAmount,
               LedgerFormat.spoken(PerformanceFormat.percent(-15, hidden: true)) == LedgerFormat.maskedAmountSpoken
         else { fatalError("screenCheck: hidden comparison and percentages") }
-        let now = Prices.calendar.startOfDay(for: Date())
-        let request = AssetPerformanceSection.HistoryRequest(now: now, ids: ["a"], retry: 0)
-        guard request == AssetPerformanceSection.HistoryRequest(now: now.addingTimeInterval(60), ids: ["a"], retry: 0),
-              request != AssetPerformanceSection.HistoryRequest(now: now, ids: ["b"], retry: 0),
-              request != AssetPerformanceSection.HistoryRequest(now: now.addingTimeInterval(86_400), ids: ["a"], retry: 0),
-              request != AssetPerformanceSection.HistoryRequest(now: now, ids: ["a"], retry: 1)
-        else { fatalError("screenCheck: price request identity") }
         let old: [Holding] = [.coin(id: "bitcoin", quantity: 1), .coin(id: "ethereum", quantity: 2)]
         let more: [Holding] = [.coin(id: "bitcoin", quantity: 2), old[1]]
         let mixed: [Holding] = [.coin(id: "ethereum", quantity: 3)]
@@ -423,10 +421,9 @@ enum DemoScreen: String {
         }
         let count = try context.fetchCount(FetchDescriptor<DailyTotal>())
         let past = Date().addingTimeInterval(-172_800)
-        let day = Prices.calendar.startOfDay(for: past)
         DailyTotal.record(in: context, now: past)
-        let closes = try context.fetch(FetchDescriptor<StoredAssetDay>(predicate: #Predicate { $0.day == day }))
-        guard !closes.isEmpty, !closes.contains(where: { $0.assetKey == asset.syncKey }),
+        let changes = try context.fetch(FetchDescriptor<StoredAssetChange>())
+        guard changes.contains(where: { $0.assetKey == asset.syncKey && $0.holdingsData == unpriced }),
               try context.fetchCount(FetchDescriptor<DailyTotal>()) == count
         else { fatalError("screenCheck: incomplete history") }
     }
@@ -644,12 +641,12 @@ enum DemoScreen: String {
             let coins = try card.holdings().coinIDs
             guard fund || !coins.isEmpty || card.name == "Tiết kiệm" || card.role == .cash else { continue }
             if fund || !coins.isEmpty {
-                context.insert(StoredAssetFlow(key: StoredAssetFlow.openingKey(key), assetKey: key, date: day(89),
-                                               amount: fund ? 32_000_000 : coins.count == 1 ? 17_000_000 : 25_500_000,
-                                               isOpening: true, isPurchase: !coins.isEmpty))
+                context.insert(StoredCapital(key: StoredCapital.openingKey(key), assetKey: key, date: day(89),
+                                               amount: fund ? 32_000_000 : coins.count == 1 ? 17_000_000 : 25_500_000))
             }
-            if fund { context.insert(StoredAssetFlow(assetKey: key, date: day(41), amount: 5_000_000)) }
-            let holdings = try card.holdings()
+            if !coins.isEmpty {
+                context.insert(StoredAssetChange(assetKey: key, date: day(89), amount: nil, holdingsData: card.holdingsData))
+            }
             for age in 1..<90 {
                 let wave = sin(Double(age) / 6) + 0.35 * sin(Double(age) / 2)
                 let value: Int64
@@ -657,22 +654,19 @@ enum DemoScreen: String {
                     let growth = Int64(age) * 33_000 - Int64(wave * 610_000)
                     value = card.amount - growth - (age > 41 ? 5_000_000 : 0)
                 } else if !coins.isEmpty {
-                    var quotes = [String: CoinPrice]()
                     for id in coins {
                         let base: Int64 = id == "bitcoin" ? 1_250_000_000 : 50_000_000
                         let price = Decimal(base) * Decimal(1000 - age * 2 + Int(wave * 60)) / 1000
                         context.insert(StoredCoinDay(id: id, quote: CoinDay(day: day(age), vnd: price)))
-                        quotes[id] = CoinPrice(vnd: price, date: day(age))
                     }
-                    guard let amount = Prices.value(of: holdings, gold: [:], coins: quotes, now: day(age)).amount
-                    else { throw AssetError.save }
-                    value = amount
+                    continue
                 } else if card.role == .cash {
                     value = card.amount + Int64(age % 14) * 175_000 + Int64(wave * 280_000)
                 } else {
                     value = card.amount - Int64(age) * 18_000
                 }
-                context.insert(StoredAssetDay(assetKey: key, day: day(age), value: value, readAt: day(age), holdingsData: card.holdingsData))
+                context.insert(StoredAssetChange(assetKey: key, date: day(age), amount: value,
+                                                 moved: fund && age == 41 ? 5_000_000 : 0))
             }
         }
         try AfterSave.saveOnly(context)
@@ -948,7 +942,12 @@ enum DemoScreen: String {
         try EntryStore.save(memo, editing: id, accepting: [], in: context)
         let edited = try EntryStore.record(id, in: context)
         guard edited.card?.persistentModelID == cash.id, edited.cardDelta == -100 else { fatalError("Wallet detached") }
-        try AssetStore.setHoldings([], id: cash.id, in: context)
+        // Without a price there is nothing to freeze, but a typed amount always works.
+        do {
+            try AssetStore.setHoldings([], id: cash.id, in: context)
+            fatalError("Unpriced holdings left an old balance")
+        } catch AssetError.missingPrice {}
+        try AssetStore.setAmount(400, id: cash.id, in: context)
 
         let card = try CreditStore.save(CreditDraft(kind: .card, name: "Thẻ", amount: 0), editing: nil, in: context)
         let purchase = EntryDraft(amount: 100_000, card: .credit(card))

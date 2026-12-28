@@ -141,7 +141,7 @@ enum NoticeStore {
                 StoredCategory.self, EntryPreference.self, StoredCredit.self, DailyTotal.self,
                 StoredBudget.self, StoredCategoryRule.self, StoredIgnoredGap.self,
                 StoredRecurring.self, StoredSummaryPreference.self, StoredSyncBase.self, StoredSyncState.self,
-                StoredAssetFlow.self, StoredAssetDay.self, StoredCoinDay.self])
+                StoredCapital.self, StoredAssetChange.self, StoredCoinDay.self])
     }
 
     static func openStore(at url: URL) throws -> ModelContainer {

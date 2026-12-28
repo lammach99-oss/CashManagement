@@ -235,12 +235,11 @@ public struct Posting<ID: Hashable & Comparable> {
 
     public static func bankBalance<S: Sequence>(_ rows: S) -> BankBalance? where S.Element == Row {
         // Equal timestamps must choose the same reading in a preview and after a fetch.
-        let candidates = rows.filter { $0.reading != nil }.sorted(by: Row.ordered)
-        return Portfolio.bankBalance(candidates.compactMap(\.reading))
+        Portfolio.bankBalance(bankReadings(rows.filter { $0.reading != nil }))
     }
 
-    public static func bankDays(_ rows: [Row], calendar: Calendar) -> [BankBalance] {
-        Portfolio.bankDays(rows.sorted(by: Row.ordered).compactMap(\.reading), calendar: calendar)
+    public static func bankReadings(_ rows: [Row]) -> [BalanceReading] {
+        rows.sorted(by: Row.ordered).compactMap(\.reading)
     }
 
     public var bank: BankBalance? { Self.bankBalance(rows.values) }

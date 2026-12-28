@@ -9,7 +9,7 @@ extension AssetSnapshot {
 }
 
 enum AssetError: LocalizedError {
-    case missingPrice, linkedGold, olderPicture, partialExpense, moMoCard, moMoBank
+    case missingSalePrices, missingPrice, linkedGold, olderPicture, partialExpense, moMoCard, moMoBank
     case emptyName, duplicateName, invalidAmount, invalidHoldings, automatic, missing, save
 
     var errorDescription: String? {
@@ -18,6 +18,7 @@ enum AssetError: LocalizedError {
         case .moMoBank: return "Hãy chọn thẻ khác để lưu số dư MoMo."
         case .olderPicture: return "Số dư trên thẻ mới hơn ảnh này. Hãy chụp ảnh mới."
         case .partialExpense: return "Có khoản chi sau lúc chụp chưa được trừ đủ vào thẻ. Hãy chụp ảnh mới."
+        case .missingSalePrices: return "Chưa đủ giá để tính vốn bán. Hãy cập nhật giá."
         case .missingPrice: return "Chưa có giá coin. Hãy nhập tiền nhận về hoặc thử lại sau."
         case .linkedGold: return "Thẻ này đang dùng sổ vàng. Hãy chỉnh giao dịch trong sổ vàng."
         case .emptyName: return "Hãy nhập tên thẻ."
@@ -106,10 +107,14 @@ enum AssetStore {
     }
 
     static func bankBalance(in context: ModelContext) throws -> BankBalance? {
+        try Money.bankBalance(bankRows(in: context))
+    }
+
+    static func bankRows(in context: ModelContext) throws -> [Money.Row] {
         let descriptor = FetchDescriptor<StoredNotice>(predicate: #Predicate {
             $0.processed && $0.reviewReason == nil && $0.balance != nil
         })
-        return Money.bankBalance(try context.fetch(descriptor).compactMap(\.postingRow))
+        return try context.fetch(descriptor).compactMap(\.postingRow)
     }
 
     static func monthSummary(now: Date, calendar: Calendar, in context: ModelContext) throws -> PeriodTotals {
@@ -185,18 +190,10 @@ enum AssetStore {
                               assignMoMo: Bool, moneyMoved: Int64?, in context: ModelContext) throws {
         try AfterSave.begin(in: context)
         try AfterSave.attempt(in: context) {
-            let previous = try asset.holdings()
-            if !previous.coinIDs.isEmpty {
-                try AssetPerformanceStore.stageHoldings([], replacing: previous, on: asset, payment: nil, at: date, in: context)
-            }
-            if let moneyMoved {
-                guard !assignMoMo else { throw AssetError.invalidAmount }
-                try AssetPerformanceStore.stage(moneyMoved, for: asset, at: date, newAmount: amount, in: context)
-            }
+            try AssetPerformanceStore.stage(asset, at: date, amount: amount, payment: moneyMoved, in: context)
         }
         if assignMoMo { asset.walletRole = WalletRole.cash.rawValue }
         asset.holdingsData = nil
-        asset.holdingsUpdatedAt = nil
         asset.amount = amount
         asset.updatedAt = date
         try AfterSave.commit(in: context)
@@ -230,10 +227,12 @@ enum AssetStore {
         let remaining = (moneyMoved ?? 0) < 0 ? 0 : value.amount
         if holdings.isEmpty && remaining == nil { throw AssetError.missingPrice }
         try AfterSave.begin(in: context)
-        try AssetPerformanceStore.stageHoldings(holdings, replacing: previous, on: asset,
-                                                payment: moneyMoved, at: now, in: context)
+        try AfterSave.attempt(in: context) {
+            if holdings.isEmpty && (moneyMoved ?? 0) > 0 { throw AssetError.invalidAmount }
+            try AssetPerformanceStore.stage(asset, at: now, amount: holdings.isEmpty ? remaining : nil,
+                                            holdings: holdings, data: data, payment: moneyMoved, in: context)
+        }
         asset.holdingsData = data
-        asset.holdingsUpdatedAt = holdings.isEmpty ? nil : now
         if holdings.isEmpty, let remaining {
             asset.amount = remaining
             asset.updatedAt = now

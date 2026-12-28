@@ -346,7 +346,7 @@ final class DeviceSync {
     }
 
     private func replaceBase(_ records: [SyncRecord], in context: ModelContext) throws {
-        if records.contains(where: { $0.kind == .assetDay || $0.kind == .assetFlow }) {
+        if records.contains(where: { $0.kind == .assetChange || $0.kind == .assetCapital }) {
             try StoredSyncBase.markHistory(in: context)
         }
         var existing = try baseRows(context)
@@ -434,7 +434,7 @@ final class DeviceSync {
                 reset(stored, epoch: cipher.epoch)
                 try replaceBase(changes.compactMap(\.record), in: context)
             } else {
-                if changes.contains(where: { $0.key.kind == .assetDay || $0.key.kind == .assetFlow }) {
+                if changes.contains(where: { $0.key.kind == .assetChange || $0.key.kind == .assetCapital }) {
                     try StoredSyncBase.markHistory(in: context)
                 }
                 let existing = try baseRows(context)

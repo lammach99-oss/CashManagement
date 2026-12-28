@@ -4,25 +4,13 @@ public struct BalanceReading {
     public let account: String?
     public let balance: Int64
     public let date: Date
-    private let amount: Int64?
+    fileprivate let amount: Int64?
 
     public init(account: String?, balance: Int64, date: Date, amount: Int64? = nil) {
         self.amount = amount
         self.account = account
         self.balance = balance
         self.date = date
-    }
-
-    fileprivate func finalBalance(in readings: [Self]) -> Int64 {
-        guard let account, !account.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return balance }
-        let recent = readings.filter { date.timeIntervalSince($0.date) <= MissingNotices.reorderWindow }
-        let ends = recent.indices.filter { i in
-            !recent.indices.contains { j in
-                guard i != j, let amount = recent[j].amount else { return false }
-                return Int128(recent[i].balance) + Int128(amount) == Int128(recent[j].balance)
-            }
-        }
-        return ends.count == 1 ? recent[ends[0]].balance : balance
     }
 }
 
@@ -59,35 +47,70 @@ public enum Portfolio {
         return result
     }
 
-    public static func bankDays(_ readings: [BalanceReading], calendar: Calendar) -> [BankBalance] {
-        let days = Dictionary(grouping: readings) { calendar.startOfDay(for: $0.date) }
-        var latest = [String?: [BalanceReading]]()
-        return days.keys.sorted().compactMap { day in
-            for (account, group) in Dictionary(grouping: days[day] ?? [], by: \.account) {
-                guard let last = group.map(\.date).max() else { continue }
-                // Keep the entire final burst, even across midnight.
-                latest[account] = ((latest[account] ?? []) + group).filter {
-                    last.timeIntervalSince($0.date) <= MissingNotices.reorderWindow
+    // Maintain the possible ends of each account's receipt burst as its window advances.
+    static func bankTimeline(_ readings: [BalanceReading]) -> [BankBalance] {
+        var deltas = [Date: Int128]()
+        let named = readings.filter { $0.account != nil }
+        let first = named.map(\.date).min()
+        var result = [BankBalance]()
+        for row in readings.filter({ $0.account == nil }).sorted(by: { $0.date < $1.date }) {
+            if let first, row.date >= first { break }
+            if result.last?.date != row.date { result.append(BankBalance(amount: row.balance, date: row.date)) }
+        }
+        for (account, group) in Dictionary(grouping: named, by: \.account) {
+            let known = account?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            let rows = group.sorted { $0.date < $1.date }
+            var counts = [Int64: Int](), links = [Int64: Int]()
+            var ends = Set<Int64>()
+            var count = 0
+            func update(_ value: Int64, readings: Int = 0, outgoing: Int = 0) {
+                if ends.remove(value) != nil { count -= counts[value] ?? 0 }
+                counts[value, default: 0] += readings
+                links[value, default: 0] += outgoing
+                if links[value] == 0, let n = counts[value], n > 0 {
+                    ends.insert(value)
+                    count += n
                 }
             }
-            guard let total = bankBalance(latest.values.flatMap { $0 }) else { return nil }
-            return BankBalance(amount: total.amount, date: day)
+            func adjust(_ row: BalanceReading, by delta: Int) {
+                update(row.balance, readings: delta)
+                if let amount = row.amount, amount != 0,
+                   let source = Int64(exactly: Int128(row.balance) - Int128(amount)) {
+                    update(source, outgoing: delta)
+                }
+            }
+            var lower = 0, upper = 0
+            var previous: Int64 = 0
+            while upper < rows.count {
+                let row = rows[upper]
+                while row.date.timeIntervalSince(rows[lower].date) > MissingNotices.reorderWindow {
+                    adjust(rows[lower], by: -1)
+                    lower += 1
+                }
+                repeat {
+                    adjust(rows[upper], by: 1)
+                    upper += 1
+                } while upper < rows.count && rows[upper].date == row.date
+                let balance = known && count == 1 ? ends.first ?? row.balance : row.balance
+                deltas[row.date, default: 0] += Int128(balance) - Int128(previous)
+                previous = balance
+            }
         }
+        var sum: Int128 = 0
+        for (date, delta) in deltas.sorted(by: { $0.key < $1.key }) {
+            sum += delta
+            result.append(BankBalance(amount: Int64(clamping: sum), date: date))
+        }
+        return result
     }
 
     /// Use anonymous readings only if there are no known accounts.
     public static func bankBalance(_ readings: [BalanceReading]) -> BankBalance? {
-        let accounts = Dictionary(grouping: readings, by: \.account)
-        let balances: [BankBalance] = accounts.compactMap { account, group in
-            guard account != nil, let latest = group.max(by: { $0.date < $1.date }) else { return nil }
-            // The latest receipt still covers all postings in the burst.
-            return BankBalance(amount: latest.finalBalance(in: group), date: latest.date)
+        let recent = Dictionary(grouping: readings, by: \.account).values.flatMap { group -> [BalanceReading] in
+            guard let last = group.map(\.date).max() else { return [] }
+            return group.filter { last.timeIntervalSince($0.date) <= MissingNotices.reorderWindow }
         }
-        if let date = balances.map(\.date).max() {
-            return BankBalance(amount: total(balances.map(\.amount)), date: date)
-        }
-        guard let newest = readings.max(by: { $0.date < $1.date }) else { return nil }
-        return BankBalance(amount: newest.balance, date: newest.date)
+        return bankTimeline(recent).last
     }
 
     public static func result(current: Int64, entry: Int64, mode: EntryMode) -> Int64? {

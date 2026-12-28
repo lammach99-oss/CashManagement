@@ -15,11 +15,11 @@ public struct SyncKind: RawRepresentable, Hashable, Sendable {
     public static let gap = Self(rawValue: "gap")
     public static let day = Self(rawValue: "day")
     public static let summary = Self(rawValue: "summary")
-    public static let assetFlow = Self(rawValue: "assetFlow")
-    public static let assetDay = Self(rawValue: "assetDay")
+    public static let assetCapital = Self(rawValue: "assetCapital")
+    public static let assetChange = Self(rawValue: "assetChange")
 
     static let order: [Self] = [.category, .asset, .credit, .rule, .budget, .recurring,
-                                .gold, .notice, .gap, .day, .summary, .assetFlow, .assetDay]
+                                .gold, .notice, .gap, .day, .summary, .assetCapital, .assetChange]
     public var isKnown: Bool { Self.order.contains(self) }
 }
 

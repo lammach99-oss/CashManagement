@@ -14,7 +14,6 @@ final class StoredAsset {
     var amount: Int64 = 0
     var updatedAt: Date?
     var holdingsData: Data?
-    var holdingsUpdatedAt: Date?
     var usesGoldTrades: Bool = false
     var colorIndex: Int
     var sortOrder: Int

@@ -90,6 +90,12 @@ final class StoredCoinPrice {
         return gold
     }
 
+    func coinPrices(in context: ModelContext) throws -> [String: CoinPrice] {
+        var coins = [String: CoinPrice]()
+        for row in try context.fetch(FetchDescriptor<StoredCoinPrice>()) { coins[row.coinID] = row.quote }
+        return coins
+    }
+
     func value(of holdings: [Holding], in context: ModelContext) throws -> HoldingValue {
         var gold = [GoldKind: GoldDay]()
         let hasGold = holdings.contains { holding in
@@ -97,12 +103,7 @@ final class StoredCoinPrice {
             return false
         }
         if hasGold { gold = try latestGold(in: context) }
-        var coins = [String: CoinPrice]()
-        if !holdings.coinIDs.isEmpty {
-            for row in try context.fetch(FetchDescriptor<StoredCoinPrice>()) {
-                coins[row.coinID] = row.quote
-            }
-        }
+        let coins: [String: CoinPrice] = holdings.coinIDs.isEmpty ? [:] : try coinPrices(in: context)
         let result = Prices.value(of: holdings, gold: gold, coins: coins, now: Date())
         return HoldingValue(amount: result.amount, priceDate: result.priceDate,
                             goldKind: result.goldKind, missingCoins: result.missingCoins)

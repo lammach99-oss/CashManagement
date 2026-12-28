@@ -3,47 +3,59 @@ import Foundation
 import SwiftData
 
 @Model
-final class StoredAssetFlow {
+final class StoredCapital {
     @Attribute(.unique) var key: String
     var assetKey: String
     var date: Date
     var amount: Int64
-    var before: Int64?
-    var isOpening: Bool
-    var isPurchase: Bool
 
-    init(key: String = UUID().uuidString, assetKey: String, date: Date, amount: Int64,
-         before: Int64? = nil, isOpening: Bool = false, isPurchase: Bool = false) {
+    init(key: String, assetKey: String, date: Date, amount: Int64) {
         self.key = key
         self.assetKey = assetKey
         self.date = date
         self.amount = amount
-        self.before = before
-        self.isOpening = isOpening
-        self.isPurchase = isPurchase
     }
 
-    // Both devices must address the same purchase even if they entered it offline.
     @MainActor static func openingKey(_ assetKey: String) -> String {
         EntryStore.stableID("asset-opening:" + assetKey)
     }
 }
 
 @Model
-final class StoredAssetDay {
-    #Unique<StoredAssetDay>([\.assetKey, \.day])
+final class StoredAssetChange {
+    @Attribute(.unique) var key: String
     var assetKey: String
-    var day: Date
-    var value: Int64?
-    var readAt: Date?
+    var date: Date
+    var amount: Int64?
     var holdingsData: Data?
+    var moved: Int64
+    var before: Int64?
+    var saleData: Data?
 
-    init(assetKey: String, day: Date, value: Int64?, readAt: Date? = nil, holdingsData: Data? = nil) {
+    init(key: String = UUID().uuidString, assetKey: String, date: Date, amount: Int64?,
+         holdingsData: Data? = nil, moved: Int64 = 0, before: Int64? = nil, saleData: Data? = nil) {
+        self.key = key
         self.assetKey = assetKey
-        self.day = day
-        self.value = value
-        self.readAt = readAt
+        self.date = date
+        self.amount = amount
         self.holdingsData = holdingsData
+        self.moved = moved
+        self.before = before
+        self.saleData = saleData
+    }
+
+    func change() throws -> AssetChange {
+        let state: AssetChange.State
+        if let amount, holdingsData == nil, amount >= 0 {
+            state = .typed(amount)
+        } else if let holdingsData, amount == nil {
+            let holdings = try JSONDecoder().decode([Holding].self, from: holdingsData)
+            guard !holdings.isEmpty else { throw AssetError.invalidHoldings }
+            state = .holdings(holdings)
+        } else { throw AssetError.invalidAmount }
+        let sale = try saleData.map { try JSONDecoder().decode(AssetChange.Sale.self, from: $0) }
+        if let sale, !sale.isValid || moved >= 0 { throw AssetError.invalidAmount }
+        return AssetChange(date: date, state: state, moved: moved, before: before, sale: sale)
     }
 }
 
@@ -83,8 +95,9 @@ struct AssetHistory {
     }
 
     @MainActor var priceError: String? {
-        let error = coinIDs.sorted().compactMap { PriceStore.shared.historyErrors[$0] }.first
-        return error ?? (pricesMissing ? PriceStore.shared.lastError : nil)
+        guard pricesMissing else { return nil }
+        let error = performance.missingCoins.sorted().compactMap { PriceStore.shared.historyErrors[$0] }.first
+        return error ?? (performance.summary.value == nil ? PriceStore.shared.lastError : nil)
     }
 }
 
@@ -99,106 +112,97 @@ enum AssetPerformanceStore {
         return holdings.onlyCoins ? .coins : .typed
     }
 
-    static func record(_ assets: [AssetSnapshot], day: Date, in context: ModelContext) throws {
-        let cards = try context.fetch(FetchDescriptor<StoredAsset>())
-        let byID = Dictionary(uniqueKeysWithValues: cards.map { ($0.persistentModelID, $0) })
-        let query = FetchDescriptor<StoredAssetDay>(predicate: #Predicate { $0.day == day })
-        var rows = [String: StoredAssetDay]()
-        for row in try context.fetch(query) {
-            guard rows.updateValue(row, forKey: row.assetKey) == nil else { throw AssetError.save }
+    static func record(now: Date, in context: ModelContext) throws {
+        for card in try context.fetch(FetchDescriptor<StoredAsset>()) where !card.usesGoldTrades {
+            try record(card, now: now, in: context)
         }
-        let bank = try AssetStore.bankBalance(in: context)
-        for asset in assets where !asset.usesGoldTrades {
-            guard let card = byID[asset.id], let key = card.syncKey else { throw AssetError.save }
-            let value: Int64?
-            let readAt: Date?
-            if card.holdingsData != nil {
-                // A quantity edit must survive a missing price, even if an earlier quantity was priced today.
-                if asset.hasUnpricedHolding && (card.holdingsUpdatedAt == nil || asset.holdings.coinIDs.isEmpty) {
-                    continue
-                }
-                value = asset.hasUnpricedHolding ? nil : asset.amount
-                readAt = card.holdingsUpdatedAt
-            } else if card.isAutomatic, let bank, bank.date >= (card.updatedAt ?? .distantPast) {
-                value = bank.amount
-                readAt = bank.date
-            } else {
-                guard asset.updatedAt != nil else { continue }
-                value = card.amount
-                readAt = card.updatedAt
-            }
-            if let row = rows[key] {
-                if row.value != value { row.value = value }
-                if row.readAt != readAt { row.readAt = readAt }
-                if row.holdingsData != card.holdingsData { row.holdingsData = card.holdingsData }
-            } else {
-                context.insert(StoredAssetDay(assetKey: key, day: day, value: value, readAt: readAt,
-                                              holdingsData: card.holdingsData))
+    }
+
+    private static func record(_ card: StoredAsset, now: Date, in context: ModelContext) throws {
+        guard let key = card.syncKey else { throw AssetError.save }
+        let date = card.holdingsData == nil ? card.updatedAt : now
+        guard let date else { return }
+        var query = FetchDescriptor<StoredAssetChange>(predicate: #Predicate { $0.assetKey == key },
+            sortBy: [SortDescriptor(\.date, order: .reverse), SortDescriptor(\.key, order: .reverse)])
+        query.fetchLimit = 1
+        let latest = try context.fetch(query).first
+        if let data = card.holdingsData {
+            if latest?.holdingsData == data { return }
+            if let latest, try latest.change().state == .holdings(card.holdings()) { return }
+        } else if let latest, latest.date >= date {
+            if latest.date == date && latest.amount == card.amount { return }
+            let existing = FetchDescriptor<StoredAssetChange>(predicate: #Predicate {
+                $0.assetKey == key && $0.date == date
+            })
+            if try context.fetch(existing).contains(where: { $0.amount == card.amount }) { return }
+        }
+        var before: Int64?
+        if let latest, latest.date <= date, !card.isAutomatic {
+            if let amount = latest.amount {
+                before = WalletBalance(typed: amount, updatedAt: latest.date,
+                                       entries: entries(card, through: date)).amount
+            } else if card.holdingsData != nil {
+                before = try PriceStore.shared.value(of: latest.change().state.holdings, in: context).amount
             }
         }
+        context.insert(StoredAssetChange(assetKey: key, date: date, amount: card.holdingsData == nil ? card.amount : nil,
+                                         holdingsData: card.holdingsData, before: before))
     }
 
     static func deleteHistory(of asset: StoredAsset, in context: ModelContext) throws {
         guard let key = asset.syncKey else { throw AssetError.save }
-        let flows = try context.fetch(FetchDescriptor<StoredAssetFlow>(predicate: #Predicate { $0.assetKey == key }))
-        let days = try context.fetch(FetchDescriptor<StoredAssetDay>(predicate: #Predicate { $0.assetKey == key }))
-        for row in flows { context.delete(row) }
-        for row in days { context.delete(row) }
+        if let row = try opening(key, in: context) { context.delete(row) }
+        let query = FetchDescriptor<StoredAssetChange>(predicate: #Predicate { $0.assetKey == key })
+        for row in try context.fetch(query) { context.delete(row) }
     }
 
-    static func stage(_ amount: Int64, for asset: StoredAsset, at date: Date, newAmount: Int64,
-                      in context: ModelContext) throws {
-        guard let key = asset.syncKey, asset.role == nil, !asset.usesGoldTrades, amount != 0,
-              (-Portfolio.maximumAmount...Portfolio.maximumAmount).contains(amount),
-              let before = try value(asset, in: context), newAmount - before == amount else {
-            throw AssetError.invalidAmount
-        }
-        context.insert(StoredAssetFlow(assetKey: key, date: date, amount: amount, before: before))
-    }
-
-    static func stageHoldings(_ holdings: [Holding], replacing previous: [Holding], on asset: StoredAsset,
-                              payment: Int64?, at now: Date, in context: ModelContext) throws {
+    static func stage(_ asset: StoredAsset, at date: Date, amount: Int64?, holdings: [Holding] = [],
+                      data: Data? = nil, payment: Int64?, in context: ModelContext) throws {
         guard let key = asset.syncKey else { throw AssetError.missing }
-        let today = calendar.startOfDay(for: now)
-        let capital = try opening(key, in: context)
-        let past = FetchDescriptor<StoredAssetDay>(predicate: #Predicate { $0.assetKey == key && $0.day < today })
-        let preserve = previous.onlyCoins && (capital?.date ?? today) < today
-        let first = previous.coinIDs.isEmpty && holdings.onlyCoins && capital == nil && (payment ?? 0) > 0
-        let days = (preserve || first) ? try context.fetch(past) : []
-        let priorCoins = try days.contains { row in
-            guard first, let data = row.holdingsData else { return false }
-            return try JSONDecoder().decode([Holding].self, from: data).onlyCoins
+        let previous = try asset.holdings()
+        let before: Int64?
+        if previous.isEmpty {
+            before = try balance(asset, at: date, in: context)
+        } else {
+            before = try PriceStore.shared.value(of: previous, in: context).amount
         }
-        let before = try value(asset, in: context)
-        if previous.onlyCoins && holdings.coinIDs.isEmpty && before == nil && (payment ?? 0) >= 0 {
-            throw AssetError.missingPrice
-        }
+        var sale: AssetChange.Sale?
+        try record(asset, now: Date(timeIntervalSinceReferenceDate: date.timeIntervalSinceReferenceDate.nextDown), in: context)
         if let payment {
-            guard asset.role == nil, payment != 0, (-Portfolio.maximumAmount...Portfolio.maximumAmount).contains(payment),
-                  !holdings.isEmpty || payment < 0 else { throw AssetError.invalidAmount }
-            if first && !priorCoins {
-                context.insert(StoredAssetFlow(key: StoredAssetFlow.openingKey(key), assetKey: key,
-                                               date: now, amount: payment, isOpening: true, isPurchase: true))
-            } else {
-                let execution = holdings.isEmpty ? -payment : before
-                context.insert(StoredAssetFlow(assetKey: key, date: now, amount: payment, before: execution))
+            guard asset.role == nil, payment != 0, (-Portfolio.maximumAmount...Portfolio.maximumAmount).contains(payment)
+            else { throw AssetError.invalidAmount }
+            if let amount, !previous.onlyCoins || payment >= 0 || amount != 0 {
+                guard let before, amount - before == payment else { throw AssetError.invalidAmount }
+            } else if payment < 0 {
+                let prices = try PriceStore.shared.coinPrices(in: context)
+                sale = AssetChange.Sale(from: previous, to: holdings, prices: prices)
+                guard sale != nil else { throw AssetError.missingSalePrices }
+            } else if holdings.onlyCoins, previous.coinIDs.isEmpty, try opening(key, in: context) == nil {
+                let query = FetchDescriptor<StoredAssetChange>(predicate: #Predicate { $0.assetKey == key && $0.holdingsData != nil })
+                let changes = try context.fetch(query).map { try $0.change() }
+                if !AssetChange.hasHeldCoins(changes) {
+                    context.insert(StoredCapital(key: StoredCapital.openingKey(key), assetKey: key, date: date, amount: payment))
+                }
             }
         }
-        if preserve && days.isEmpty, let yesterday = calendar.date(byAdding: .day, value: -1, to: today) {
-            context.insert(StoredAssetDay(assetKey: key, day: yesterday, value: before,
-                                          readAt: asset.holdingsUpdatedAt, holdingsData: asset.holdingsData))
-        }
+        let encoded = try sale.map { try JSONEncoder().encode($0) }
+        context.insert(StoredAssetChange(assetKey: key, date: date, amount: amount, holdingsData: data,
+                                         moved: payment ?? 0, before: before, saleData: encoded))
     }
 
-    private static func value(_ asset: StoredAsset, in context: ModelContext) throws -> Int64? {
-        let holdings = try asset.holdings()
-        if !holdings.isEmpty { return try PriceStore.shared.value(of: holdings, in: context).amount }
+    static func balance(_ asset: StoredAsset, at date: Date, in context: ModelContext) throws -> Int64? {
         let bank = asset.isAutomatic ? try AssetStore.bankBalance(in: context) : nil
-        return asset.wallet(bank: bank).amount
+        let wallet = WalletBalance(typed: asset.amount, updatedAt: asset.updatedAt, bank: bank,
+                                   entries: entries(asset, through: date))
+        return wallet.updatedAt == nil ? nil : wallet.amount
     }
 
-    private static func opening(_ key: String, in context: ModelContext) throws -> StoredAssetFlow? {
-        let query = FetchDescriptor<StoredAssetFlow>(predicate: #Predicate { $0.assetKey == key && $0.isOpening })
+    private static func entries(_ asset: StoredAsset, through date: Date) -> [(Date, Int64)] {
+        postings(asset).filter { $0.date <= date }.map { ($0.date, $0.amount) }
+    }
+
+    private static func opening(_ key: String, in context: ModelContext) throws -> StoredCapital? {
+        let query = FetchDescriptor<StoredCapital>(predicate: #Predicate { $0.assetKey == key })
         let rows = try context.fetch(query)
         guard rows.count <= 1 else { throw AssetError.save }
         return rows.first
@@ -211,12 +215,10 @@ enum AssetPerformanceStore {
         let now = Date()
         let existing = try opening(key, in: context)
         let start: Date
-        let purchase: Bool
         switch try kind(asset) {
         case .balance, .book: throw EntryError.unavailable
         case .typed:
             start = now
-            purchase = false
         case .coins:
             guard let date, calendar.startOfDay(for: date) <= now else { throw EntryError.invalidDate }
             let day = calendar.startOfDay(for: date)
@@ -225,16 +227,14 @@ enum AssetPerformanceStore {
             } else {
                 start = day
             }
-            purchase = existing?.isPurchase ?? (asset.updatedAt == nil)
         }
         try AfterSave.begin(in: context)
         if let existing {
             existing.date = start
             existing.amount = amount
-            existing.isPurchase = purchase
         } else {
-            context.insert(StoredAssetFlow(key: StoredAssetFlow.openingKey(key), assetKey: key,
-                                           date: start, amount: amount, isOpening: true, isPurchase: purchase))
+            context.insert(StoredCapital(key: StoredCapital.openingKey(key), assetKey: key,
+                                         date: start, amount: amount))
         }
         try AfterSave.commit(in: context)
     }
@@ -251,104 +251,42 @@ enum AssetPerformanceStore {
         let asset = try AssetStore.find(id, in: context)
         guard let key = asset.syncKey else { throw AssetError.missing }
         let kind = try Self.kind(asset)
-        let now = Date(), today = calendar.startOfDay(for: now)
+        let now = Date()
         let prices = PriceStore.shared
-        var missing = false
-        var ids = Set<String>()
-        var capital: MoneyFlow?
-        var hasMovements = false
-        let performance: AssetPerformance
-        if kind == .book {
-            var series = [GoldKind: [GoldDay]]()
-            for code in GoldKind.allCases { series[code] = try prices.goldHistory(code, in: context) }
-            performance = try AssetPerformance.gold(trades: GoldTradeStore.trades(in: context), prices: series,
-                                                    range: range, today: now)
-            missing = performance.summary.profit == nil
-        } else {
-            let query = FetchDescriptor<StoredAssetDay>(predicate: #Predicate { $0.assetKey == key && $0.day < today },
-                                                        sortBy: [SortDescriptor(\.day)])
-            let days = try context.fetch(query)
-            var bases = [(Date, Int64, Date?)]()
-            var values = [(day: Date, value: Int64)]()
-            var quantities = [(day: Date, holdings: [Holding])]()
-            let decoder = JSONDecoder()
-            for row in days {
-                if let data = row.holdingsData {
-                    let held = try decoder.decode([Holding].self, from: data)
-                    if kind == .coins && held.onlyCoins {
-                        quantities.append((row.day, held))
-                        continue
-                    }
-                    if let value = row.value { values.append((row.day, value)) }
-                    else { missing = true }
-                } else {
-                    guard let value = row.value else { throw AssetError.save }
-                    bases.append((row.day, value, row.readAt))
-                }
-                if kind == .coins && !quantities.isEmpty { quantities.append((row.day, [])) }
-            }
-            if kind == .coins {
-                quantities.append((today, try asset.holdings()))
-            } else if asset.holdingsData != nil || asset.isAutomatic {
-                if let amount = try value(asset, in: context) { values.append((today, amount)) }
-                else { missing = true }
-            }
-            // The last typed base still prices postings made before a switch to coins today.
-            if !asset.isAutomatic { bases.append((today, asset.amount, asset.updatedAt)) }
-            let replay = AssetPerformance.replay(readings: bases, postings: postings(asset))
-            values += replay.values.filter { $0.day < today || asset.holdingsData == nil }
-            var flows = [MoneyFlow]()
-            if kind != .balance {
-                let request = FetchDescriptor<StoredAssetFlow>(predicate: #Predicate { $0.assetKey == key },
-                                                               sortBy: [SortDescriptor(\.date), SortDescriptor(\.key)])
-                for row in try context.fetch(request) {
-                    let flow = MoneyFlow(date: row.date, amount: row.amount, before: row.before,
-                                         isOpening: row.isOpening, isPurchase: row.isPurchase)
-                    if row.isOpening {
-                        guard capital == nil else { throw AssetError.save }
-                        capital = flow
-                    } else { flows.append(flow) }
-                }
-                let from = min(days.first?.day ?? today, capital?.date ?? today)
-                flows += replay.flows.filter { $0.date >= from }
-                // Earlier movements still explain changes on typed days, before tracking starts.
-                if let capital, capital.isPurchase, !days.contains(where: { $0.day < capital.date && $0.holdingsData == nil }) {
-                    flows.removeAll { $0.date < capital.date }
-                }
-                let start = capital?.date ?? .distantPast
-                hasMovements = flows.contains { $0.date >= start }
-                if let capital { flows.insert(capital, at: 0) }
-            }
-            if kind == .coins {
-                for row in quantities { ids.formUnion(row.holdings.coinIDs) }
-                let first = quantities.first?.day ?? today
-                let start = capital?.isPurchase == true && values.isEmpty
-                    ? calendar.startOfDay(for: capital?.date ?? first) : first
-                var history = [String: [CoinDay]]()
-                var live = [String: CoinPrice]()
-                for coin in ids {
-                    let closes = FetchDescriptor<StoredCoinDay>(predicate: #Predicate {
-                        $0.coinID == coin && $0.day >= start
-                    })
-                    history[coin] = try context.fetch(closes).compactMap(\.quote)
-                    let current = FetchDescriptor<StoredCoinPrice>(predicate: #Predicate { $0.coinID == coin })
-                    live[coin] = try context.fetch(current).first?.quote
-                }
-                let current = quantities.last?.holdings.coinIDs ?? []
-                missing = missing || !current.isSubset(of: live.keys) ||
-                    missingCloses(quantities, history: history, from: start, until: today)
-                performance = .coins(quantities: quantities, prices: history, live: live, flows: flows,
-                                     tracksCapital: false, typed: values, range: range, today: now)
-            } else {
-                if asset.isAutomatic {
-                    values += try bankDays(before: days.first?.day ?? today, in: context)
-                }
-                performance = AssetPerformance(values: values, flows: flows, tracksCapital: false,
-                                               range: range, today: now, calendar: calendar)
-            }
+        let query = FetchDescriptor<StoredAssetChange>(predicate: #Predicate { $0.assetKey == key },
+                                                       sortBy: [SortDescriptor(\.date), SortDescriptor(\.key)])
+        let changes: [AssetChange] = kind == .book ? [] : try context.fetch(query).map { try $0.change() }
+        let items = changes.flatMap { $0.state.holdings }
+        var gold = [GoldKind: [GoldDay]]()
+        if kind == .book || items.contains(where: { if case .gold = $0 { return true }; return false }) {
+            for code in GoldKind.allCases { gold[code] = try prices.goldHistory(code, in: context) }
         }
-        return AssetHistory(kind: kind, performance: performance, capital: capital, hasMovements: hasMovements,
-                            coinIDs: ids, usesPrices: kind == .book || asset.holdingsData != nil, pricesMissing: missing)
+        if kind == .book {
+            let book = try AssetPerformance.gold(trades: GoldTradeStore.trades(in: context), prices: gold,
+                                                 range: range, today: now)
+            return AssetHistory(kind: kind, performance: book, capital: nil, hasMovements: false,
+                                coinIDs: [], usesPrices: true, pricesMissing: book.summary.profit == nil)
+        }
+        var capital: MoneyFlow?
+        if kind != .balance, let row = try opening(key, in: context) {
+            capital = MoneyFlow(date: row.date, amount: row.amount)
+        }
+        let ids = items.coinIDs
+        var history = [String: [CoinDay]]()
+        for coin in ids {
+            let closes = FetchDescriptor<StoredCoinDay>(predicate: #Predicate { $0.coinID == coin })
+            history[coin] = try context.fetch(closes).compactMap(\.quote)
+        }
+        let live: [String: CoinPrice] = ids.isEmpty ? [:] : try prices.coinPrices(in: context)
+        let entries = postings(asset)
+        let bank: [BalanceReading] = asset.isAutomatic ? try Money.bankReadings(AssetStore.bankRows(in: context)) : []
+        let series = AssetPerformance(changes: changes, postings: entries, opening: capital, bank: bank,
+                                      prices: history, live: live, gold: gold, range: range, today: now)
+        let start = capital?.date ?? .distantPast
+        let moved = changes.contains { $0.moved != 0 && $0.date > start } || entries.contains { $0.date > start }
+        let missing = !series.missingCoins.isEmpty || (asset.holdingsData != nil && series.summary.value == nil)
+        return AssetHistory(kind: kind, performance: series, capital: capital, hasMovements: moved,
+                            coinIDs: ids, usesPrices: !items.isEmpty, pricesMissing: missing)
     }
 
     private static func postings(_ asset: StoredAsset) -> [MoneyFlow] {
@@ -359,32 +297,6 @@ enum AssetPerformanceStore {
             let effective = WalletBalance.postingDate(date, coveredAt: asset.isAutomatic ? row.coveredAt : nil)
             return MoneyFlow(date: effective, amount: amount)
         }
-    }
-
-    private static func bankDays(before start: Date, in context: ModelContext) throws -> [(Date, Int64)] {
-        let query = FetchDescriptor<StoredNotice>(predicate: #Predicate {
-            $0.processed && $0.reviewReason == nil && $0.balance != nil && $0.receivedAt < start
-        })
-        let rows = try context.fetch(query).compactMap(\.postingRow)
-        return Money.bankDays(rows, calendar: calendar).map { ($0.date, $0.amount) }
-    }
-
-    private static func missingCloses(_ quantities: [(day: Date, holdings: [Holding])],
-                                      history: [String: [CoinDay]], from start: Date, until today: Date) -> Bool {
-        let dates = history.mapValues { Set($0.map(\.day)) }
-        var end = today
-        // The first recorded quantity also covers the days back to the purchase.
-        for (index, row) in quantities.enumerated().reversed() where end > start {
-            var day = index == 0 ? start : max(start, row.day)
-            let ids = row.holdings.coinIDs
-            while day < end {
-                guard ids.allSatisfy({ dates[$0]?.contains(day) == true }),
-                      let next = calendar.date(byAdding: .day, value: 1, to: day) else { return true }
-                day = next
-            }
-            end = row.day
-        }
-        return false
     }
 }
 

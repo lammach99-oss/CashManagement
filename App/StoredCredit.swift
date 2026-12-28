@@ -91,7 +91,7 @@ final class DailyTotal {
         let day = LedgerFormat.vietnamCalendar.startOfDay(for: now)
         do {
             let assets = try AssetStore.load(in: context)
-            try AssetPerformanceStore.record(assets, day: day, in: context)
+            try AssetPerformanceStore.record(now: now, in: context)
             if !assets.contains(where: \.hasUnpricedHolding) {
                 try update(assets, day: day, in: context)
             }

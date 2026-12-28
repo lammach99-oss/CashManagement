@@ -8,7 +8,7 @@ final class SyncTransferTests: XCTestCase {
 
     func testUploadOrdersByKindThenIDAcrossCalls() throws {
         let order: [SyncKind] = [.category, .asset, .credit, .rule, .budget, .recurring, .gold,
-                                 .notice, .gap, .day, .summary, .assetFlow, .assetDay]
+                                 .notice, .gap, .day, .summary, .assetCapital, .assetChange]
         let expected = order.flatMap { kind in
             [SyncChange.delete(SyncKey(kind: kind, id: "a")), change(kind, "b")]
         }
