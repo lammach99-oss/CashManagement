@@ -51,7 +51,10 @@ struct CreditFormSheet: View {
     @State private var reminderHour = 9
     @State private var reminderMinute = 0
 
+    @State private var amounts = SheetAmounts()
     @State private var note = ""
+    @State private var initialNote = ""
+    @State private var needsReload = false
     @State private var errorMessage: String?
     @State private var didLoad = false
     @FocusState private var focusedField: FormField?
@@ -191,6 +194,7 @@ struct CreditFormSheet: View {
             .navigationTitle(navigationTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { amounts.button }
                 ToolbarItem(placement: .cancellationAction) {
                     if !isEditing && !startedWithKind && chosenKind != nil {
                         Button("Quay lại") {
@@ -216,6 +220,13 @@ struct CreditFormSheet: View {
                     }
                 }
             }
+            .alert("Dư nợ hoặc kỳ trả đã thay đổi. Hãy mở lại để kiểm tra.", isPresented: $needsReload) {
+                Button("Tải lại") {
+                    didLoad = false
+                    loadInitialState()
+                }
+                Button("Hủy", role: .cancel) {}
+            }
             .sheet(isPresented: $showingCategoryPicker) {
                 CategoryPickerSheet(
                     direction: .outgoing,
@@ -231,6 +242,7 @@ struct CreditFormSheet: View {
             loadInitialState()
         }
         .interactiveDismissDisabled(didLoad && inputs != initialInputs)
+        .environment(amounts)
         .holdsSync()
         .presentationDetents([.large])
     }
@@ -624,7 +636,10 @@ struct CreditFormSheet: View {
             Text("Ghi chú (không bắt buộc)")
                 .font(AppFont.label)
                 .foregroundStyle(LedgerColors.secondaryText)
-            TextField("Thêm ghi chú…", text: $note, prompt: CreditFormat.prompt("Thêm ghi chú…"), axis: .vertical)
+            let displayed = note == initialNote ? amounts.note(note) : note
+            TextField("Thêm ghi chú…", text: displayed == note ? $note : .constant(displayed),
+                      prompt: CreditFormat.prompt("Thêm ghi chú…"), axis: .vertical)
+                .disabled(displayed != note)
                 .font(AppFont.body)
                 .lineLimit(1...4)
                 .focused($focusedField, equals: .note)
@@ -675,7 +690,7 @@ struct CreditFormSheet: View {
         field: FormField,
         alignment: TextAlignment
     ) -> some View {
-        let masked = LedgerFormat.hidesAmounts && focusedField != field
+        let masked = amounts.hidden && focusedField != field
             && originalAmounts[field].map(LedgerFormat.plainAmount) == text.wrappedValue
         let displayed = Binding(get: { masked ? "" : text.wrappedValue }, set: { text.wrappedValue = $0 })
         let hint = masked ? LedgerFormat.maskedAmount : placeholder
@@ -818,6 +833,10 @@ struct CreditFormSheet: View {
         if let editingID {
             do {
                 let draft = try CreditStore.draft(for: editingID, in: context)
+                billDue = nil
+                billText = ""
+                originalAmounts[.bill] = nil
+                errorMessage = nil
                 chosenKind = draft.kind
                 startedWithKind = true
                 name = draft.name
@@ -837,15 +856,9 @@ struct CreditFormSheet: View {
                         billUpdatedAt = stored.updatedAt
                     }
                 }
-                if let amount = draft.amount {
-                    amountText = LedgerFormat.plainAmount(amount)
-                }
-                if let limit = draft.limit {
-                    limitText = LedgerFormat.plainAmount(limit)
-                }
-                if let installment = draft.installment {
-                    installmentText = LedgerFormat.plainAmount(installment)
-                }
+                amountText = draft.amount.map(LedgerFormat.plainAmount) ?? ""
+                limitText = draft.limit.map(LedgerFormat.plainAmount) ?? ""
+                installmentText = draft.installment.map(LedgerFormat.plainAmount) ?? ""
                 switch draft.schedule {
                 case .none:
                     scheduleMode = .none
@@ -863,6 +876,7 @@ struct CreditFormSheet: View {
                 daysBefore = draft.daysBefore
                 reminderHour = draft.hour
                 reminderMinute = draft.minute
+                initialNote = draft.note
                 note = draft.note
             } catch {
                 errorMessage = error.localizedDescription
@@ -910,17 +924,26 @@ struct CreditFormSheet: View {
                 return
             }
             var correctedDue: Date?
-            if showsBill, let editingID, let due = billDue, let bill = CreditFormat.parseAmount(billText),
-               bill != originalAmounts[.bill] || amount != originalAmounts[.amount] {
+            if let editingID {
                 let stored = try CreditStore.find(editingID, in: context)
-                guard stored.updatedAt == billUpdatedAt, stored.status(now: Date()).owed == originalAmounts[.amount],
-                      Credit.isCurrentDue(due, schedule: draft.schedule, now: Date(), calendar: LedgerFormat.calendar) else {
-                    errorMessage = "Dư nợ hoặc kỳ trả đã thay đổi. Hãy mở lại để kiểm tra."
+                let now = Date()
+                let bill = showsBill ? CreditFormat.parseAmount(billText) : nil
+                let billChanged = showsBill && bill != originalAmounts[.bill]
+                let status = stored.status(now: now)
+                if status.conflictsWithCorrection(from: draft.originalAmount, to: amount, billChanged: billChanged) {
+                    needsReload = true
                     return
                 }
-                if bill != originalAmounts[.bill] {
-                    draft.billed = bill
-                    correctedDue = due
+                if showsBill, let due = billDue, billChanged || amount != draft.originalAmount {
+                    guard stored.updatedAt == billUpdatedAt,
+                          Credit.isCurrentDue(due, schedule: draft.schedule, now: now, calendar: LedgerFormat.calendar) else {
+                        needsReload = true
+                        return
+                    }
+                    if billChanged {
+                        draft.billed = bill
+                        correctedDue = due
+                    }
                 }
             }
             try CreditStore.save(draft, editing: editingID, screenDue: correctedDue, accepting: accepting, in: context)

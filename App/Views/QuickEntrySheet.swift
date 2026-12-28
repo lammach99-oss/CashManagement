@@ -27,7 +27,7 @@ struct QuickEntrySheet: View {
     @State private var keptCardName: String? = nil
     @State private var maxDate = Date()
     @State private var isHistoryOnly = false
-    @State private var receiptCovered = false
+    @State private var coveredWalletID: PersistentIdentifier?
     @State private var adjustedReceiptDate = false
     @State private var showRawNotice = false
     @State private var showingAddCategoryAlert = false
@@ -423,8 +423,12 @@ struct QuickEntrySheet: View {
                 Text("Giờ trên biên lai ở tương lai nên đã dùng giờ hiện tại.")
                     .font(AppFont.label)
             }
-            if receiptCovered && currentDraft.card == .none {
-                Text("Số dư thẻ đã mới hơn biên lai này nên không trừ thêm.")
+            if let coveredWalletID, currentDraft.card == .none || currentDraft.card == .asset(coveredWalletID) {
+                Text(currentDraft.card == .none
+                     ? "Số dư thẻ đã mới hơn biên lai này nên không trừ thêm."
+                     : (currentDraft.direction == .outgoing
+                        ? "Thẻ này sẽ bị trừ tiền lần nữa."
+                        : "Thẻ này sẽ được cộng tiền lần nữa."))
                     .font(AppFont.label)
                     .foregroundStyle(LedgerColors.secondaryText)
             }
@@ -434,7 +438,8 @@ struct QuickEntrySheet: View {
                 .foregroundStyle(LedgerColors.secondaryText)
                 .padding(.bottom, 8)
             if entryKind == .outgoing, let destination,
-               let source = cards.first(where: { $0.role == BankSource.momo.profile.wallet }) {
+               let source = cards.first(where: { $0.role == BankSource.momo.profile.wallet }),
+               source.id != coveredWalletID {
                 Button("Chuyển từ \(source.name) sang \(destination.name)") {
                     switchKind(to: .move)
                     draft?.card = .asset(source.id)
@@ -460,7 +465,13 @@ struct QuickEntrySheet: View {
     private var dateBinding: Binding<Date> {
         Binding(
             get: { draft?.date ?? maxDate },
-            set: { draft?.date = $0 }
+            set: { date in
+                draft?.date = date
+                if receiptMarker != nil {
+                    do { try refreshReceiptCoverage(at: date, among: cards) }
+                    catch { errorMessage = error.localizedDescription }
+                }
+            }
         )
     }
 
@@ -602,6 +613,18 @@ struct QuickEntrySheet: View {
         return card.name
     }
 
+    // A wallet selected before the balance covered the receipt needs a fresh choice.
+    @discardableResult
+    private func refreshReceiptCoverage(at date: Date, among choices: [AssetSnapshot]) throws -> Bool {
+        let receipt = try EntryStore.receiptCard(at: date, in: context)
+        let covered = receipt.covered ? choices.first { $0.role == .cash }?.id : nil
+        let changed = covered != coveredWalletID
+        coveredWalletID = covered
+        guard changed, let covered, draft?.card == .asset(covered) else { return false }
+        draft?.card = .none
+        return true
+    }
+
     @MainActor
     private func reloadChoices() {
         maxDate = Date()
@@ -610,6 +633,7 @@ struct QuickEntrySheet: View {
             categories = try EntryStore.categories(draft.direction, in: context)
             cards = try EntryStore.cards(in: context)
             creditCards = try EntryStore.creditCards(in: context)
+            if receiptMarker != nil { try refreshReceiptCoverage(at: draft.date, among: cards) }
             switch draft.card {
             case .asset(let id):
                 if !cards.contains(where: { $0.id == id }) {
@@ -656,8 +680,8 @@ struct QuickEntrySheet: View {
             case .new:
                 if case .payment(let amount, let date, let reference, let receiver, _)? = target.capture?.reading {
                     adjustedReceiptDate = date > maxDate
-                    let receipt = try EntryStore.receiptCard(at: date, in: context)
-                    receiptCovered = receipt.covered
+                    let receipt = try EntryStore.receiptCard(at: min(date, maxDate), in: context)
+                    coveredWalletID = receipt.covered ? availableCards.first { $0.role == .cash }?.id : nil
                     loadedDraft = EntryDraft(amount: amount, content: receiver, date: date, card: receipt.card,
                                              syncID: EntryStore.stableID("receipt\n" + reference))
                 } else {
@@ -766,6 +790,8 @@ struct QuickEntrySheet: View {
             current.direction = .outgoing
             if case .asset(let id) = current.card, cards.contains(where: { $0.id == id }) {
                 // Keep valid source asset card.
+            } else if coveredWalletID != nil {
+                current.card = .none
             } else {
                 current.card = cards.first.map { .asset($0.id) } ?? .none
             }
@@ -859,6 +885,11 @@ struct QuickEntrySheet: View {
     private func commitSave(accepting: [EntryWarning]) {
         guard let draft else { return }
         do {
+            if receiptMarker != nil, try refreshReceiptCoverage(at: draft.date, among: EntryStore.cards(in: context)) {
+                isSaving = false
+                errorMessage = "Số dư thẻ đã tính biên lai này. Hãy kiểm tra lại thẻ trước khi lưu."
+                return
+            }
             let savedID = try EntryStore.save(draft, editing: editingID, accepting: accepting,
                                               receiptMarker: receiptMarker, in: context)
             if editingID == nil, let amount = draft.amount {
@@ -918,6 +949,7 @@ struct QuickEntrySheet: View {
 }
 
 struct ExpressionAmountHeader: View {
+    @Environment(SheetAmounts.self) private var amounts: SheetAmounts?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -989,13 +1021,16 @@ struct ExpressionAmountHeader: View {
 
     var body: some View {
         if let onTap {
-            Button(action: onTap) {
+            Button {
+                if masksAmount { amounts?.reveal() }
+                onTap()
+            } label: {
                 amountStack
             }
             .buttonStyle(.plain)
             .accessibilityLabel(accessibilityLabel)
             .accessibilityValue(accessibilityValueText)
-            .accessibilityHint("Chạm để hiện bàn phím số")
+            .accessibilityHint(masksAmount ? "Chạm để hiện số tiền" : "Chạm để hiện bàn phím số")
         } else {
             amountStack
                 .accessibilityElement(children: .ignore)

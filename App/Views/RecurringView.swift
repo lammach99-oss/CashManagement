@@ -11,6 +11,7 @@ struct RecurringView: View {
     @State private var formTarget: RecurringFormTarget?
     @State private var pendingDeletion: RecurringSnapshot?
     @State private var errorMessage: String?
+    @State private var recordingOccurrence: RecurringOccurrence?
 
     private var hasError: Binding<Bool> {
         Binding(
@@ -43,6 +44,9 @@ struct RecurringView: View {
                 }
                 .accessibilityLabel("Thêm khoản lặp lại")
             }
+        }
+        .sheet(item: $recordingOccurrence) { occurrence in
+            RecordOccurrenceSheet(occurrence: occurrence)
         }
         .sheet(item: $formTarget) { target in
             RecurringFormSheet(editing: target.editing)
@@ -83,7 +87,7 @@ struct RecurringView: View {
 
     private var listView: some View {
         List {
-            WaitingSection()
+            WaitingSection { recordingOccurrence = $0 }
 
             Section {
                 ForEach(snapshots) { snapshot in

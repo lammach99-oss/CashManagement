@@ -5,14 +5,17 @@ import SwiftUI
 struct WaitingSection: View {
     @Environment(\.modelContext) private var context
 
-    @State private var recordingOccurrence: RecurringOccurrence?
+    let onOpen: (RecurringOccurrence) -> Void
+
     @State private var pendingRecordOccurrence: RecurringOccurrence?
     @State private var pendingWarnings: [EntryWarning] = []
     @State private var showingWarningsConfirm = false
     @State private var errorMessage: String?
     @State private var saveFeedbackCount = 0
 
-    init() {}
+    init(onOpen: @escaping (RecurringOccurrence) -> Void) {
+        self.onOpen = onOpen
+    }
 
     private var hasError: Binding<Bool> {
         Binding(
@@ -28,7 +31,6 @@ struct WaitingSection: View {
         let shouldShow = !waiting.items.isEmpty
             || waiting.error != nil
             || errorMessage != nil
-            || recordingOccurrence != nil
             || showingWarningsConfirm
 
         if shouldShow {
@@ -81,9 +83,6 @@ struct WaitingSection: View {
             .foregroundStyle(.primary)
             .textCase(nil)
             .holdsSync(while: showingWarningsConfirm)
-            .sheet(item: $recordingOccurrence) { occurrence in
-                RecordOccurrenceSheet(occurrence: occurrence)
-            }
             .alert("Lỗi dữ liệu", isPresented: hasError) {
                 Button("Đóng", role: .cancel) {}
             } message: {
@@ -117,7 +116,7 @@ struct WaitingSection: View {
     @MainActor
     private func handleRecordTapped(_ occurrence: RecurringOccurrence) {
         if occurrence.needsSheet {
-            recordingOccurrence = occurrence
+            onOpen(occurrence)
             return
         }
         commitRecord(occurrence, accepting: [])

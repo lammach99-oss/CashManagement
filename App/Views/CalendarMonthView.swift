@@ -95,6 +95,15 @@ struct CalendarMonthView: View {
         .padding(.vertical, 5)
         .padding(.horizontal, 2)
         .frame(maxWidth: .infinity, minHeight: 44)
+        .overlay(alignment: .bottom) {
+            if cell.hasGap && amount != nil {
+                Circle()
+                    .fill(isSelected ? LedgerColors.onAccent : LedgerColors.attention)
+                    .frame(width: 4, height: 4)
+                    .padding(.bottom, 1)
+                    .accessibilityHidden(true)
+            }
+        }
         .background {
             if isSelected {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
