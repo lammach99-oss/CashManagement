@@ -89,22 +89,28 @@ final class DailyTotal {
         let day = LedgerFormat.vietnamCalendar.startOfDay(for: now)
         do {
             let assets = try AssetStore.load(in: context)
-            guard !assets.contains(where: \.hasUnpricedHolding) else { return }
-            let totals = try CreditStore.totals(assets: assets, in: context)
-            let query = FetchDescriptor<DailyTotal>(predicate: #Predicate { $0.day == day })
-            if let row = try context.fetch(query).first {
-                guard row.assets != totals.assets || row.debts != totals.debts || row.lent != totals.lent ||
-                        row.overpaid != totals.overpaid else { return }
-                row.assets = totals.assets
-                row.debts = totals.debts
-                row.lent = totals.lent
-                row.overpaid = totals.overpaid
-            } else {
-                context.insert(DailyTotal(day: day, totals: totals))
+            try AssetPerformanceStore.record(assets, day: day, in: context)
+            if !assets.contains(where: \.hasUnpricedHolding) {
+                try update(assets, day: day, in: context)
             }
-            try AfterSave.saveOnly(context)
+            if context.hasChanges { try AfterSave.saveOnly(context) }
         } catch {
             context.rollback()
+        }
+    }
+
+    @MainActor private static func update(_ assets: [AssetSnapshot], day: Date, in context: ModelContext) throws {
+        let totals = try CreditStore.totals(assets: assets, in: context)
+        let query = FetchDescriptor<DailyTotal>(predicate: #Predicate { $0.day == day })
+        if let row = try context.fetch(query).first {
+            guard row.assets != totals.assets || row.debts != totals.debts || row.lent != totals.lent ||
+                    row.overpaid != totals.overpaid else { return }
+            row.assets = totals.assets
+            row.debts = totals.debts
+            row.lent = totals.lent
+            row.overpaid = totals.overpaid
+        } else {
+            context.insert(DailyTotal(day: day, totals: totals))
         }
     }
 }

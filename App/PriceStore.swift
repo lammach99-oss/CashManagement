@@ -60,6 +60,11 @@ final class StoredCoinPrice {
     private(set) var isRefreshing = false
     private(set) var lastError: String?
 
+    private(set) var historyLoading = Set<String>()
+    private(set) var historyErrors = [String: String]()
+    @ObservationIgnored private var historyTask: Task<Void, Never>?
+    private static let limited = "Nguồn giá đang giới hạn lượt gọi. Hãy thử lại sau vài phút."
+
     private let successKey = "Prices.lastSuccess"
     @ObservationIgnored private var pending = false
     @ObservationIgnored private var pendingCoins = Set<String>()
@@ -140,14 +145,78 @@ final class StoredCoinPrice {
         return held.union(extraCoinIDs).intersection(Coins.all.map(\.id))
     }
 
-    private func fetchPrices(extraCoinIDs: Set<String>, in context: ModelContext) async throws {
-        let ids = try requestedCoinIDs(extraCoinIDs: extraCoinIDs, in: context)
+    private static func client() -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 15
         config.timeoutIntervalForResource = 15
         config.httpShouldSetCookies = false
         config.urlCredentialStorage = nil
-        let client = URLSession(configuration: config)
+        return URLSession(configuration: config)
+    }
+
+    func refreshHistory(_ ids: Set<String>, in context: ModelContext) async {
+        #if DEBUG
+        if DemoScreen.current != nil { return }
+        #endif
+        let requested = ids.intersection(Coins.all.map(\.id))
+        let pending = requested.subtracting(historyLoading).filter { id in
+            let last = UserDefaults.standard.object(forKey: "CoinHistory." + id) as? Date
+            guard let last else { return true }
+            return !Prices.calendar.isDate(last, inSameDayAs: Date())
+        }
+        let previous = historyTask
+        guard !pending.isEmpty else {
+            if !requested.isDisjoint(with: historyLoading) { await previous?.value }
+            return
+        }
+        historyLoading.formUnion(pending)
+        for id in pending { historyErrors[id] = nil }
+        // A second card may open while the first is waiting for a response.
+        let task = Task { @MainActor in
+            await previous?.value
+            let client = Self.client()
+            defer { client.finishTasksAndInvalidate() }
+            for id in pending.sorted() {
+                defer { historyLoading.remove(id) }
+                let response = await PriceFeed.history(id, using: client)
+                guard !BackupStore.shared.restorePending else { continue }
+                let now = Date()
+                guard case .json(let data) = response,
+                      let days = try? CoinHistory.days(data, through: now), !days.isEmpty else {
+                    historyErrors[id] = response == .limited ? Self.limited : "Không tải được lịch sử giá. Hãy thử lại sau."
+                    continue
+                }
+                do {
+                    try saveHistory(days, id: id, in: context)
+                    UserDefaults.standard.set(now, forKey: "CoinHistory." + id)
+                } catch {
+                    historyErrors[id] = "Không lưu được giá trên máy."
+                }
+            }
+            if historyLoading.isEmpty { historyTask = nil }
+        }
+        historyTask = task
+        await task.value
+    }
+
+    private func saveHistory(_ days: [CoinDay], id: String, in context: ModelContext) throws {
+        guard !context.hasChanges, let first = days.first?.day else { throw AssetError.save }
+        let query = FetchDescriptor<StoredCoinDay>(predicate: #Predicate { $0.coinID == id && $0.day >= first })
+        let existing = try context.fetch(query)
+        let stored = Dictionary(uniqueKeysWithValues: existing.map { ($0.day, $0) })
+        for quote in days {
+            if let row = stored[quote.day] {
+                if row.vnd != quote.vnd.description { row.vnd = quote.vnd.description }
+            } else {
+                context.insert(StoredCoinDay(id: id, quote: quote))
+            }
+        }
+        if context.hasChanges { try AfterSave.saveOnly(context) }
+    }
+
+    private func fetchPrices(extraCoinIDs: Set<String>, in context: ModelContext) async throws {
+        let ids = try requestedCoinIDs(extraCoinIDs: extraCoinIDs, in: context)
+        let client = Self.client()
         defer { client.finishTasksAndInvalidate() }
 
         async let sjc = PriceFeed.gold(.sjc, using: client)
@@ -183,7 +252,7 @@ final class StoredCoinPrice {
             throw error
         }
         if [sjcReply, ringReply, coinReply].contains(.limited) {
-            lastError = "Nguồn giá đang giới hạn lượt gọi. Hãy thử lại sau vài phút."
+            lastError = Self.limited
         } else {
             lastError = failed ? "Không tải được đầy đủ giá. Hãy thử lại sau." : nil
         }
@@ -230,6 +299,11 @@ private enum PriceFeed: Equatable {
         let codes = ids.sorted().joined(separator: ",")
         return await get("https://api.coingecko.com/api/v3/simple/price?ids=\(codes)"
                          + "&vs_currencies=vnd&include_last_updated_at=true&precision=full", using: session)
+    }
+
+    static func history(_ id: String, using session: URLSession) async -> PriceFeed {
+        await get("https://api.coingecko.com/api/v3/coins/\(id)/market_chart?vs_currency=vnd&days=365&interval=daily",
+                  using: session)
     }
 
     private static func get(_ address: String, using session: URLSession) async -> PriceFeed {

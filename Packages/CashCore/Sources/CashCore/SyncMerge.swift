@@ -40,6 +40,16 @@ public struct SyncMerge: Sendable {
         var localNotices = false
         var remoteNotices = false
         let keys = Set(old.keys).union(here.keys).union(changed)
+        // The old app can delete a card without knowing its history. Resolve the parent
+        // before considering even unchanged children or a concurrent addition.
+        var assets = Set<String>()
+        for key in keys where key.kind == .asset {
+            let present: Bool
+            if joining { present = sheet[key] != nil }
+            else if old[key] != nil { present = here[key] != nil && sheet[key] != nil }
+            else { present = sheet[key] != nil || (here[key] != nil && !changed.contains(key)) }
+            if present { assets.insert(key.id) }
+        }
         for key in keys where key.kind.isKnown {
             let before = old[key]
             let there = sheet[key]
@@ -60,6 +70,18 @@ public struct SyncMerge: Sendable {
                 }
             }
 
+            if key.kind == .assetFlow || key.kind == .assetDay {
+                if current == nil && there == nil { continue }
+                guard let owner = (current ?? there ?? before)?.fields["assetKey"],
+                      case .string(let id) = owner, !id.isEmpty,
+                      [current, there, before].compactMap({ $0 }).allSatisfy({ $0.fields["assetKey"] == owner })
+                else { throw SyncError.invalidRecord }
+                if !assets.contains(id) {
+                    if current != nil { apply.append(.delete(key)) }
+                    if !joining && there != nil { upload.append(.delete(key)) }
+                    continue
+                }
+            }
             if !relink && current == before && there == before { continue }
             let result: SyncRecord?
             if joining {
@@ -113,7 +135,7 @@ public struct SyncMerge: Sendable {
     private static func resolve(_ key: SyncKey, base: SyncRecord?, local: SyncRecord?,
                                 sheet: SyncRecord?, deleted: Bool) throws -> SyncRecord? {
         guard key.kind.isKnown else { return sheet }
-        if key.kind == .day { return sheet ?? local }
+        if key.kind == .day || key.kind == .assetDay { return sheet ?? local }
         if deleted || (base != nil && local == nil) { return nil }
         guard let local, !sameContent(local, base) else { return sheet }
         guard var merged = sheet else { return local }
@@ -201,6 +223,8 @@ private extension SyncKind {
         .gold: [["entryOrder"], ["isBuy"], ["code"], ["quantity"], ["pricePerChi"], ["date"], ["note"]],
         .gap: [["key"], ["entryID"]],
         .day: [["assets"], ["debts"], ["lent"], ["overpaid"]],
+        .assetFlow: [["assetKey", "date", "amount", "before", "isOpening"]],
+        .assetDay: [["assetKey", "day", "value", "holdingsData"]],
         .summary: [["enabled"]]
     ]
 

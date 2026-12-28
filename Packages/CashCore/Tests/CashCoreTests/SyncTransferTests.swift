@@ -8,7 +8,7 @@ final class SyncTransferTests: XCTestCase {
 
     func testUploadOrdersByKindThenIDAcrossCalls() throws {
         let order: [SyncKind] = [.category, .asset, .credit, .rule, .budget, .recurring, .gold,
-                                 .notice, .gap, .day, .summary]
+                                 .notice, .gap, .day, .summary, .assetFlow, .assetDay]
         let expected = order.flatMap { kind in
             [SyncChange.delete(SyncKey(kind: kind, id: "a")), change(kind, "b")]
         }
@@ -17,7 +17,7 @@ final class SyncTransferTests: XCTestCase {
             measured.append(change)
             return 45_000
         }
-        XCTAssertEqual(batches.map(\.count), [15, 7])
+        XCTAssertEqual(batches.map(\.count), [15, 11])
         XCTAssertEqual(batches.flatMap { $0 }, expected)
         XCTAssertEqual(measured, expected)
     }

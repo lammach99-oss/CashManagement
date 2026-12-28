@@ -277,8 +277,12 @@ enum DemoScreen: String {
         guard ids == ["bitcoin", "ethereum"], try AssetStore.load(in: context).contains(where: \.hasUnpricedHolding)
         else { fatalError("screenCheck: draft prices") }
         let count = try context.fetchCount(FetchDescriptor<DailyTotal>())
-        DailyTotal.record(in: context, now: Date().addingTimeInterval(-172_800))
-        guard try context.fetchCount(FetchDescriptor<DailyTotal>()) == count
+        let past = Date().addingTimeInterval(-172_800)
+        let day = Prices.calendar.startOfDay(for: past)
+        DailyTotal.record(in: context, now: past)
+        let closes = try context.fetch(FetchDescriptor<StoredAssetDay>(predicate: #Predicate { $0.day == day }))
+        guard !closes.isEmpty, !closes.contains(where: { $0.assetKey == asset.syncKey }),
+              try context.fetchCount(FetchDescriptor<DailyTotal>()) == count
         else { fatalError("screenCheck: incomplete history") }
     }
 
@@ -468,17 +472,65 @@ enum DemoScreen: String {
         if self == .goldTrades || self == .goldTradeForm || self == .cardOpenGold {
             try populateAssets(in: context)
             func trade(_ days: Int, _ kind: GoldKind, _ chi: Decimal, _ price: Int64, buy: Bool = true) throws {
-                let date = today.addingTimeInterval(-Double(days) * 86_400)
+                let date = Prices.calendar.startOfDay(for: Date()).addingTimeInterval(-Double(days) * 86_400)
                 let draft = GoldTradeDraft(isBuy: buy, kind: kind, chi: chi, pricePerChi: price,
-                                           date: date, note: days == 60 ? "Vàng đã có" : "")
+                                           date: date, note: days == 89 ? "Vàng đã có" : "")
                 try GoldTradeStore.save(draft, editing: nil, in: context)
             }
-            try trade(60, .sjc, 5, 11_800_000)
+            try trade(89, .sjc, 5, 11_800_000)
             try trade(30, .ring, Decimal(25) / 10, 12_800_000)
             try trade(15, .sjc, 2, 12_500_000)
             try trade(3, .sjc, 2, 12_900_000, buy: false)
         }
+        if [DemoScreen.wallet, .walletHidden, .cardOpen, .cardOpenGold, .coinEntry].contains(self) {
+            try populateHistory(in: context)
+        }
         return container
+    }
+
+    @MainActor
+    private func populateHistory(in context: ModelContext) throws {
+        let today = Prices.calendar.startOfDay(for: Date())
+        func day(_ age: Int) -> Date { today.addingTimeInterval(-Double(age) * 86_400) }
+        let cards = try context.fetch(FetchDescriptor<StoredAsset>())
+        for card in cards where !card.usesGoldTrades {
+            guard let key = card.syncKey else { throw AssetError.missing }
+            let fund = card.name == "Quỹ mở"
+            let coins = try card.holdings().coinIDs
+            guard fund || !coins.isEmpty || card.name == "Tiết kiệm" || card.role == .cash else { continue }
+            if fund || !coins.isEmpty {
+                context.insert(StoredAssetFlow(key: StoredAssetFlow.openingKey(key), assetKey: key, date: day(89),
+                                               amount: fund ? 32_000_000 : coins.count == 1 ? 17_000_000 : 25_500_000,
+                                               isOpening: true))
+            }
+            if fund { context.insert(StoredAssetFlow(assetKey: key, date: day(41), amount: 5_000_000)) }
+            let holdings = try card.holdings()
+            for age in 1..<90 {
+                let wave = sin(Double(age) / 6) + 0.35 * sin(Double(age) / 2)
+                let value: Int64
+                if fund {
+                    let growth = Int64(age) * 33_000 - Int64(wave * 610_000)
+                    value = card.amount - growth - (age > 41 ? 5_000_000 : 0)
+                } else if !coins.isEmpty {
+                    var quotes = [String: CoinPrice]()
+                    for id in coins {
+                        let base: Int64 = id == "bitcoin" ? 1_250_000_000 : 50_000_000
+                        let price = Decimal(base) * Decimal(1000 - age * 2 + Int(wave * 60)) / 1000
+                        context.insert(StoredCoinDay(id: id, quote: CoinDay(day: day(age), vnd: price)))
+                        quotes[id] = CoinPrice(vnd: price, date: day(age))
+                    }
+                    guard let amount = Prices.value(of: holdings, gold: [:], coins: quotes, now: day(age)).amount
+                    else { throw AssetError.save }
+                    value = amount
+                } else if card.role == .cash {
+                    value = card.amount + Int64(age % 14) * 175_000 + Int64(wave * 280_000)
+                } else {
+                    value = card.amount - Int64(age) * 18_000
+                }
+                context.insert(StoredAssetDay(assetKey: key, day: day(age), value: value, holdingsData: card.holdingsData))
+            }
+        }
+        try AfterSave.saveOnly(context)
     }
 
     @MainActor
@@ -510,7 +562,8 @@ enum DemoScreen: String {
             "Tiết kiệm": 150_000_000, "Chứng khoán": 118_500_000, "Vàng": 96_000_000,
             BankSource.momo.profile.walletName: 12_000_000, "Quỹ mở": 40_000_000, "Crypto": 20_000_000
         ]
-        let showHoldings = [DemoScreen.wallet, .walletHidden, .cardOpen, .goldEntry, .coinEntry, .goldHistory, .goldRing].contains(self)
+        let showHoldings = [DemoScreen.wallet, .walletHidden, .cardOpen, .cardOpenGold, .goldEntry,
+                            .coinEntry, .goldHistory, .goldRing].contains(self)
         for asset in try AssetStore.load(in: context) where !asset.isAutomatic {
             guard let amount = amounts[asset.name] else { throw AssetError.missing }
             if showHoldings, asset.name == "Vàng" {

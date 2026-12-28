@@ -4,8 +4,10 @@ public struct MoneyFlow {
     public let date: Date
     public let amount: Int64
     public let before: Int64?
+    public let isOpening: Bool
 
-    public init(date: Date, amount: Int64, before: Int64? = nil) {
+    public init(date: Date, amount: Int64, before: Int64? = nil, isOpening: Bool = false) {
+        self.isOpening = isOpening
         self.date = date
         self.amount = amount
         self.before = before
@@ -45,23 +47,33 @@ public struct AssetPerformance {
             let day = calendar.startOfDay(for: row.day)
             if day <= end { readings[day] = row.value }
         }
-        let moves = flows.filter { $0.amount != 0 }.sorted { $0.date < $1.date }
+        let moves = flows.filter { $0.isOpening || $0.amount != 0 }.sorted { $0.date < $1.date }
         let grouped = Dictionary(grouping: moves) { calendar.startOfDay(for: $0.date) }
         let dates = Set(readings.keys).union(grouped.keys).union([end])
         var history = History()
+        var tracking = tracksCapital
         var capital: Int128 = 0
         var realised: Int128 = 0
         for day in dates.sorted() where day <= end {
+            let movements = grouped[day] ?? []
+            let initial = movements.first(where: { !$0.isOpening })?.before
             var balance = Int128(history.points.last?.value ?? 0)
             var added: Int128 = 0
             var net: Int128 = 0
-            for flow in grouped[day] ?? [] {
+            for flow in movements {
                 let amount = Int128(flow.amount)
+                if flow.isOpening {
+                    capital = amount
+                    realised = 0
+                    tracking = true
+                    continue
+                }
                 let before = flow.before.map { Int128($0) } ?? balance
                 balance = before + amount
                 net += amount
+                if amount > 0 { added += amount }
+                guard tracking else { continue }
                 if amount > 0 {
-                    added += amount
                     capital += amount
                 } else {
                     let out = -amount
@@ -78,12 +90,12 @@ public struct AssetPerformance {
                 }
             }
             let value = readings[day] ?? Int64(clamping: balance)
-            history.append(day, value: value, capital: tracksCapital ? Int64(clamping: capital) : nil,
-                           net: net, added: added)
+            history.append(day, value: value, capital: tracking ? Int64(clamping: capital) : nil,
+                           net: net, added: added, firstBalance: initial)
         }
         let profit = Int128(history.points.last?.value ?? 0) - capital
-        self.init(history, capital: tracksCapital ? capital : nil, profit: tracksCapital ? profit : nil,
-                  realised: tracksCapital ? Int64(clamping: realised) : nil,
+        self.init(history, capital: tracking ? capital : nil, profit: tracking ? profit : nil,
+                  realised: tracking ? Int64(clamping: realised) : nil,
                   range: range, end: end, calendar: calendar)
     }
 
@@ -91,10 +103,11 @@ public struct AssetPerformance {
         var points = [Point]()
         var days = [Day]()
 
-        mutating func append(_ day: Date, value: Int64, capital: Int64?, net: Int128, added: Int128) {
+        mutating func append(_ day: Date, value: Int64, capital: Int64?, net: Int128, added: Int128,
+                             firstBalance: Int64? = nil) {
             // A first reading without a cash movement establishes the opening balance.
             let initial = points.isEmpty && added == 0 && net == 0
-            let opening = points.last?.value ?? (initial ? value : 0)
+            let opening = points.last?.value ?? firstBalance ?? (initial ? value : 0)
             let gain = Int128(value) - Int128(opening) - net
             let base = initial ? 0 : Int128(opening) + added
             let percent = base > 0 ? Double(gain) * 100 / Double(base) : nil
@@ -161,8 +174,8 @@ public struct AssetPerformance {
 
 extension AssetPerformance {
     public static func coins(quantities: [(day: Date, holdings: [Holding])], prices: [String: [CoinDay]],
-                             live: [String: CoinPrice], flows: [MoneyFlow], range: NetWorthSeries.Range,
-                             today: Date, calendar: Calendar = Prices.calendar) -> AssetPerformance {
+                             live: [String: CoinPrice], flows: [MoneyFlow], tracksCapital: Bool = true,
+                             range: NetWorthSeries.Range, today: Date, calendar: Calendar = Prices.calendar) -> AssetPerformance {
         let end = calendar.startOfDay(for: today)
         let flowDays = Set(flows.lazy.filter { $0.amount != 0 }
             .map { calendar.startOfDay(for: $0.date) }.filter { $0 <= end })
@@ -172,7 +185,7 @@ extension AssetPerformance {
             if day <= end { readings[day] = row.holdings }
         }
         let first = readings.keys.min()
-        let start = flowDays.min() ?? first ?? end
+        let start = (tracksCapital ? flowDays.min() : nil) ?? first ?? end
         var quotes = [Date: [String: CoinPrice]]()
         for (id, series) in prices {
             for price in series {
@@ -197,7 +210,7 @@ extension AssetPerformance {
                 values.append((day, prior.value))
             }
         }
-        return AssetPerformance(values: values, flows: flows, tracksCapital: !flowDays.isEmpty,
+        return AssetPerformance(values: values, flows: flows, tracksCapital: tracksCapital && !flowDays.isEmpty,
                                 range: range, today: today, calendar: calendar)
     }
 }

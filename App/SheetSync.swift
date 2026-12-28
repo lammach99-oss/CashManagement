@@ -290,6 +290,8 @@ enum SheetSyncError: LocalizedError {
     static func hasLocalData(in context: ModelContext, forBackup: Bool = false) throws -> Bool {
         if try context.fetchCount(FetchDescriptor<StoredNotice>()) > 0 ||
             context.fetchCount(FetchDescriptor<StoredGoldTrade>()) > 0 ||
+            context.fetchCount(FetchDescriptor<StoredAssetFlow>()) > 0 ||
+            context.fetchCount(FetchDescriptor<StoredAssetDay>()) > 0 ||
             context.fetchCount(FetchDescriptor<StoredCredit>()) > 0 ||
             context.fetchCount(FetchDescriptor<StoredBudget>()) > 0 ||
             context.fetchCount(FetchDescriptor<StoredCategoryRule>()) > 0 ||

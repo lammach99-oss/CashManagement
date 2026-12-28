@@ -17,6 +17,21 @@ final class StoredSyncBase {
     var key: SyncKey { SyncKey(kind: SyncKind(rawValue: kind), id: id) }
 }
 
+extension StoredSyncBase {
+    // Older peers kept these records in the base but never materialised them.
+    // Once imported, an absent opening really does mean the user removed it.
+    static let historyMarker = "local.assetHistory"
+
+    @MainActor static func markHistory(in context: ModelContext) throws {
+        let kind = historyMarker
+        let query = FetchDescriptor<StoredSyncBase>(predicate: #Predicate { $0.kind == kind })
+        if try context.fetchCount(query) == 0 {
+            let marker = SyncRecord(kind: SyncKind(rawValue: kind), id: "1", fields: [:])
+            context.insert(StoredSyncBase(marker, body: try marker.encoded()))
+        }
+    }
+}
+
 @Model
 final class StoredSyncState {
     var epoch: String?
@@ -169,6 +184,7 @@ final class SyncRecords {
             .init("usesGoldTrades", \.usesGoldTrades), .init("colorIndex", \.colorIndex), .init("sortOrder", \.sortOrder)
         ], index: { links.assets[$0] = $1 }, removing: {
             try RecurringStore.deletingCard(.asset($0.persistentModelID), in: context)
+            try AssetPerformanceStore.deleteHistory(of: $0, in: context)
             for row in $0.entries ?? [] { row.card = nil }
             for row in $0.otherEntries ?? [] { row.otherCard = nil }
         })
@@ -253,8 +269,47 @@ final class SyncRecords {
         }, fields: [.init("assets", \.assets), .init("debts", \.debts),
                     .init("lent", \.lent), .init("overpaid", \.overpaid)], include: { $0.day < today })
 
+        try register(StoredAssetFlow.self, .assetFlow, id: { row in
+            guard UUID(uuidString: row.key) != nil, !row.assetKey.isEmpty, row.amount != 0,
+                  (-Portfolio.maximumAmount...Portfolio.maximumAmount).contains(row.amount),
+                  !row.isOpening || (row.amount > 0 && row.key == StoredAssetFlow.openingKey(row.assetKey))
+            else { return nil }
+            return row.key
+        }, other: ["key"], make: { id in
+            StoredAssetFlow(key: id, assetKey: "", date: today, amount: 0)
+        }, fields: [.init("assetKey", \.assetKey), .init("date", \.date), .init("amount", \.amount),
+                    .init("before", \.before), .init("isOpening", \.isOpening)])
+
+        try register(StoredAssetDay.self, .assetDay, id: { row in
+            guard !row.assetKey.isEmpty, row.day < today, row.day == calendar.startOfDay(for: row.day) else { return nil }
+            return row.assetKey + "|" + String(Credit.dayKey(row.day, calendar: calendar))
+        }, other: [], make: { _ in
+            StoredAssetDay(assetKey: "", day: today, value: 0)
+        }, fields: [.init("assetKey", \.assetKey), .init("day", \.day), .init("value", \.value),
+                    .init("holdingsData", \.holdingsData)], include: { $0.day < today })
+
         try register(StoredSummaryPreference.self, .summary, id: { _ in "summary" }, other: [], make: { _ in StoredSummaryPreference() },
                      fields: [.init("enabled", \.enabled)])
+    }
+
+    static func importLegacyHistory(for assets: [StoredAsset], in context: ModelContext) throws {
+        let marker = StoredSyncBase.historyMarker
+        guard try context.fetchCount(FetchDescriptor<StoredSyncBase>(predicate: #Predicate { $0.kind == marker })) == 0
+        else { return }
+        let flow = SyncKind.assetFlow.rawValue, day = SyncKind.assetDay.rawValue
+        let rows = try context.fetch(FetchDescriptor<StoredSyncBase>(predicate: #Predicate {
+            $0.kind == flow || $0.kind == day
+        }))
+        guard !rows.isEmpty else { return }
+        let keys = Set(assets.compactMap(\.syncKey))
+        let records = try SyncRecords(context)
+        for row in rows {
+            let record = try SyncRecord(decoding: row.body)
+            guard record.key == row.key, case .string(let key)? = record.fields["assetKey"],
+                  let write = records.writers[record.kind] else { throw SyncError.invalidRecord }
+            if keys.contains(key) { try write(.upsert(record)) }
+        }
+        try StoredSyncBase.markHistory(in: context)
     }
 
     private static let goldFields: [Field<StoredGoldTrade>] = [
@@ -305,7 +360,7 @@ final class SyncRecords {
                 try Self.fill(row, from: record, fields: fields)
                 guard id(row) == key else { throw SyncError.invalidRecord }
                 index(key, row)
-            } else if let row = rows[key] {
+            } else if let row = rows[key], !row.isDeleted {
                 try removing(row)
                 context.delete(row)
             }
@@ -442,6 +497,7 @@ final class SyncRecords {
         for row in cards.dropFirst() {
             if (row.entries ?? []).isEmpty && (row.otherEntries ?? []).isEmpty {
                 try RecurringStore.deletingCard(.asset(row.persistentModelID), in: context)
+                try AssetPerformanceStore.deleteHistory(of: row, in: context)
                 context.delete(row)
             } else {
                 row.usesGoldTrades = false

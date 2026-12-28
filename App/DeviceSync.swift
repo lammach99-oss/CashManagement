@@ -339,13 +339,16 @@ final class DeviceSync {
 
     private func baseRows(_ context: ModelContext) throws -> [SyncKey: StoredSyncBase] {
         var rows = [SyncKey: StoredSyncBase]()
-        for row in try context.fetch(FetchDescriptor<StoredSyncBase>()) {
+        for row in try context.fetch(FetchDescriptor<StoredSyncBase>()) where row.kind != StoredSyncBase.historyMarker {
             guard rows.updateValue(row, forKey: row.key) == nil else { throw SyncError.duplicate(row.key) }
         }
         return rows
     }
 
     private func replaceBase(_ records: [SyncRecord], in context: ModelContext) throws {
+        if records.contains(where: { $0.kind == .assetDay || $0.kind == .assetFlow }) {
+            try StoredSyncBase.markHistory(in: context)
+        }
         var existing = try baseRows(context)
         for record in records {
             let body = try record.encoded()
@@ -431,6 +434,9 @@ final class DeviceSync {
                 reset(stored, epoch: cipher.epoch)
                 try replaceBase(changes.compactMap(\.record), in: context)
             } else {
+                if changes.contains(where: { $0.key.kind == .assetDay || $0.key.kind == .assetFlow }) {
+                    try StoredSyncBase.markHistory(in: context)
+                }
                 let existing = try baseRows(context)
                 for change in changes {
                     if let record = change.record {

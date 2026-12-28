@@ -140,7 +140,8 @@ enum NoticeStore {
                 StoredGoldDay.self, StoredCoinPrice.self, StoredGoldTrade.self, PendingGoldDeletion.self,
                 StoredCategory.self, EntryPreference.self, StoredCredit.self, DailyTotal.self,
                 StoredBudget.self, StoredCategoryRule.self, StoredIgnoredGap.self,
-                StoredRecurring.self, StoredSummaryPreference.self, StoredSyncBase.self, StoredSyncState.self])
+                StoredRecurring.self, StoredSummaryPreference.self, StoredSyncBase.self, StoredSyncState.self,
+                StoredAssetFlow.self, StoredAssetDay.self, StoredCoinDay.self])
     }
 
     static func openStore(at url: URL) throws -> ModelContainer {
@@ -163,6 +164,7 @@ enum NoticeStore {
                 card.walletRole = !card.isAutomatic && card.name == BankSource.momo.profile.walletName
                     ? BankSource.momo.profile.wallet.rawValue : ""
             }
+            try SyncRecords.importLegacyHistory(for: assets, in: context)
             if try context.fetch(legacy).first != nil {
                 try PostingSession.stage(.rebuild, in: context)
             }

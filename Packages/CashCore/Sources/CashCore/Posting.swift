@@ -109,7 +109,7 @@ public struct Posting<ID: Hashable & Comparable> {
                        transfer: transfer, creditKind: creditKind)
         }
 
-        fileprivate func posting(on id: ID) -> (Date, Int64)? {
+        public func posting(on id: ID) -> (Date, Int64)? {
             guard !isHistoryOnly else { return nil }
             // A confirmed pair keeps the bank's posting date, even across a typed wallet balance.
             if joinID != nil && notice?.source == .momo { return nil }

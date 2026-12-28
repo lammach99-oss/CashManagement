@@ -7,6 +7,53 @@ final class SyncMergeTests: XCTestCase {
         SyncRecord(kind: kind, id: id, fields: fields)
     }
 
+    func testHistoryFollowsAssetDeletionInEitherOrderEvenForConcurrentAdditions() throws {
+        let asset = row(.asset, ["name": .string("Quỹ mẫu")])
+        let flow = row(.assetFlow, ["assetKey": .string("a"), "amount": .integer(40)])
+        let day = row(.assetDay, ["assetKey": .string("a"), "value": .integer(55)])
+        let additions = [flow, day].map(SyncChange.upsert)
+        let deleted = [flow, day].map { SyncChange.delete($0.key) }
+        let remote = try SyncMerge(base: [asset], local: [asset, flow, day], remote: [.delete(asset.key)])
+        XCTAssertEqual(remote.apply, [.delete(asset.key)] + deleted)
+        XCTAssertTrue(remote.upload.isEmpty)
+        let local = try SyncMerge(base: [asset], local: [], remote: additions)
+        XCTAssertTrue(local.apply.isEmpty)
+        XCTAssertEqual(local.upload, [.delete(asset.key)] + deleted)
+        let joined = try SyncMerge.join(local: [], remote: additions + [.delete(asset.key)])
+        XCTAssertTrue(joined.apply.isEmpty)
+        XCTAssertTrue(joined.upload.isEmpty)
+        XCTAssertEqual(try SyncMerge(base: joined.base, local: [], remote: []).upload, deleted)
+    }
+
+    func testFirstUploadedAssetCloseWinsAsOneReading() throws {
+        let asset = row(.asset, [:])
+        let mine = row(.assetDay, ["assetKey": .string("a"), "value": .integer(55), "holdingsData": .null])
+        let peer = row(.assetDay, ["assetKey": .string("a"), "value": .integer(50), "holdingsData": .string("AQ==")])
+        let plan = try SyncMerge(base: [asset], local: [asset, mine], remote: [.upsert(peer)])
+        XCTAssertEqual(plan.apply, [.upsert(peer)])
+        XCTAssertTrue(plan.upload.isEmpty)
+        XCTAssertTrue(try SyncMerge(base: plan.base, local: [asset, peer], remote: []).upload.isEmpty)
+    }
+
+    func testLegacyPeerPreservesBothHistoryKindsAcrossJoinAndEdit() throws {
+        let asset = row(.asset, ["name": .string("Quỹ mẫu")])
+        let kinds: [SyncKind] = [.assetFlow, .assetDay]
+        let unknown = try kinds.map { kind -> SyncRecord in
+            let bytes = try row(kind, ["assetKey": .string("a"), "value": .integer(55)]).encoded()
+            var decoded = try SyncRecord(decoding: bytes)
+            XCTAssertEqual(decoded.kind, kind)
+            // Simulate the old order table, where neither string was registered.
+            decoded = row(SyncKind(rawValue: "future-" + kind.rawValue), decoded.fields)
+            return decoded
+        }
+        let join = try SyncMerge.join(local: [asset], remote: ([asset] + unknown).map(SyncChange.upsert))
+        XCTAssertTrue(join.apply.isEmpty && join.upload.isEmpty)
+        let edit = try SyncMerge(base: join.base, local: [], remote: [])
+        XCTAssertEqual(edit.upload, [.delete(asset.key)])
+        XCTAssertTrue(edit.apply.isEmpty)
+        XCTAssertEqual(Set(edit.base.map(\.key)), Set(([asset] + unknown).map(\.key)))
+    }
+
     func testLimitAndScheduleRoundTripWithLegacyCreditFields() throws {
         let base = row(.credit, ["limit": .integer(100), "dueDay": .integer(15), "statementDay": .integer(5)])
         var schedule = base
