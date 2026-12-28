@@ -75,7 +75,13 @@ enum CoinChange {
 
 struct CoinPayment {
     var text = ""
-    var paid = true
+    var paid = true {
+        didSet { if oldValue != paid { text = "" } }
+    }
+
+    mutating func directionChanged(from old: CoinChange?, to new: CoinChange?) {
+        if old != new { text = "" }
+    }
 
     var isValid: Bool { text.isEmpty || Credit.parseAmount(text) != nil }
 

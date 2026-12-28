@@ -163,12 +163,14 @@ public struct GoldQuote: Hashable {
 }
 
 extension Prices {
+    static let goldFallbackDays = 3
+
     public static func goldQuote(for kind: GoldKind, prices: [GoldKind: GoldDay], now: Date) -> GoldQuote? {
         let other: GoldKind = kind == .sjc ? .ring : .sjc
         guard let own = prices[kind] else { return prices[other].map { GoldQuote(kind: other, price: $0) } }
         let calendar = Self.calendar
         let age = calendar.dateComponents([.day], from: own.day, to: calendar.startOfDay(for: now)).day ?? 0
-        if age >= 3, let newer = prices[other], newer.day > own.day {
+        if age >= goldFallbackDays, let newer = prices[other], newer.day > own.day {
             return GoldQuote(kind: other, price: newer)
         }
         return GoldQuote(kind: kind, price: own)

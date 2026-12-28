@@ -59,6 +59,22 @@ public enum Portfolio {
         return result
     }
 
+    public static func bankDays(_ readings: [BalanceReading], calendar: Calendar) -> [BankBalance] {
+        let days = Dictionary(grouping: readings) { calendar.startOfDay(for: $0.date) }
+        var latest = [String?: [BalanceReading]]()
+        return days.keys.sorted().compactMap { day in
+            for (account, group) in Dictionary(grouping: days[day] ?? [], by: \.account) {
+                guard let last = group.map(\.date).max() else { continue }
+                // Keep the entire final burst, even across midnight.
+                latest[account] = ((latest[account] ?? []) + group).filter {
+                    last.timeIntervalSince($0.date) <= MissingNotices.reorderWindow
+                }
+            }
+            guard let total = bankBalance(latest.values.flatMap { $0 }) else { return nil }
+            return BankBalance(amount: total.amount, date: day)
+        }
+    }
+
     /// Use anonymous readings only if there are no known accounts.
     public static func bankBalance(_ readings: [BalanceReading]) -> BankBalance? {
         let accounts = Dictionary(grouping: readings, by: \.account)

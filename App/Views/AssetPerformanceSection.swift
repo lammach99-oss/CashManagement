@@ -14,7 +14,7 @@ struct AssetPerformanceSection: View {
     @State private var errorMessage: String?
     @State private var editingCapital = false
     @State private var retry = 0
-    @State private var startedAttempt: Int?
+    @State private var handledRetry = 0
 
     struct Anchor: Hashable {
         let id: PersistentIdentifier
@@ -23,6 +23,20 @@ struct AssetPerformanceSection: View {
     private struct Request: Equatable {
         let date: Date
         let range: NetWorthSeries.Range
+    }
+
+    struct HistoryRequest: Equatable {
+        let day: Date
+        let completed: Date
+        let ids: Set<String>
+        let retry: Int
+
+        init(now: Date, ids: Set<String>, retry: Int) {
+            day = Prices.calendar.startOfDay(for: now)
+            completed = CoinHistory.lastCompleted(at: now)
+            self.ids = ids
+            self.retry = retry
+        }
     }
 
     private var missingToday: Bool {
@@ -41,7 +55,7 @@ struct AssetPerformanceSection: View {
                     PerformanceChart(history: history, missingToday: missingToday)
                     let error = errorMessage ?? history.priceError
                     if let message = error ?? (history.pricesMissing ? "Chưa có đủ giá cho các ngày." : nil) {
-                        status(message, canRetry: error != nil && !history.pricesLoading)
+                        status(message, canRetry: !history.pricesLoading)
                     }
                     PerformanceDays(history: history, missingToday: missingToday)
                         .padding(.top, 4)
@@ -58,28 +72,22 @@ struct AssetPerformanceSection: View {
             }
         }
         .onChange(of: Request(date: referenceNow, range: range)) { load() }
-        .task(id: retry) {
-            // A lazy stack can show the same section again without reopening the card.
-            guard startedAttempt != retry else { return }
-            startedAttempt = retry
-            if history == nil {
-                load()
-                #if DEBUG
-                if DemoScreen.variant == .capitalForm { editingCapital = true }
-                #endif
-            } else if retry > 0 {
-                errorMessage = nil
+        .task(id: HistoryRequest(now: referenceNow, ids: asset.holdings.coinIDs, retry: retry)) {
+            // History saves do not publish a ledger revision. Always reread on reappearance.
+            let force = retry != handledRetry
+            handledRetry = retry
+            #if DEBUG
+            if history == nil && DemoScreen.variant == .capitalForm { editingCapital = true }
+            #endif
+            load()
+            if force {
                 await onRefreshPrices()
-            }
-            guard history?.kind == .coins, !Task.isCancelled else { return }
-            do {
-                try await AssetPerformanceStore.refreshPrices(asset.id, in: context)
                 guard !Task.isCancelled else { return }
                 load()
-            } catch {
-                guard !Task.isCancelled, !(error is CancellationError) else { return }
-                errorMessage = error.localizedDescription
             }
+            guard history?.kind == .coins, let ids = history?.coinIDs, !Task.isCancelled else { return }
+            await PriceStore.shared.refreshHistory(ids, force: force, in: context)
+            if !Task.isCancelled { load() }
         }
     }
 
@@ -153,13 +161,18 @@ struct AssetPerformanceSection: View {
     }
 }
 
-private enum PerformanceFormat {
+enum PerformanceFormat {
     static func color(_ value: Int64?) -> Color {
         guard !LedgerFormat.hidesAmounts, let value, value != 0 else { return LedgerColors.secondaryText }
         return value < 0 ? LedgerColors.moneyOut : LedgerColors.moneyIn
     }
 
     static func percent(_ value: Double) -> String {
+        percent(value, hidden: LedgerFormat.hidesAmounts)
+    }
+
+    static func percent(_ value: Double, hidden: Bool) -> String {
+        guard !hidden else { return LedgerFormat.maskedAmount }
         let sign = value > 0 ? "+" : value < 0 ? "−" : ""
         return sign + abs(value).formatted(.number.locale(LedgerFormat.locale).precision(.fractionLength(1))) + "%"
     }

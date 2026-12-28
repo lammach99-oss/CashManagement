@@ -135,7 +135,13 @@ public struct SyncMerge: Sendable {
     private static func resolve(_ key: SyncKey, base: SyncRecord?, local: SyncRecord?,
                                 sheet: SyncRecord?, deleted: Bool) throws -> SyncRecord? {
         guard key.kind.isKnown else { return sheet }
-        if key.kind == .day || key.kind == .assetDay { return sheet ?? local }
+        if key.kind == .day { return sheet ?? local }
+        if key.kind == .assetDay {
+            guard let local, let sheet else { return sheet ?? local }
+            let left = local.fields["readAt"]?.dateValue ?? .distantPast
+            let right = sheet.fields["readAt"]?.dateValue ?? .distantPast
+            return left > right ? local : sheet
+        }
         if deleted || (base != nil && local == nil) { return nil }
         guard let local, !sameContent(local, base) else { return sheet }
         guard var merged = sheet else { return local }
@@ -204,7 +210,7 @@ private extension SyncKind {
 
     static let schema: [Self: [[String]]] = [
         .category: [["name"], ["direction"]],
-        .asset: [["amount", "updatedAt", "holdingsData", "usesGoldTrades"], ["name"],
+        .asset: [["amount", "updatedAt", "holdingsData", "holdingsUpdatedAt", "usesGoldTrades"], ["name"],
                  ["colorIndex", "sortOrder"], ["isAutomatic"], ["walletRole"]],
         .credit: [["typed", "typedAt", "billed"],
                   ["dueDateKey", "dueDay", "statementDay", "settledStatement", "installment", "planData"], ["limit"],
@@ -223,8 +229,8 @@ private extension SyncKind {
         .gold: [["entryOrder"], ["isBuy"], ["code"], ["quantity"], ["pricePerChi"], ["date"], ["note"]],
         .gap: [["key"], ["entryID"]],
         .day: [["assets"], ["debts"], ["lent"], ["overpaid"]],
-        .assetFlow: [["assetKey", "date", "amount", "before", "isOpening"]],
-        .assetDay: [["assetKey", "day", "value", "holdingsData"]],
+        .assetFlow: [["assetKey", "date", "amount", "before", "isOpening", "isPurchase"]],
+        .assetDay: [["assetKey", "day", "value", "holdingsData", "readAt"]],
         .summary: [["enabled"]]
     ]
 

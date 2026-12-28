@@ -36,7 +36,6 @@ struct AmountEntrySheet: View {
     @State private var asset: AssetSnapshot
     @State private var inputMode: SheetInputMode
     @State private var mode: EntryMode = .set
-    @State private var hasCapital: Bool?
     @State private var moved = false
     @State private var payment = CoinPayment()
     @State private var entry: AmountEntry
@@ -148,29 +147,30 @@ struct AmountEntrySheet: View {
         return result - current
     }
 
+    static func needsReveal(mode: EntryMode, hidden: Bool) -> Bool {
+        hidden && mode == .set
+    }
+
+    private var asksAboutMovement: Bool {
+        asset.role == nil && !asset.usesGoldTrades && asset.updatedAt != nil && !asset.hasUnpricedHolding
+    }
+
+    private var needsReveal: Bool {
+        Self.needsReveal(mode: mode, hidden: amounts.hidden)
+    }
+
     private var amountChange: Int64? {
-        guard hasCapital == true, !asset.hasUnpricedHolding else { return nil }
+        guard asksAboutMovement, !needsReveal else { return nil }
         return Self.difference(from: currentAmount, to: computedResult)
     }
 
     private func coinChange(_ state: QuantityState) -> CoinChange? {
-        guard hasCapital == true, quantityCategory == .crypto, state.canSave else { return nil }
+        guard quantityCategory == .crypto, state.canSave else { return nil }
         return CoinChange(from: asset.holdings, to: state.holdings)
     }
 
-    private func checkCapital() throws -> Bool {
-        guard asset.role == nil, !asset.usesGoldTrades else { return false }
-        let stored = try AssetStore.find(asset.id, in: context)
-        guard stored.role == nil, !stored.usesGoldTrades else { return false }
-        guard let key = stored.syncKey else { throw AssetError.missing }
-        let query = FetchDescriptor<StoredAssetFlow>(predicate: #Predicate { $0.assetKey == key && $0.isOpening })
-        let count = try context.fetchCount(query)
-        guard count <= 1 else { throw AssetError.save }
-        return count == 1
-    }
-
     private var amountValidationError: String? {
-        if hasCapital == true && asset.hasUnpricedHolding {
+        if asset.hasUnpricedHolding {
             return "Chưa có giá để tính phần chênh lệch."
         }
         guard let typed = entry.value, computedResult == nil else { return nil }
@@ -194,7 +194,7 @@ struct AmountEntrySheet: View {
         let hidesPrefill = amounts.hidden && initial.entry.value != nil && initial.entry == entry
         let change = coinChange(quantityState)
         let canSaveNow = inputMode == .amount
-            ? (computedResult != nil && amountValidationError == nil)
+            ? (!needsReveal && computedResult != nil && amountValidationError == nil)
             : quantityState.canSave && (change == nil || payment.isValid)
 
         NavigationStack {
@@ -238,7 +238,9 @@ struct AmountEntrySheet: View {
                                 moved = newMode != .set
                             }
 
-                            if let amountChange {
+                            if needsReveal {
+                                amounts.button.frame(minHeight: 44)
+                            } else if let amountChange {
                                 differenceRow(amountChange)
                             }
 
@@ -297,7 +299,7 @@ struct AmountEntrySheet: View {
                             .disabled(hidesPrefill)
                         }
 
-                        saveButton(canSave: hasCapital != nil && canSaveNow && !hidesPrefill,
+                        saveButton(canSave: canSaveNow && !hidesPrefill,
                                    quantityState: quantityState)
                     }
                     .frame(maxWidth: ReadableColumn.maxWidth)
@@ -314,7 +316,9 @@ struct AmountEntrySheet: View {
                     .environment(\.bottomBarRoom, 0)
             }
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { amounts.button }
+                if inputMode != .amount || !needsReveal {
+                    ToolbarItem(placement: .topBarTrailing) { amounts.button }
+                }
                 ToolbarItem(placement: .cancellationAction) {
                     Button(asset.usesGoldTrades ? "Xong" : "Hủy") {
                         dismiss()
@@ -402,14 +406,9 @@ struct AmountEntrySheet: View {
                 }
             }
         }
-        .onLedgerRefresh {
-            referenceNow = Date()
-            do {
-                hasCapital = try checkCapital()
-            } catch {
-                hasCapital = nil
-                presentError(error.localizedDescription)
-            }
+        .onLedgerRefresh { referenceNow = Date() }
+        .onChange(of: change) { old, new in
+            payment.directionChanged(from: old, to: new)
         }
         .task {
             if !asset.isAutomatic { await priceStore.refresh(force: false) }
@@ -582,7 +581,7 @@ struct AmountEntrySheet: View {
 
     @MainActor
     private func handleSaveAmount(confirming confirmed: AssetSnapshot? = nil) {
-        guard let typed = entry.value, computedResult != nil else { return }
+        guard !needsReveal, let typed = entry.value, computedResult != nil else { return }
         do {
             guard let current = try AssetStore.load(in: context).first(where: { $0.id == asset.id }) else {
                 throw AssetError.missing
@@ -597,12 +596,11 @@ struct AmountEntrySheet: View {
                 pendingReplacement = current
                 return
             }
-            guard try checkCapital() == hasCapital, amountValidationError == nil else {
+            guard !needsReveal, amountValidationError == nil else {
                 presentError("Thẻ vừa thay đổi. Hãy kiểm tra lại trước khi lưu.")
                 return
             }
-            let result = Portfolio.result(current: current.amount, entry: typed, mode: mode)
-            let movement = hasCapital == true && moved ? Self.difference(from: current.amount, to: result) : nil
+            let movement = moved ? amountChange : nil
             try onSave(asset.id, typed, mode, movement)
             dismiss()
         } catch {
@@ -615,19 +613,13 @@ struct AmountEntrySheet: View {
         guard state.canSave else { return }
         focusedField = nil
         do {
-            guard try checkCapital() == hasCapital else {
-                presentError("Thẻ vừa thay đổi. Hãy kiểm tra lại trước khi lưu.")
+            let stored = try AssetStore.find(asset.id, in: context)
+            guard try stored.holdings() == opening.holdings else {
+                presentError("Số lượng vừa thay đổi. Hãy mở lại thẻ.")
                 return
             }
             let change = coinChange(state)
-            if hasCapital == true {
-                let stored = try AssetStore.find(asset.id, in: context)
-                guard try stored.holdings() == opening.holdings else {
-                    presentError("Số lượng vừa thay đổi. Hãy mở lại thẻ.")
-                    return
-                }
-                if change != nil && !payment.isValid { throw AssetError.invalidAmount }
-            }
+            if change != nil && !payment.isValid { throw AssetError.invalidAmount }
             try onSaveHoldings(asset.id, state.holdings, payment.moneyMoved(for: change))
             dismiss()
         } catch {

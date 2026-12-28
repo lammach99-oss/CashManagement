@@ -239,6 +239,10 @@ public struct Posting<ID: Hashable & Comparable> {
         return Portfolio.bankBalance(candidates.compactMap(\.reading))
     }
 
+    public static func bankDays(_ rows: [Row], calendar: Calendar) -> [BankBalance] {
+        Portfolio.bankDays(rows.sorted(by: Row.ordered).compactMap(\.reading), calendar: calendar)
+    }
+
     public var bank: BankBalance? { Self.bankBalance(rows.values) }
 
     public func wallet(_ id: ID) -> WalletBalance? {

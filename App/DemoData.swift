@@ -65,6 +65,20 @@ enum DemoScreen: String {
               AmountEntrySheet.difference(from: 100, to: nil) == nil else {
             fatalError("screenCheck: amount difference")
         }
+        guard AmountEntrySheet.needsReveal(mode: .set, hidden: true),
+              !AmountEntrySheet.needsReveal(mode: .add, hidden: true),
+              !AmountEntrySheet.needsReveal(mode: .subtract, hidden: true),
+              !AmountEntrySheet.needsReveal(mode: .set, hidden: false),
+              PerformanceFormat.percent(50, hidden: true) == LedgerFormat.maskedAmount,
+              LedgerFormat.spoken(PerformanceFormat.percent(-15, hidden: true)) == LedgerFormat.maskedAmountSpoken
+        else { fatalError("screenCheck: hidden comparison and percentages") }
+        let now = Prices.calendar.startOfDay(for: Date())
+        let request = AssetPerformanceSection.HistoryRequest(now: now, ids: ["a"], retry: 0)
+        guard request == AssetPerformanceSection.HistoryRequest(now: now.addingTimeInterval(60), ids: ["a"], retry: 0),
+              request != AssetPerformanceSection.HistoryRequest(now: now, ids: ["b"], retry: 0),
+              request != AssetPerformanceSection.HistoryRequest(now: now.addingTimeInterval(86_400), ids: ["a"], retry: 0),
+              request != AssetPerformanceSection.HistoryRequest(now: now, ids: ["a"], retry: 1)
+        else { fatalError("screenCheck: price request identity") }
         let old: [Holding] = [.coin(id: "bitcoin", quantity: 1), .coin(id: "ethereum", quantity: 2)]
         let more: [Holding] = [.coin(id: "bitcoin", quantity: 2), old[1]]
         let mixed: [Holding] = [.coin(id: "ethereum", quantity: 3)]
@@ -81,7 +95,12 @@ enum DemoScreen: String {
               payment.moneyMoved(for: .mixed) == 12_000, payment.moneyMoved(for: nil) == nil else {
             fatalError("screenCheck: coin payment")
         }
+        payment.directionChanged(from: .increase, to: .decrease)
+        guard payment.text.isEmpty else { fatalError("screenCheck: reversed payment") }
+        payment.text = "12.000"
         payment.paid = false
+        guard payment.text.isEmpty else { fatalError("screenCheck: reversed mixed payment") }
+        payment.text = "12.000"
         guard payment.moneyMoved(for: .mixed) == -12_000 else { fatalError("screenCheck: coin proceeds") }
         payment.text = "12,5"
         guard !payment.isValid else { fatalError("screenCheck: fractional payment") }
@@ -394,6 +413,14 @@ enum DemoScreen: String {
         let ids = try store.requestedCoinIDs(extraCoinIDs: ["ethereum", "unknown"], in: context)
         guard ids == ["bitcoin", "ethereum"], try AssetStore.load(in: context).contains(where: \.hasUnpricedHolding)
         else { fatalError("screenCheck: draft prices") }
+        let unpriced = asset.holdingsData
+        do {
+            try AssetStore.setHoldings([], id: asset.persistentModelID, in: context)
+            fatalError("screenCheck: unpriced exit accepted")
+        } catch AssetError.missingPrice {}
+        guard asset.holdingsData == unpriced, asset.updatedAt == nil, !context.hasChanges else {
+            fatalError("screenCheck: unpriced exit changed the card")
+        }
         let count = try context.fetchCount(FetchDescriptor<DailyTotal>())
         let past = Date().addingTimeInterval(-172_800)
         let day = Prices.calendar.startOfDay(for: past)
@@ -619,7 +646,7 @@ enum DemoScreen: String {
             if fund || !coins.isEmpty {
                 context.insert(StoredAssetFlow(key: StoredAssetFlow.openingKey(key), assetKey: key, date: day(89),
                                                amount: fund ? 32_000_000 : coins.count == 1 ? 17_000_000 : 25_500_000,
-                                               isOpening: true))
+                                               isOpening: true, isPurchase: !coins.isEmpty))
             }
             if fund { context.insert(StoredAssetFlow(assetKey: key, date: day(41), amount: 5_000_000)) }
             let holdings = try card.holdings()
@@ -645,7 +672,7 @@ enum DemoScreen: String {
                 } else {
                     value = card.amount - Int64(age) * 18_000
                 }
-                context.insert(StoredAssetDay(assetKey: key, day: day(age), value: value, holdingsData: card.holdingsData))
+                context.insert(StoredAssetDay(assetKey: key, day: day(age), value: value, readAt: day(age), holdingsData: card.holdingsData))
             }
         }
         try AfterSave.saveOnly(context)

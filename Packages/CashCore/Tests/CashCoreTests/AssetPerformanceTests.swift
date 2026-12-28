@@ -15,6 +15,33 @@ final class AssetPerformanceTests: XCTestCase {
         MoneyFlow(date: date(day, hour: hour), amount: amount, before: before)
     }
 
+    func testReplayRecomputesClosesAndWithdrawalBasisFromSurvivingPostings() {
+        let first = date(1, hour: 9)
+        let opening = MoneyFlow(date: first, amount: 80, isOpening: true)
+        func replay(_ postings: [MoneyFlow], revalued: Bool) -> AssetPerformance {
+            let second = revalued ? date(2, hour: 9) : first
+            let rows = AssetPerformance.replay(readings: [
+                (date(1), 100, first), (date(2), revalued ? 200 : 100, second),
+                (date(3), revalued ? 150 : 100, revalued ? date(3) : first)
+            ], postings: postings, calendar: calendar)
+            return AssetPerformance(values: rows.values, flows: [opening] + rows.flows, tracksCapital: false,
+                                    range: .all, today: date(3), calendar: calendar)
+        }
+        for amount: Int64 in [20, 10, 0] {
+            let entries = amount == 0 ? [] : [flow(2, -amount, hour: 12)]
+            let result = replay(entries, revalued: false)
+            XCTAssertEqual(result.points.map(\.value), [100, 100 - amount, 100 - amount])
+            XCTAssertEqual(result.days.map(\.gain), [0, 0, 0])
+            XCTAssertEqual(result.summary.capital, 80 - amount * 4 / 5)
+        }
+        let changed = replay([flow(2, -50, hour: 12)], revalued: true)
+        XCTAssertEqual(changed.summary.capital, 60)
+        XCTAssertEqual(changed.summary.profit, 90)
+        let earlier = replay([flow(2, -50, hour: 8)], revalued: true)
+        XCTAssertEqual(earlier.summary.capital, 40)
+        XCTAssertEqual(earlier.points[1].value, 200)
+    }
+
     func testOpeningStartsCapitalBetweenMovementsWithoutChangingDailyGain() {
         let moves = [flow(1, 80), flow(2, 20, hour: 8),
                      MoneyFlow(date: date(2, hour: 9), amount: 90, isOpening: true),
@@ -194,11 +221,45 @@ final class AssetPerformanceTests: XCTestCase {
         let book = AssetPerformance.coins(quantities: [(date(5), next), (date(3), first)], prices: prices,
                                           live: live, flows: [flow(2, 30), flow(4, 5)], range: .all, today: date(6))
         XCTAssertEqual(book.points.first?.day, date(2))
-        XCTAssertEqual(book.points.map(\.value), [32, 32, 32, 45, 71])
+        XCTAssertEqual(book.points.map(\.value), [32, 32, 37, 45, 71])
         XCTAssertEqual(book.days.map(\.day), [date(6), date(5), date(4), date(2)])
-        XCTAssertEqual(book.days.map(\.gain), [26, 13, -5, 2])
+        XCTAssertEqual(book.days.map(\.gain), [26, 8, 0, 2])
         XCTAssertEqual(book.summary.profit, 36)
         XCTAssertEqual(book.summary.capital, 35)
+    }
+
+    func testIncompleteQuotesCarryNetEvenWhenExecutionPricesDiffer() {
+        let holdings: [Holding] = [.coin(id: "a", quantity: 1)]
+        let moves = [flow(1, 100), flow(2, 20, before: 140), flow(3, -10, before: 150)]
+        let book = AssetPerformance.coins(quantities: [(date(1), holdings)], prices: [:],
+                                          live: ["a": CoinPrice(vnd: 110, date: date(4))],
+                                          flows: moves, range: .all, today: date(4))
+        XCTAssertEqual(book.points.map(\.value), [100, 120, 110, 110])
+        XCTAssertEqual(book.days.map(\.gain), [0, 0, 0, 0])
+        XCTAssertEqual(book.summary.capital, 112)
+    }
+
+    func testTypedDaysLimitCoinBackfillAndKeepPostingsInCapital() {
+        let holding = Holding.coin(id: "a", quantity: 1)
+        let prices = ["a": [CoinDay(day: date(1), vnd: 900), CoinDay(day: date(2), vnd: 900)]]
+        let opening = MoneyFlow(date: date(1, hour: 9), amount: 100, isOpening: true)
+        let book = AssetPerformance.coins(quantities: [(date(3), [holding])], prices: prices,
+                                          live: ["a": CoinPrice(vnd: 120, date: date(3))],
+                                          flows: [opening, flow(2, 20)], tracksCapital: false,
+                                          typed: [(date(1), 100), (date(2), 120)], range: .all, today: date(3))
+        XCTAssertEqual(book.points.map(\.value), [100, 120, 120])
+        XCTAssertEqual(book.summary.capital, 120)
+        XCTAssertEqual(book.days.map(\.gain), [0, 0, 0])
+    }
+
+    func testFirstPaymentAfterTypedDaysStartsCapitalWithoutErasingPriorMovements() {
+        let purchase = MoneyFlow(date: date(3, hour: 10), amount: 30, isOpening: true, isPurchase: true)
+        let book = AssetPerformance.coins(quantities: [(date(3), [.coin(id: "a", quantity: 1)])], prices: [:],
+                                          live: ["a": CoinPrice(vnd: 150, date: date(3))],
+                                          flows: [flow(2, 20), purchase], tracksCapital: false,
+                                          typed: [(date(1), 100), (date(2), 120)], range: .all, today: date(3))
+        XCTAssertEqual(book.points.map(\.capital), [nil, nil, 30])
+        XCTAssertEqual(book.days.map(\.gain), [0, 0, 0])
     }
 
     func testCoinMovementWithoutPurchaseKeepsEarlierDaysUntracked() {
@@ -250,6 +311,19 @@ final class AssetPerformanceTests: XCTestCase {
         XCTAssertEqual(book.summary.realised, ledger.realised)
         XCTAssertEqual(book.summary.realised, 30)
         XCTAssertEqual(book.summary.roi, -15.625)
+    }
+
+    func testGoldFallbackStaysOnEffectiveDayWhenReopened() throws {
+        let prices: [GoldKind: [GoldDay]] = [
+            .sjc: [GoldDay(day: date(1), buy: 1_000, sell: 1_100)],
+            .ring: [GoldDay(day: date(2), buy: 1_200, sell: 1_300)]
+        ]
+        for end in [4, 5, 8] {
+            let book = try AssetPerformance.gold(trades: [trade(1, 1, 100)], prices: prices,
+                                                 range: .all, today: date(end))
+            XCTAssertEqual(book.days.filter { $0.gain != 0 }.map(\.day), [date(4)])
+            XCTAssertEqual(book.points[3].value, 120)
+        }
     }
 
     func testGoldBoughtBeforeTheFirstPriceStartsThereWithoutADailyLoss() throws {

@@ -29,15 +29,18 @@ public enum CoinHistory {
         }
     }
 
+    public static func lastCompleted(at now: Date) -> Date {
+        let midnight = floor(now.timeIntervalSince1970 / 86_400) * 86_400
+        return Prices.calendar.startOfDay(for: Date(timeIntervalSince1970: midnight - 86_400))
+    }
+
     public static func days(_ data: Data, through now: Date) throws -> [CoinDay] {
         let chart = try JSONDecoder().decode(Chart.self, from: data)
-        let calendar = Prices.calendar
         var days = [Date: CoinDay]()
         for point in chart.prices {
             // Midnight UTC arrives at 07:00 in Vietnam and closes the preceding day.
-            guard let close = point.close, close.date <= now,
-                  let previous = calendar.date(byAdding: .day, value: -1, to: close.date) else { continue }
-            let day = calendar.startOfDay(for: previous)
+            guard let close = point.close, close.date <= now else { continue }
+            let day = lastCompleted(at: close.date)
             if days[day] == nil { days[day] = CoinDay(day: day, vnd: close.vnd) }
         }
         return days.values.sorted { $0.day < $1.day }

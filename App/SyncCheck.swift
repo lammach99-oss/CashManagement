@@ -78,6 +78,60 @@ enum SyncCheck {
                    context.fetchCount(FetchDescriptor<StoredAssetDay>()) == count - 1, "asset deletion removes its history")
     }
 
+    private static func checkPostingHistory() throws {
+        step = "corrections and mode changes"
+        let store = try DemoScreen.empty.makeContainer()
+        let context = store.mainContext
+        let today = Prices.calendar.startOfDay(for: Date())
+        let first = today.addingTimeInterval(-172_800)
+        let second = today.addingTimeInterval(-86_400)
+        let card = StoredAsset(name: "Quỹ thử", colorIndex: 0, sortOrder: 1)
+        guard let key = card.syncKey else { throw AssetError.missing }
+        card.amount = 100
+        card.updatedAt = first
+        context.insert(card)
+        context.insert(StoredAssetFlow(key: StoredAssetFlow.openingKey(key), assetKey: key,
+                                       date: first, amount: 100, isOpening: true))
+        let prices = try context.fetch(FetchDescriptor<StoredCoinPrice>())
+        guard let coin = prices.first(where: { $0.coinID == "bitcoin" }) else { throw AssetError.missing }
+        coin.vnd = "120"
+        try context.save()
+        DailyTotal.record(in: context, now: first)
+        let entry = StoredNotice(manualAt: second)
+        entry.direction = Direction.incoming.rawValue
+        entry.amount = 20
+        entry.cardDelta = 20
+        entry.enteredAt = second
+        entry.card = card
+        context.insert(entry)
+        try context.save()
+        DailyTotal.record(in: context, now: second)
+        let id = card.persistentModelID
+        @MainActor func verify(_ amount: Int64, _ name: String) throws {
+            let series = try AssetPerformanceStore.load(id, range: .all, in: context).performance
+            try expect(series.points.map(\.value) == [100, amount, amount] &&
+                       series.days.allSatisfy { $0.gain == 0 } && series.summary.capital == amount, name)
+        }
+        try verify(120, "deposit leaves no gain")
+        entry.amount = 10
+        entry.cardDelta = 10
+        try context.save()
+        try verify(110, "edit corrects both balances")
+        entry.amount = 20
+        entry.cardDelta = 20
+        try context.save()
+        try AssetStore.setHoldings([.coin(id: "bitcoin", quantity: 1)], id: id, in: context)
+        try verify(120, "typed closes and postings survive conversion to coins")
+        try AssetStore.setHoldings([], id: id, in: context)
+        try verify(120, "postings survive return to typed")
+        // Restore the original reading to test deletion without a subsequent revaluation.
+        card.updatedAt = first
+        card.amount = 100
+        context.delete(entry)
+        try context.save()
+        try verify(100, "deletion corrects both balances")
+    }
+
     private static func checkDemoHistory() async throws {
         step = "ninety days of demo prices and capital"
         let store = try DemoScreen.cardOpenGold.makeContainer()
@@ -99,8 +153,8 @@ enum SyncCheck {
         try expect(try history(book).kind == .book && history(fund).performance.summary.capital == 37_000_000 &&
                    history(savings).performance.summary.roi == nil && history(cash).kind == .balance &&
                    history(cash).performance.summary.capital == nil, "card kinds and typed capital")
-        try await AssetPerformanceStore.refreshPrices(coin.id, in: context)
         let purchase = try history(coin)
+        await PriceStore.shared.refreshHistory(purchase.coinIDs, in: context)
         try expect(purchase.kind == .coins && purchase.capital?.amount == 17_000_000 &&
                    !purchase.pricesLoading && !purchase.pricesMissing && purchase.priceError == nil, "cached coin history")
         do {
@@ -112,12 +166,44 @@ enum SyncCheck {
         let added = try history(coin)
         try expect(added.performance.summary.value == 25_000_000 && added.performance.summary.capital == 22_000_000,
                    "coin quantity and contribution saved together")
+        try expect(added.hasMovements && CapitalSheet.guidance(for: added) ==
+                   "Chỉ nhập tiền mua ban đầu. Các lần mua bán sau đó đã được ghi riêng.", "first purchase guidance")
+        try AssetPerformanceStore.setCapital(16_000_000, date: purchase.capital?.date, for: coin.id, in: context)
+        try expect(try history(coin).performance.summary.capital == 21_000_000, "edit only the first purchase")
         try AssetPerformanceStore.removeCapital(for: coin.id, in: context)
         try expect(try history(coin).performance.summary.capital == nil, "coin additions do not recreate purchase")
         let soldID = try AssetStore.add(name: "Coin đã bán", in: context)
-        try AssetStore.setHoldings([.coin(id: "bitcoin", quantity: 1)], id: soldID, in: context)
+        let one: [Holding] = [.coin(id: "bitcoin", quantity: 1)]
+        let two: [Holding] = [.coin(id: "bitcoin", quantity: 2)]
+        @MainActor func soldHistory() throws -> AssetHistory {
+            try AssetPerformanceStore.load(soldID, range: .all, in: context)
+        }
+        try AssetStore.setHoldings(one, id: soldID, moneyMoved: 10_000_000, in: context)
+        let today = Prices.calendar.startOfDay(for: Date())
+        let first = try soldHistory()
+        try expect(first.capital?.amount == 10_000_000 && first.capital.map {
+            Prices.calendar.startOfDay(for: $0.date)
+        } == today && !first.hasMovements, "first payment opens capital today")
+        let yesterday = today.addingTimeInterval(-86_400)
+        try AssetPerformanceStore.setCapital(10_000_000, date: yesterday, for: soldID, in: context)
+        try AssetStore.setHoldings(two, id: soldID, moneyMoved: 5_000_000, in: context)
+        let previous = try soldHistory().performance.points.first
+        let quotes = try context.fetch(FetchDescriptor<StoredCoinDay>()).filter {
+            $0.coinID == "bitcoin" && $0.day == yesterday
+        }
+        guard let quote = quotes.first?.quote else { throw AssetError.missing }
+        let oldValue = Prices.value(of: one, gold: [:], coins: ["bitcoin": CoinPrice(vnd: quote.vnd, date: yesterday)],
+                                    now: yesterday).amount
+        try expect(previous?.day == yesterday && previous?.value == oldValue, "first change preserves yesterday's quantity")
         try AssetStore.setHoldings([], id: soldID, moneyMoved: -7_000_000, in: context)
-        try expect(try AssetStore.find(soldID, in: context).amount == 0, "money from the last coin leaves the card")
+        let sold = try soldHistory().performance.summary
+        try expect(sold.value == 0 && sold.capital == 0 && sold.roi == nil && sold.realised == -8_000_000,
+                   "last sale removes all remaining capital at the execution price")
+        try AssetPerformanceStore.removeCapital(for: soldID, in: context)
+        try AssetStore.setHoldings(one, id: soldID, in: context)
+        try AssetStore.setHoldings(two, id: soldID, moneyMoved: 5_000_000, in: context)
+        try expect(try soldHistory().performance.summary.capital == nil && soldHistory().hasMovements,
+                   "later payments without an opening stay movements")
         try AssetStore.delete(id: soldID, in: context)
         guard let gap = try context.fetch(FetchDescriptor<StoredCoinDay>()).first else { throw AssetError.missing }
         context.delete(gap)
@@ -310,6 +396,7 @@ enum SyncCheck {
 
     private static func check() async throws {
         try checkPerformance()
+        try checkPostingHistory()
         try await checkDemoHistory()
         try checkNoticePage()
         try checkScreenCardChoice()
@@ -416,6 +503,13 @@ enum SyncCheck {
             try AssetStore.setAmount(100_000, id: card.persistentModelID, in: context)
         }
         try await converge("two devices close the same day")
+        for context in [a, b] {
+            let card = try asset("Sổ mẫu", in: context)
+            let rows = try context.fetch(FetchDescriptor<StoredAssetDay>())
+            let day = Prices.calendar.startOfDay(for: past)
+            try expect(rows.first { $0.assetKey == card.syncKey && $0.day == day }?.value == 102_000,
+                       "both devices keep the later reading")
+        }
         let settled = script.pushes
         try await converge("settled asset close")
         try expect(script.pushes == settled, "no repeated historical uploads")
@@ -1068,7 +1162,7 @@ enum SyncCheck {
         let today = Prices.calendar.startOfDay(for: Date())
         for age in 1...3650 {
             let day = today.addingTimeInterval(-Double(age) * 86_400)
-            context.insert(StoredAssetDay(assetKey: key, day: day, value: 10_000 - Int64(age)))
+            context.insert(StoredAssetDay(assetKey: key, day: day, value: 10_000 - Int64(age), readAt: day))
         }
         try context.save()
         let opened = ContinuousClock.Instant.now
@@ -1171,11 +1265,11 @@ enum SyncCheck {
             context.insert(card)
             let flow = SyncRecord(kind: .assetFlow, id: StoredAssetFlow.openingKey(key), fields: [
                 "assetKey": .string(key), "amount": .integer(100), "date": .date(day),
-                "before": .null, "isOpening": .bool(true)
+                "before": .null, "isOpening": .bool(true), "isPurchase": .bool(false)
             ])
             let close = SyncRecord(kind: .assetDay, id: key + "|" + String(Credit.dayKey(day, calendar: Prices.calendar)),
                                    fields: ["assetKey": .string(key), "day": .date(day),
-                                            "value": .integer(130), "holdingsData": .null])
+                                            "value": .integer(130), "holdingsData": .null, "readAt": .date(day)])
             for record in [flow, close] {
                 context.insert(StoredSyncBase(record, body: try record.encoded()))
             }

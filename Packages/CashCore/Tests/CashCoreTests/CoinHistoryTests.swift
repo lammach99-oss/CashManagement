@@ -15,6 +15,9 @@ final class CoinHistoryTests: XCTestCase {
         let second = calendar.date(from: DateComponents(year: 2024, month: 1, day: 1))!
         let now = midnight.addingTimeInterval(86_400)
         let tiny = try XCTUnwrap(Decimal(string: "0.00000001234567890123456789"))
+        XCTAssertEqual(CoinHistory.lastCompleted(at: now.addingTimeInterval(-1800)), first)
+        XCTAssertEqual(CoinHistory.lastCompleted(at: now), second)
+        XCTAssertEqual(CoinHistory.lastCompleted(at: now.addingTimeInterval(3600)), second)
         XCTAssertEqual(try CoinHistory.days(reply, through: now), [
             CoinDay(day: first, vnd: Decimal(5) / 4), CoinDay(day: second, vnd: tiny)
         ])

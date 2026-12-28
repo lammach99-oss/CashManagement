@@ -9,7 +9,7 @@ extension AssetSnapshot {
 }
 
 enum AssetError: LocalizedError {
-    case linkedGold, olderPicture, partialExpense, moMoCard, moMoBank
+    case missingPrice, linkedGold, olderPicture, partialExpense, moMoCard, moMoBank
     case emptyName, duplicateName, invalidAmount, invalidHoldings, automatic, missing, save
 
     var errorDescription: String? {
@@ -18,6 +18,7 @@ enum AssetError: LocalizedError {
         case .moMoBank: return "Hãy chọn thẻ khác để lưu số dư MoMo."
         case .olderPicture: return "Số dư trên thẻ mới hơn ảnh này. Hãy chụp ảnh mới."
         case .partialExpense: return "Có khoản chi sau lúc chụp chưa được trừ đủ vào thẻ. Hãy chụp ảnh mới."
+        case .missingPrice: return "Chưa có giá coin. Hãy nhập tiền nhận về hoặc thử lại sau."
         case .linkedGold: return "Thẻ này đang dùng sổ vàng. Hãy chỉnh giao dịch trong sổ vàng."
         case .emptyName: return "Hãy nhập tên thẻ."
         case .duplicateName: return "Tên thẻ này đã có. Hãy chọn tên khác."
@@ -183,12 +184,19 @@ enum AssetStore {
     private static func write(_ amount: Int64, to asset: StoredAsset, at date: Date,
                               assignMoMo: Bool, moneyMoved: Int64?, in context: ModelContext) throws {
         try AfterSave.begin(in: context)
-        if let moneyMoved {
-            guard !assignMoMo else { throw AssetError.invalidAmount }
-            try AssetPerformanceStore.stage(moneyMoved, for: asset, at: date, newAmount: amount, in: context)
+        try AfterSave.attempt(in: context) {
+            let previous = try asset.holdings()
+            if !previous.coinIDs.isEmpty {
+                try AssetPerformanceStore.stageHoldings([], replacing: previous, on: asset, payment: nil, at: date, in: context)
+            }
+            if let moneyMoved {
+                guard !assignMoMo else { throw AssetError.invalidAmount }
+                try AssetPerformanceStore.stage(moneyMoved, for: asset, at: date, newAmount: amount, in: context)
+            }
         }
         if assignMoMo { asset.walletRole = WalletRole.cash.rawValue }
         asset.holdingsData = nil
+        asset.holdingsUpdatedAt = nil
         asset.amount = amount
         asset.updatedAt = date
         try AfterSave.commit(in: context)
@@ -218,19 +226,17 @@ enum AssetStore {
         // Freeze the latest valuation when switching back to manual entry.
         let value = try PriceStore.shared.value(of: holdings.isEmpty ? previous : holdings, in: context)
         let data: Data? = holdings.isEmpty ? nil : try JSONEncoder().encode(holdings)
+        let now = Date()
+        let remaining = (moneyMoved ?? 0) < 0 ? 0 : value.amount
+        if holdings.isEmpty && remaining == nil { throw AssetError.missingPrice }
         try AfterSave.begin(in: context)
-        if let moneyMoved {
-            try AssetPerformanceStore.stage(moneyMoved, for: asset, at: Date(), newAmount: nil, in: context)
-        }
-        if holdings.isEmpty {
-            asset.holdingsData = nil
-            // Money received for the last coin has left the card, so nothing remains in it.
-            if let amount = (moneyMoved ?? 0) < 0 ? 0 : value.amount {
-                asset.amount = amount
-                asset.updatedAt = Date()
-            }
-        } else {
-            asset.holdingsData = data
+        try AssetPerformanceStore.stageHoldings(holdings, replacing: previous, on: asset,
+                                                payment: moneyMoved, at: now, in: context)
+        asset.holdingsData = data
+        asset.holdingsUpdatedAt = holdings.isEmpty ? nil : now
+        if holdings.isEmpty, let remaining {
+            asset.amount = remaining
+            asset.updatedAt = now
         }
         try AfterSave.commit(in: context)
         if !holdings.isEmpty && (value.amount == nil || holdings.coinIDs != previous.coinIDs) {

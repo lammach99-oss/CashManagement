@@ -3,6 +3,16 @@ import Foundation
 import XCTest
 
 final class PortfolioTests: XCTestCase {
+    func testBankDaysCarryQuietAccounts() {
+        let day = Prices.calendar.startOfDay(for: Date(timeIntervalSince1970: 1_700_000_000))
+        let next = day.addingTimeInterval(86_400)
+        let rows = [BalanceReading(account: "A", balance: 110, date: next),
+                    BalanceReading(account: "B", balance: 200, date: day),
+                    BalanceReading(account: "A", balance: 100, date: day),
+                    BalanceReading(account: nil, balance: 500, date: next)]
+        XCTAssertEqual(Portfolio.bankDays(rows, calendar: Prices.calendar).map(\.amount), [300, 310])
+    }
+
     func testTotalSaturatesAtBothLimits() {
         XCTAssertEqual(Portfolio.total([]), 0)
         XCTAssertEqual(Portfolio.total([12, -3, 4]), 13)

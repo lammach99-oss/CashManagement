@@ -154,15 +154,16 @@ final class StoredCoinPrice {
         return URLSession(configuration: config)
     }
 
-    func refreshHistory(_ ids: Set<String>, in context: ModelContext) async {
+    func refreshHistory(_ ids: Set<String>, force: Bool = false, in context: ModelContext) async {
         #if DEBUG
         if DemoScreen.current != nil { return }
         #endif
         let requested = ids.intersection(Coins.all.map(\.id))
+        let completed = CoinHistory.lastCompleted(at: Date())
         let pending = requested.subtracting(historyLoading).filter { id in
-            let last = UserDefaults.standard.object(forKey: "CoinHistory." + id) as? Date
-            guard let last else { return true }
-            return !Prices.calendar.isDate(last, inSameDayAs: Date())
+            if force { return true }
+            let last = UserDefaults.standard.object(forKey: "CoinHistory.close." + id) as? Date
+            return last != completed
         }
         let previous = historyTask
         guard !pending.isEmpty else {
@@ -182,13 +183,13 @@ final class StoredCoinPrice {
                 guard !BackupStore.shared.restorePending else { continue }
                 let now = Date()
                 guard case .json(let data) = response,
-                      let days = try? CoinHistory.days(data, through: now), !days.isEmpty else {
+                      let days = try? CoinHistory.days(data, through: now), let last = days.last else {
                     historyErrors[id] = response == .limited ? Self.limited : "Không tải được lịch sử giá. Hãy thử lại sau."
                     continue
                 }
                 do {
                     try saveHistory(days, id: id, in: context)
-                    UserDefaults.standard.set(now, forKey: "CoinHistory." + id)
+                    UserDefaults.standard.set(last.day, forKey: "CoinHistory.close." + id)
                 } catch {
                     historyErrors[id] = "Không lưu được giá trên máy."
                 }

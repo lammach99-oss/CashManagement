@@ -25,10 +25,16 @@ final class SyncMergeTests: XCTestCase {
         XCTAssertEqual(try SyncMerge(base: joined.base, local: [], remote: []).upload, deleted)
     }
 
-    func testFirstUploadedAssetCloseWinsAsOneReading() throws {
+    func testLatestReadingWinsWholeAssetCloseAndSheetWinsTies() throws {
         let asset = row(.asset, [:])
-        let mine = row(.assetDay, ["assetKey": .string("a"), "value": .integer(55), "holdingsData": .null])
-        let peer = row(.assetDay, ["assetKey": .string("a"), "value": .integer(50), "holdingsData": .string("AQ==")])
+        var mine = row(.assetDay, ["assetKey": .string("a"), "value": .integer(55), "holdingsData": .null])
+        var peer = row(.assetDay, ["assetKey": .string("a"), "value": .integer(50), "holdingsData": .string("AQ==")])
+        let time = Date(timeIntervalSince1970: 1_700_000_000)
+        mine.fields["readAt"] = .date(time)
+        peer.fields["readAt"] = .date(time.addingTimeInterval(-1))
+        XCTAssertEqual(try SyncMerge.record(base: nil, local: mine, remote: .upsert(peer)), mine)
+        XCTAssertEqual(try SyncMerge.record(base: nil, local: peer, remote: .upsert(mine)), mine)
+        peer.fields["readAt"] = .date(time)
         let plan = try SyncMerge(base: [asset], local: [asset, mine], remote: [.upsert(peer)])
         XCTAssertEqual(plan.apply, [.upsert(peer)])
         XCTAssertTrue(plan.upload.isEmpty)
@@ -191,7 +197,7 @@ final class SyncMergeTests: XCTestCase {
                 ["categoryID", "categoryName"], ["memo"],
                 ["source", "title", "subtitle", "body", "templateVersion", "missingTemplate"]
             ]),
-            (.asset, [["amount", "updatedAt", "holdingsData", "usesGoldTrades"], ["name"],
+            (.asset, [["amount", "updatedAt", "holdingsData", "holdingsUpdatedAt", "usesGoldTrades"], ["name"],
                       ["colorIndex", "sortOrder"], ["walletRole"], ["isAutomatic"]]),
             (.credit, [["typed", "typedAt", "billed"],
                        ["dueDateKey", "dueDay", "statementDay", "settledStatement", "installment", "planData"], ["limit"],

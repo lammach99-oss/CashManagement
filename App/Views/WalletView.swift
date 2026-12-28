@@ -1294,7 +1294,9 @@ private struct WalletCardView: View {
     private var subtitle: String? {
         var parts: [String] = []
         if asset.updatedAt != nil {
-            if asset.percent > 0 {
+            if LedgerFormat.hidesAmounts {
+                parts.append(LedgerFormat.maskedAmount)
+            } else if asset.percent > 0 {
                 parts.append("\(asset.percent)%")
             } else if asset.amount > 0 {
                 parts.append("<1%")
@@ -1328,7 +1330,9 @@ private struct WalletCardView: View {
             ? LedgerFormat.maskedAmountSpoken
             : "\(LedgerFormat.plainAmount(asset.amount)) đồng"
         let percentSpoken: String
-        if asset.percent > 0 {
+        if LedgerFormat.hidesAmounts {
+            percentSpoken = LedgerFormat.maskedAmountSpoken
+        } else if asset.percent > 0 {
             percentSpoken = "\(asset.percent) phần trăm"
         } else if asset.amount > 0 {
             percentSpoken = "dưới 1 phần trăm"

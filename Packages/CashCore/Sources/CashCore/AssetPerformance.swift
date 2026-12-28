@@ -5,9 +5,13 @@ public struct MoneyFlow {
     public let amount: Int64
     public let before: Int64?
     public let isOpening: Bool
+    public let isPurchase: Bool
 
-    public init(date: Date, amount: Int64, before: Int64? = nil, isOpening: Bool = false) {
-        self.isOpening = isOpening
+    fileprivate var movesMoney: Bool { !isOpening || isPurchase }
+
+    public init(date: Date, amount: Int64, before: Int64? = nil, isOpening: Bool = false, isPurchase: Bool = false) {
+        self.isPurchase = isPurchase
+        self.isOpening = isOpening || isPurchase
         self.date = date
         self.amount = amount
         self.before = before
@@ -41,6 +45,12 @@ public struct AssetPerformance {
 
     public init(values: [(day: Date, value: Int64)], flows: [MoneyFlow], tracksCapital: Bool,
                 range: NetWorthSeries.Range, today: Date, calendar: Calendar) {
+        self.init(values: values, flows: flows, tracksCapital: tracksCapital, carryUnquoted: false,
+                  range: range, today: today, calendar: calendar)
+    }
+
+    private init(values: [(day: Date, value: Int64)], flows: [MoneyFlow], tracksCapital: Bool, carryUnquoted: Bool,
+                 range: NetWorthSeries.Range, today: Date, calendar: Calendar) {
         let end = calendar.startOfDay(for: today)
         var readings = [Date: Int64]()
         for row in values.sorted(by: { $0.day < $1.day }) {
@@ -56,17 +66,18 @@ public struct AssetPerformance {
         var realised: Int128 = 0
         for day in dates.sorted() where day <= end {
             let movements = grouped[day] ?? []
-            let initial = movements.first(where: { !$0.isOpening })?.before
+            let initial = movements.first(where: { $0.movesMoney })?.before
             var balance = Int128(history.points.last?.value ?? 0)
             var added: Int128 = 0
             var net: Int128 = 0
             for flow in movements {
                 let amount = Int128(flow.amount)
                 if flow.isOpening {
-                    capital = amount
+                    // A first purchase also moves money. A typed opening only resets cost.
+                    capital = flow.isPurchase ? 0 : amount
                     realised = 0
                     tracking = true
-                    continue
+                    if !flow.isPurchase { continue }
                 }
                 let before = flow.before.map { Int128($0) } ?? balance
                 balance = before + amount
@@ -89,7 +100,9 @@ public struct AssetPerformance {
                     realised += out - removed
                 }
             }
-            let value = readings[day] ?? Int64(clamping: balance)
+            // Execution prices determine withdrawn capital, never a return on an unquoted day.
+            let carried = Int128(history.points.last?.value ?? initial ?? 0) + net
+            let value = readings[day] ?? Int64(clamping: carryUnquoted ? carried : balance)
             history.append(day, value: value, capital: tracking ? Int64(clamping: capital) : nil,
                            net: net, added: added, firstBalance: initial)
         }
@@ -173,11 +186,40 @@ public struct AssetPerformance {
 }
 
 extension AssetPerformance {
+    /// Readings are bases, so even an edit made much later changes all affected closes.
+    public static func replay(readings: [(day: Date, base: Int64, readAt: Date?)],
+                              postings: [MoneyFlow], calendar: Calendar = Prices.calendar)
+        -> (values: [(day: Date, value: Int64)], flows: [MoneyFlow]) {
+        var flows = postings.sorted { $0.date < $1.date }
+        var values = [(Date, Int64)]()
+        var sums: [Int128] = [0]
+        for flow in flows { sums.append(sums[sums.count - 1] + Int128(flow.amount)) }
+        var start = 0, end = 0
+        for row in readings.sorted(by: { $0.day < $1.day }) {
+            let day = calendar.startOfDay(for: row.day)
+            let anchor = row.readAt ?? .distantPast
+            while start > 0 && flows[start - 1].date > anchor { start -= 1 }
+            while start < flows.count && flows[start].date <= anchor { start += 1 }
+            let base = Int128(row.readAt == nil ? 0 : row.base) - sums[start]
+            while end < flows.count && calendar.startOfDay(for: flows[end].date) <= day {
+                let entry = flows[end]
+                if end >= start && entry.date >= day {
+                    flows[end] = MoneyFlow(date: entry.date, amount: entry.amount,
+                                           before: Int64(clamping: max(0, base + sums[end])))
+                }
+                end += 1
+            }
+            values.append((day, Int64(clamping: max(0, base + sums[max(start, end)]))))
+        }
+        return (values, flows)
+    }
+
     public static func coins(quantities: [(day: Date, holdings: [Holding])], prices: [String: [CoinDay]],
                              live: [String: CoinPrice], flows: [MoneyFlow], tracksCapital: Bool = true,
+                             typed: [(day: Date, value: Int64)] = [],
                              range: NetWorthSeries.Range, today: Date, calendar: Calendar = Prices.calendar) -> AssetPerformance {
         let end = calendar.startOfDay(for: today)
-        let flowDays = Set(flows.lazy.filter { $0.amount != 0 }
+        let flowDays = Set(flows.lazy.filter { $0.movesMoney && $0.amount != 0 }
             .map { calendar.startOfDay(for: $0.date) }.filter { $0 <= end })
         var readings = [Date: [Holding]]()
         for row in quantities.sorted(by: { $0.day < $1.day }) {
@@ -185,7 +227,9 @@ extension AssetPerformance {
             if day <= end { readings[day] = row.holdings }
         }
         let first = readings.keys.min()
-        let start = (tracksCapital ? flowDays.min() : nil) ?? first ?? end
+        let purchase = flows.first(where: { $0.isPurchase }).map { calendar.startOfDay(for: $0.date) }
+        let backfill = purchase ?? (tracksCapital ? flowDays.min() : nil)
+        let start = (typed.isEmpty ? backfill : nil) ?? first ?? end
         var quotes = [Date: [String: CoinPrice]]()
         for (id, series) in prices {
             for price in series {
@@ -197,20 +241,25 @@ extension AssetPerformance {
         }
         quotes[end] = live
         var holdings = first.flatMap { readings[$0] } ?? []
+        var manual = [Date: Int64]()
+        for row in typed { manual[calendar.startOfDay(for: row.day)] = row.value }
         var values = [(day: Date, value: Int64)]()
-        for day in Set(quotes.keys).union(readings.keys).union(flowDays).sorted() {
+        for day in Set(quotes.keys).union(readings.keys).union(manual.keys).sorted() {
+            if let value = manual[day] {
+                holdings = []
+                values.append((day, value))
+                continue
+            }
             if let reading = readings[day] { holdings = reading }
             guard day >= start else { continue }
             if holdings.isEmpty {
                 if readings[day] != nil { values.append((day, 0)) }
             } else if let value = Prices.value(of: holdings, gold: [:], coins: quotes[day] ?? [:], now: day).amount {
                 values.append((day, value))
-            } else if flowDays.contains(day), let prior = values.last {
-                // A partial quote must not revalue even the holdings that did receive a price.
-                values.append((day, prior.value))
             }
         }
         return AssetPerformance(values: values, flows: flows, tracksCapital: tracksCapital && !flowDays.isEmpty,
+                                carryUnquoted: true,
                                 range: range, today: today, calendar: calendar)
     }
 }
@@ -239,7 +288,9 @@ extension AssetPerformance {
         var capital: Int64 = 0
         // Trades older than the first known price open the chart instead of showing a loss of everything.
         var carried = false
-        for day in Set(quotes.keys).union(grouped.keys).union([end]).sorted() {
+        let fallbackDays = quotes.keys.compactMap { calendar.date(byAdding: .day, value: Prices.goldFallbackDays, to: $0) }
+        let dates = Set(quotes.keys).union(grouped.keys).union(fallbackDays).union([end])
+        for day in dates.sorted() where day <= end {
             if let updates = quotes[day] { current.merge(updates) { _, new in new } }
             guard day >= start else { continue }
             var net: Int128 = 0
@@ -270,6 +321,10 @@ extension AssetPerformance {
                     continue
                 }
                 if price.day == day { hasReading = true }
+                if let own = current[kind], price.day > own.day,
+                   calendar.date(byAdding: .day, value: Prices.goldFallbackDays, to: own.day) == day {
+                    hasReading = true
+                }
                 value += Int128(balance.value(at: price.buy))
             }
             if history.points.isEmpty && unpriced {

@@ -10,6 +10,7 @@ struct CapitalSheet: View {
     private let id: PersistentIdentifier
     private let coins: Bool
     private let existing: Bool
+    private let guidance: String
     private let initialAmount: Int64?
     private let initialDate: Date
     @State private var entry: AmountEntry
@@ -18,7 +19,15 @@ struct CapitalSheet: View {
     @State private var confirmingRemoval = false
     @State private var errorMessage: String?
 
+    static func guidance(for history: AssetHistory) -> String {
+        guard history.kind == .coins else { return "Số tiền bạn đã bỏ vào đến hôm nay." }
+        return history.hasMovements
+            ? "Chỉ nhập tiền mua ban đầu. Các lần mua bán sau đó đã được ghi riêng."
+            : "Nhập tiền mua ban đầu và ngày mua."
+    }
+
     init(id: PersistentIdentifier, history: AssetHistory) {
+        guidance = Self.guidance(for: history)
         self.id = id
         coins = history.kind == .coins
         existing = history.capital != nil
@@ -49,8 +58,7 @@ struct CapitalSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityLabel(LedgerFormat.spoken("Vốn, \(text)"))
 
-                    Text(coins ? "Mua nhiều lần thì nhập tổng tiền và ngày mua đầu tiên."
-                               : "Số tiền bạn đã bỏ vào đến hôm nay.")
+                    Text(verbatim: guidance)
                         .font(AppFont.label)
                         .foregroundStyle(LedgerColors.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
