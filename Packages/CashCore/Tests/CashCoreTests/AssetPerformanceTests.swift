@@ -112,6 +112,21 @@ final class AssetPerformanceTests: XCTestCase {
         XCTAssertEqual(deleted.summary.profit, 0)
     }
 
+    func testEntryDeletedRightAfterTheCapitalWasTypedIsGoneForLaterMovements() {
+        let cases: [(start: Int64, seen: Int64, next: Int64, left: Int64)] = [(0, 100, 50, 50), (100, 200, -50, 50)]
+        for item in cases {
+            for confirmed in [false, true] {
+                let reading = confirmed ? [typed(3, item.left, before: item.left)] : []
+                let book = AssetPerformance(changes: [typed(1, item.start)] + reading, postings: [flow(2, item.next)],
+                                            opening: flow(1, 100, hour: 9), openingBalance: item.seen,
+                                            range: .all, today: date(4))
+                XCTAssertEqual(book.summary.value, 50)
+                XCTAssertEqual(book.summary.capital, 50)
+                XCTAssertEqual(book.summary.profit, 0)
+            }
+        }
+    }
+
     // Once a later reading covers a deposit, deleting that deposit must change neither capital nor total gain.
     func testDeletingAnyCoveredDepositKeepsCapitalAndGain() {
         var random = SystemRandomNumberGenerator()

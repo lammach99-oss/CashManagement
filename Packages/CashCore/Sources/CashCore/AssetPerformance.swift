@@ -177,8 +177,17 @@ public struct AssetPerformance {
         var counted = openingBalance
         var early = Int128(0)
         func settleOpening() {
-            if let balance = counted, known, holdings.isEmpty { early = Int128(balance) - max(0, total) }
-            counted = nil
+            defer { counted = nil }
+            guard let balance = counted, known, holdings.isEmpty else { return }
+            // Only a reading that recorded another balance shows the entry was still there. Otherwise it is simply gone.
+            var replayed = total
+            for event in events.drop(while: { $0.date <= start }) {
+                guard let change = event.change else { replayed += Int128(event.amount); continue }
+                if let captured = change.before, Int128(captured) != max(0, replayed) {
+                    early = Int128(balance) - max(0, total)
+                }
+                return
+            }
         }
         func pay(_ amount: Int64, before: Int64?, sale: AssetChange.Sale? = nil, typed: Bool) {
             // Capital written for an empty card is what the first deposit brings, not an addition to it.
