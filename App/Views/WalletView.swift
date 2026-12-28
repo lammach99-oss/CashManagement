@@ -1215,7 +1215,7 @@ private struct WalletCardView: View {
     private var automaticDetail: String? {
         guard asset.isAutomatic else { return nil }
         guard let updatedAt = asset.updatedAt else {
-            return "tự cập nhật"
+            return "Tự cập nhật"
         }
         if calendar.isDate(updatedAt, inSameDayAs: referenceNow) {
             return "tự cập nhật lúc \(LedgerFormat.time(updatedAt, calendar: calendar))"

@@ -707,6 +707,10 @@ enum DemoScreen: String {
             try EntryStore.save(draft, editing: id, accepting: warnings, in: context)
             try EntryStore.countDuplicate(id: notice.persistentModelID, in: context)
             guard try balance() == (outgoing ? 800_000 : 1_000_000) else { fatalError("Separate posting lost") }
+            try EntryStore.countDuplicate(id: notice.persistentModelID, counted: false, in: context)
+            guard !notice.countedByUser, notice.possibleDuplicate, try balance() == 900_000
+            else { fatalError("Undoing a separate posting did not restore the balance") }
+            try EntryStore.countDuplicate(id: notice.persistentModelID, in: context)
             try NoticeStore.delete(notice, in: context)
             guard try balance() == 900_000 else { fatalError("Lost wallet fallback") }
             let later = try capture(title, "Số dư: VND 900,000")

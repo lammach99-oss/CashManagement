@@ -41,6 +41,9 @@ public struct CalendarDayCell: Equatable, Hashable, Identifiable {
     public let incoming: Int64
     public let outgoing: Int64
     public let itemCount: Int
+    public let hasGap: Bool
+
+    public var hasActivity: Bool { itemCount > 0 || hasGap }
 
     public var id: Date { date }
     public var isSelectable: Bool { isInMonth && !isFuture }
@@ -64,7 +67,8 @@ public struct MonthGrid: Equatable {
         _ items: [LedgerItem<ID>],
         month: Date,
         now: Date,
-        calendar: Calendar
+        calendar: Calendar,
+        gapDates: [Date] = []
     ) -> MonthGrid {
         let monthStart = Ledger.month(of: month, calendar: calendar)
         let figures = PeriodFigures(items, period: .month, start: monthStart, calendar: calendar)
@@ -76,6 +80,7 @@ public struct MonthGrid: Equatable {
         let trailing = (7 - ((leading + dayCount) % 7)) % 7
         let totalCells = leading + dayCount + trailing
 
+        let gapDays = Set(gapDates.map { calendar.startOfDay(for: $0) })
         let days = Dictionary(uniqueKeysWithValues: figures.chartBuckets.map { ($0.start, $0) })
 
         var cells: [CalendarDayCell] = []
@@ -101,7 +106,8 @@ public struct MonthGrid: Equatable {
                 isFuture: isFuture,
                 incoming: bucket?.incoming ?? 0,
                 outgoing: bucket?.outgoing ?? 0,
-                itemCount: bucket?.itemCount ?? 0
+                itemCount: bucket?.itemCount ?? 0,
+                hasGap: isInMonth && gapDays.contains(dayDate)
             ))
         }
 
@@ -114,7 +120,7 @@ public struct MonthGrid: Equatable {
         let defaultSelectedDay: Date
         if currentMonth == monthStart {
             defaultSelectedDay = todayStart
-        } else if let lastWithItems = inMonthCells.last(where: { $0.isSelectable && $0.itemCount > 0 }) {
+        } else if let lastWithItems = inMonthCells.last(where: { $0.isSelectable && $0.hasActivity }) {
             defaultSelectedDay = lastWithItems.date
         } else if let lastSelectable = inMonthCells.last(where: \.isSelectable) {
             defaultSelectedDay = lastSelectable.date

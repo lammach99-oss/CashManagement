@@ -116,7 +116,7 @@ struct WaitingSection: View {
 
     @MainActor
     private func handleRecordTapped(_ occurrence: RecurringOccurrence) {
-        if occurrence.entry.amount == nil {
+        if occurrence.needsSheet {
             recordingOccurrence = occurrence
             return
         }
@@ -156,6 +156,7 @@ struct WaitingSection: View {
 private struct WaitingOccurrenceRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    @State private var confirmingSkip = false
     let occurrence: RecurringOccurrence
     let categoryName: String?
     let referenceNow: Date
@@ -183,23 +184,28 @@ private struct WaitingOccurrenceRow: View {
         let formatted = calendar.isDate(date, equalTo: referenceNow, toGranularity: .year)
             ? LedgerFormat.dayMonth(date, calendar: calendar)
             : LedgerFormat.dayMonthYear(date, calendar: calendar)
-        return "Kỳ ngày \(formatted)"
+        return "Kỳ ngày \(formatted) · \(paymentText)"
+    }
+
+    private var paymentText: String {
+        occurrence.paymentCardName ?? "Chỉ ghi lại"
     }
 
     private var spokenDueDate: String {
         let calendar = LedgerFormat.calendar
         let date = occurrence.entry.date
-        return "Kỳ ngày \(LedgerFormat.shortDate(date, calendar: calendar))"
+        let year = calendar.isDate(date, equalTo: referenceNow, toGranularity: .year)
+            ? "" : " năm \(calendar.component(.year, from: date))"
+        return "Kỳ ngày \(LedgerFormat.shortDate(date, calendar: calendar))\(year)"
+    }
+
+    private var amountText: String {
+        guard let amount = occurrence.entry.amount else { return "nhập khi ghi" }
+        return LedgerFormat.signedAmount(amount, direction: occurrence.entry.direction)
     }
 
     private var infoVoiceOverLabel: String {
-        let amountPart: String
-        if let amount = occurrence.entry.amount {
-            amountPart = LedgerFormat.signedAmount(amount, direction: occurrence.entry.direction)
-        } else {
-            amountPart = "nhập khi ghi"
-        }
-        return LedgerFormat.spoken("\(displayTitle), \(spokenDueDate), \(amountPart)")
+        LedgerFormat.spoken("\(displayTitle), \(spokenDueDate), \(paymentText), \(amountText)")
     }
 
     var body: some View {
@@ -300,18 +306,28 @@ private struct WaitingOccurrenceRow: View {
         } message: {
             Text(warningMessage)
         }
-        .accessibilityLabel(LedgerFormat.spoken("Ghi \(displayTitle)"))
+        .accessibilityLabel(LedgerFormat.spoken("Ghi \(displayTitle), \(spokenDueDate), \(paymentText)"))
     }
 
     private var skipButton: some View {
-        Button(action: onSkip) {
-            Text("Bỏ qua tháng này")
+        Button {
+            confirmingSkip = true
+        } label: {
+            Text("Bỏ qua kỳ này")
                 .font(AppFont.labelMedium)
                 .foregroundStyle(LedgerColors.secondaryText)
                 .frame(minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
-        .accessibilityLabel(LedgerFormat.spoken("Bỏ qua tháng này cho \(displayTitle)"))
+        .holdsSync(while: confirmingSkip)
+        .confirmationDialog("Bỏ qua kỳ này?", isPresented: $confirmingSkip, titleVisibility: .visible) {
+            Button("Bỏ qua kỳ này", role: .destructive, action: onSkip)
+            Button("Hủy", role: .cancel) {}
+        } message: {
+            let date = LedgerFormat.dayMonthYear(occurrence.entry.date, calendar: LedgerFormat.calendar)
+            Text("\(displayTitle), kỳ ngày \(date), \(amountText). Kỳ này sẽ không hiện lại trong Chờ ghi.")
+        }
+        .accessibilityLabel(LedgerFormat.spoken("Bỏ qua kỳ này, \(displayTitle), \(spokenDueDate)"))
     }
 }
