@@ -161,14 +161,14 @@ struct CreditLinkPickerSheet: View {
                     }
                 }
             }
-            .alert("Tính khoản này vào chi tiêu?", isPresented: $confirmingSpending) {
+            .alert("Tính khoản này vào tổng?", isPresented: $confirmingSpending) {
                 Button("Gắn và tính") {
                     select(pendingCreditID, confirmed: true)
                     pendingCreditID = nil
                 }
                 Button("Hủy", role: .cancel) { pendingCreditID = nil }
             } message: {
-                Text("Khoản này đang được xem là trùng nên chưa tính. Nếu tiếp tục, khoản này sẽ vào chi tiêu và có thể trừ vào thẻ.")
+                Text("Có khoản đang được xem là trùng nên chưa tính. Nếu tiếp tục, khoản đó sẽ được tính và có thể làm thay đổi số dư hoặc dư nợ.")
             }
             .alert("Lỗi dữ liệu", isPresented: hasError) {
                 Button("Đóng", role: .cancel) {}
@@ -183,7 +183,7 @@ struct CreditLinkPickerSheet: View {
 
     private func select(_ id: PersistentIdentifier?, confirmed: Bool = false) {
         do {
-            try CreditStore.link(notice: noticeID, to: id, confirmedSpending: confirmed, in: context)
+            try CreditStore.link(notice: noticeID, to: id, confirmed: confirmed, in: context)
             dismiss()
         } catch EntryError.confirm {
             pendingCreditID = id

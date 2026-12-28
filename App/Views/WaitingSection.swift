@@ -80,7 +80,7 @@ struct WaitingSection: View {
     private var sectionHeader: some View {
         Text("Chờ ghi")
             .font(AppFont.sectionHeading)
-            .foregroundStyle(.primary)
+            .foregroundStyle(LedgerColors.accent)
             .textCase(nil)
             .holdsSync(while: showingWarningsConfirm)
             .alert("Lỗi dữ liệu", isPresented: hasError) {

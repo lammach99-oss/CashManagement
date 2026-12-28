@@ -161,6 +161,8 @@ struct RecordQuickEntryIntent: AppIntent {
                     break
                 }
                 try await requestConfirmation(dialog: "Có thể trùng với giao dịch \(money) từ \(existing.sourceName). Vẫn lưu?")
+            case .released:
+                break
             case .notEnough(let name, let balance):
                 if !AppLock.shared.maySpeakAmounts {
                     try await requestConfirmation(dialog: "Ví không đủ tiền. Vẫn lưu và dùng hết số dư?")

@@ -562,7 +562,7 @@ struct TransactionsView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(verbatim: headerTitle)
                         .font(AppFont.sectionHeading)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(LedgerColors.accent)
                         .textCase(nil)
                     Spacer(minLength: 8)
                     if let dayTotal {

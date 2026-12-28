@@ -543,9 +543,13 @@ final class SyncRecords {
                 $0.isCreditOpening == row.isCreditOpening && $0.memo == row.memo &&
                 abs($0.receivedAt.timeIntervalSince(row.receivedAt)) <= 60
             }) {
-                candidates[row.amount]?.remove(at: match)
-                row.possibleDuplicate = true
-                row.coveredAt = nil
+                let peer = candidates[row.amount]?.remove(at: match)
+                // Keep the copy that agrees with the merged loan setting, whichever device synced first.
+                var held = row
+                if let peer, let loan = row.credit, loan.kind == .loan, row.transferKind != peer.transferKind,
+                   (row.transferKind == nil) == loan.paymentsAreSpending { held = peer }
+                held.possibleDuplicate = true
+                held.coveredAt = nil
             }
         }
     }

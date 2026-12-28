@@ -107,6 +107,75 @@ extension PostingTests {
          .init(id: "saving")]
     }
 
+    func testReceiptPostsAtPaymentTimeOnBothCards() throws {
+        let later = [notice("reading", 50, 7, .incoming, balance: 900)]
+        var book = Book(rows: later, cards: wallets())
+        var move = entry("move", 40, card: "cash")
+        move.otherCard = "bank"
+        try book.apply(.entry(move, atPayment: true), now: now)
+        XCTAssertEqual(book.wallet("cash")?.amount, 377)
+        XCTAssertEqual(book.wallet("bank")?.amount, 900, "The later reading already has the money")
+        move = entry("move", 60, card: "cash")
+        move.otherCard = "bank"
+        try book.apply(.entry(move, atPayment: true), now: now)
+        XCTAssertEqual(book.wallet("cash")?.amount, 377)
+        XCTAssertEqual(book.wallet("bank")?.amount, 1_023)
+        XCTAssertTrue(book.warnings.isEmpty)
+    }
+
+    func testCorrectedPaymentTimeCrossesTheReadingButOtherEditsKeepIt() throws {
+        let cards: [Book.Card] = [.init(id: "cash", role: .cash, typed: 500, updatedAt: time(100))]
+        var book = Book(cards: cards)
+        try book.apply(.entry(entry("r", 120, 40, card: "cash"), atPayment: true), now: now)
+        XCTAssertEqual(book.preview, .remaining(460))
+        try book.apply(.entry(entry("r", 90, 40, card: "cash"), atPayment: true), now: now)
+        XCTAssertEqual(book.preview, .remaining(500))
+        XCTAssertEqual(book.wallet("cash")?.amount, 500)
+        try book.apply(.entry(entry("r", 90, 70, card: "cash"), atPayment: true), now: now)
+        XCTAssertEqual(book.wallet("cash")?.amount, 500)
+        try book.apply(.entry(entry("r", 130, 70, card: "cash"), atPayment: true), now: now)
+        XCTAssertEqual(book.wallet("cash")?.amount, 430)
+
+        // Older versions posted a completed notice when it was saved. Keep that until its date changes.
+        var old = entry("old", 90, 30, card: "cash")
+        old.enteredAt = time(150)
+        old.delta = -30
+        book = Book(rows: [old], cards: cards)
+        var edit = entry("old", 90, 30, card: "cash")
+        edit.categoryID = "food"
+        try book.apply(.entry(edit, atPayment: true), now: now)
+        XCTAssertEqual(book.wallet("cash")?.amount, 470)
+
+        // An ordinary entry changes today's balance whatever date it carries.
+        try book.apply(.entry(entry("hand", 10, 20, card: "cash")), now: now)
+        XCTAssertEqual(book.wallet("cash")?.amount, 450)
+    }
+
+    func testReceiptOlderThanTheDebtReadingIsNotOwedAgain() throws {
+        for (at, owed) in [(90.0, Int64(500)), (110, 600)] {
+            var book = Book(rows: [], cards: wallets(), creditBalances: ["visa": (typed: 500, date: time(100))])
+            var row = entry("r", at, 100)
+            row.creditID = "visa"
+            row.creditKind = .card
+            try book.apply(.entry(row, atPayment: true), now: now)
+            XCTAssertEqual(book.preview, .owed(owed))
+        }
+    }
+
+    func testUndoingOneCountedCopyLetsAnotherTakeItsPlace() throws {
+        var book = Book(cards: wallets())
+        try book.apply(.entry(entry("hand", 10, card: "cash")), now: now)
+        try book.apply(.notice(notice("a", 12, balance: 877)), now: now)
+        try book.apply(.count("a", true), now: now)
+        try book.apply(.notice(notice("b", 13, balance: 877)), now: now)
+        try book.apply(.delete("hand"), now: now)
+        let before = book.rows.values.filter { !$0.possibleDuplicate }.count
+        try book.apply(.count("a", false), now: now)
+        XCTAssertLessThanOrEqual(book.rows.values.filter { !$0.possibleDuplicate }.count, before)
+        XCTAssertEqual(book.rows["a"]?.countedByUser, false)
+        XCTAssertEqual(book.rows.values.filter { !$0.possibleDuplicate }.count, 1)
+    }
+
     func testMatchedBankReadingAndPartialDebitFallback() throws {
         var book = Book(cards: wallets(0))
         try book.apply(.entry(entry("income", 1, 100_000, .incoming, card: "bank")), now: time(1))
@@ -1020,7 +1089,7 @@ extension PostingTests {
         XCTAssertEqual(late.rows["sent"]?.item.isCounted, true)
     }
 
-    func testLinkPreviewOnlyAsksWhenHeldPaymentStartsCounting() throws {
+    func testLinkPreviewAsksWheneverHeldPaymentIsReleased() throws {
         let book = try posted([purchase(), bank("bank", 10, "Mua hàng")])
         let held = try XCTUnwrap(book.rows["shop"])
         XCTAssertTrue(held.possibleDuplicate)
@@ -1028,8 +1097,8 @@ extension PostingTests {
             var preview = book
             try preview.apply(.link("shop", .init("loan", kind: .loan, spending: spending)), now: now)
             let linked = try XCTUnwrap(preview.rows["shop"])
-            XCTAssertEqual(linked.startsSpending(from: held), spending)
-            XCTAssertFalse(linked.startsSpending(from: linked))
+            XCTAssertTrue(linked.releasesHold(from: held))
+            XCTAssertFalse(linked.releasesHold(from: linked))
         }
         XCTAssertEqual(book.rows["shop"], held)
         XCTAssertNil(held.creditID)
@@ -1041,7 +1110,7 @@ extension PostingTests {
         try matched.apply(.link("payment", .init("loan", kind: .loan, spending: true)), now: now)
         let linked = try XCTUnwrap(matched.rows["payment"])
         XCTAssertTrue(linked.possibleDuplicate)
-        XCTAssertFalse(linked.startsSpending(from: payment))
+        XCTAssertFalse(linked.releasesHold(from: payment))
     }
 
     func testUndoCountPreviewExplainsEachProtectedChoice() throws {

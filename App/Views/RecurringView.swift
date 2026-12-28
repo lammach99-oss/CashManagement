@@ -135,7 +135,7 @@ struct RecurringView: View {
             } header: {
                 Text("Lịch lặp lại")
                     .font(AppFont.sectionHeading)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(LedgerColors.accent)
                     .textCase(nil)
             }
         }

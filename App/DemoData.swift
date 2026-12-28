@@ -240,9 +240,11 @@ enum DemoScreen: String {
         else { fatalError("screenCheck: missing role") }
 
         let wallet = try EntryStore.cards(in: context)
-        guard try EntryStore.receiptCard(at: earlier, in: context).covered,
-              try EntryStore.receiptCard(at: earlier.addingTimeInterval(-1), in: context).card == .none,
-              try EntryStore.receiptCard(at: taken, in: context).card == .asset(id),
+        func covered(_ date: Date, _ card: PersistentIdentifier) throws -> Bool {
+            try !EntryStore.coveredCards(EntryDraft(date: date, card: .asset(card)), in: context).isEmpty
+        }
+        guard try EntryStore.wallet(.cash, in: context) == .asset(id), try covered(earlier, id),
+              try covered(earlier.addingTimeInterval(-1), id), try !covered(taken, id),
               AssetStore.moMoTarget(opened: bank.id, among: wallet) == id
         else { fatalError("screenCheck: receipt boundary") }
 
@@ -258,7 +260,7 @@ enum DemoScreen: String {
         else { fatalError("screenCheck: wrong entries after capture") }
         try NoticeStore.record(BankNotice(source: .techcombank, title: "+ VND 12,000", subtitle: "",
                                           body: "Số dư: VND 312,000", receivedAt: taken), in: context)
-        guard try EntryStore.receiptCard(at: taken.addingTimeInterval(1), in: context).card == .asset(id)
+        guard try !covered(taken.addingTimeInterval(1), id)
         else { fatalError("screenCheck: a later debit is not a balance reading") }
         let debit = EntryDraft(amount: 900, card: .asset(bank.id))
         try EntryStore.save(debit, editing: nil, accepting: [], in: context)
@@ -270,16 +272,16 @@ enum DemoScreen: String {
                 context.insert(row)
                 try AfterSave.saveOnly(context)
                 let draft = try EntryStore.draft(for: row.persistentModelID, in: context)
-                guard draft.card == (offset > 0 ? .asset(target) : .none)
+                guard draft.card == .asset(target), try covered(draft.date, target) == (offset <= 0)
                 else { fatalError("screenCheck: unread notice balance boundary") }
             }
         }
         let paid = taken.addingTimeInterval(10)
         let picture = taken.addingTimeInterval(20)
         var receipt = EntryDraft(amount: 1_000, date: paid, card: .asset(id))
-        guard try EntryStore.preview(receipt, editing: nil, in: context) == .remaining(297_000)
+        guard try EntryStore.preview(receipt, editing: nil, receipt: true, in: context) == .remaining(297_000)
         else { fatalError("screenCheck: receipt preview") }
-        try EntryStore.save(receipt, editing: nil, accepting: [], receiptMarker: "Biên lai mẫu A", in: context)
+        let first = try EntryStore.save(receipt, editing: nil, accepting: [], receiptMarker: "Biên lai mẫu A", in: context)
         guard try EntryStore.cards(in: context).first(where: { $0.id == id })?.amount == 297_000
         else { fatalError("screenCheck: receipt debit") }
         receipt = EntryDraft(amount: 2_000, date: paid, card: .asset(id), targetCardID: bank.id)
@@ -292,6 +294,14 @@ enum DemoScreen: String {
         guard later.entryCount == 2, later.amount == 298_500,
               try EntryStore.cards(in: context).first(where: { $0.id == id })?.amount == later.amount
         else { fatalError("screenCheck: picture covers receipts but keeps later debit and manual entry") }
+        // A corrected payment time moves the receipt to the other side of the picture, and back.
+        for (date, amount) in [(taken.addingTimeInterval(25), Int64(297_500)), (paid, 298_500)] {
+            var edit = try EntryStore.draft(for: first, in: context)
+            edit.date = date
+            try EntryStore.save(edit, editing: first, accepting: [], in: context)
+            guard try EntryStore.cards(in: context).first(where: { $0.id == id })?.amount == amount
+            else { fatalError("screenCheck: corrected receipt time") }
+        }
         for target in [id, bank.id] {
             do {
                 try AssetStore.setAmount(1, id: target, asOf: earlier, in: context)
@@ -318,6 +328,38 @@ enum DemoScreen: String {
             try CreditStore.save(draft, editing: id, pictureAt: taken.addingTimeInterval(1), in: context)
             fatalError("screenCheck: ignored payment")
         } catch CreditError.olderPicture {}
+        // A lower debt read after paying must not reopen the cycle, with or without a stored bill.
+        let day = LedgerFormat.calendar.component(.day, from: Date())
+        for bill in [nil, Int64(90_000)] {
+            var card = CreditDraft(kind: .card, name: "Thẻ đã trả", amount: 100_000, remindersOn: false)
+            card.schedule = .monthly(dueDay: day, statementDay: nil)
+            card.billed = bill
+            let paid = try CreditStore.save(card, editing: nil, screenDue: bill == nil ? nil : Date(), in: context)
+            try CreditStore.markSettled(id: paid, in: context)
+            card = try CreditStore.draft(for: paid, in: context)
+            card.amount = 30_000
+            try CreditStore.save(card, editing: paid, pictureAt: Date(), in: context)
+            let status = try CreditStore.find(paid, in: context).status(now: Date())
+            guard status.state == .settled, status.owed == 30_000 else { fatalError("screenCheck: reopened paid cycle") }
+            try CreditStore.markSettled(id: paid, undo: true, in: context)
+            guard try CreditStore.newMove(for: paid, in: context).amount == 30_000 else { fatalError("screenCheck: undo paid mark") }
+        }
+        // Undoing the mark brings back the unpaid part of the bill, not purchases made after it closed.
+        var plain = CreditDraft(kind: .card, name: "Thẻ trả dần", amount: 100_000, remindersOn: false)
+        plain.schedule = .monthly(dueDay: day, statementDay: nil)
+        let partly = try CreditStore.save(plain, editing: nil, in: context)
+        _ = try CreditStore.record(CreditMoveDraft(creditID: partly, transfer: .payDebt, amount: 60_000), accepting: [], in: context)
+        try CreditStore.markSettled(id: partly, in: context)
+        plain = try CreditStore.draft(for: partly, in: context)
+        plain.amount = 70_000
+        try CreditStore.save(plain, editing: partly, pictureAt: Date(), in: context)
+        try CreditStore.markSettled(id: partly, undo: true, in: context)
+        guard try CreditStore.newMove(for: partly, in: context).amount == 40_000 else { fatalError("screenCheck: undo bill") }
+        // A purchase older than the debt reading is already in it.
+        let bought = try EntryStore.save(EntryDraft(amount: 5_000, date: Date().addingTimeInterval(-3600), card: .credit(partly)),
+                                         editing: nil, accepting: [], receiptMarker: EntryStore.receiptPrefix + "1", in: context)
+        guard try CreditStore.find(partly, in: context).status(now: Date()).owed == 70_000,
+              try EntryStore.record(bought, in: context).credit != nil else { fatalError("screenCheck: receipt on card") }
     }
 
     @MainActor
@@ -875,7 +917,11 @@ enum DemoScreen: String {
         let purchase = EntryDraft(amount: 100_000, card: .credit(card))
         let buy = try EntryStore.save(purchase, editing: nil, accepting: [], in: context)
         let first = try capture("- VND 100,000", "Số dư: VND 800,000")
-        try CreditStore.link(notice: first.persistentModelID, to: card, in: context)
+        do {
+            try CreditStore.link(notice: first.persistentModelID, to: card, in: context)
+            fatalError("Link released a held payment without asking")
+        } catch EntryError.confirm {}
+        try CreditStore.link(notice: first.persistentModelID, to: card, confirmed: true, in: context)
         let copy = try capture("- VND 100,000", "Số dư: VND 800,000")
         guard !first.matchesEntry, copy.possibleDuplicate,
               try EntryStore.warnings(for: purchase, editing: nil, in: context).isEmpty,
