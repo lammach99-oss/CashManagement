@@ -211,7 +211,7 @@ struct CategoryTransactionsView: View {
                     } header: {
                         Text(LedgerFormat.dayHeader(dayGroup.day, now: referenceNow, calendar: calendar))
                             .font(AppFont.sectionHeading)
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(LedgerColors.accent)
                             .textCase(nil)
                     }
                 }

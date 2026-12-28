@@ -110,7 +110,7 @@ struct MovePickerSheet: View {
         } header: {
             Text("Có thể cùng một lần chuyển")
                 .font(AppFont.sectionHeading)
-                .foregroundStyle(.primary)
+                .foregroundStyle(LedgerColors.accent)
                 .textCase(nil)
         }
     }
@@ -174,7 +174,7 @@ struct MovePickerSheet: View {
         } header: {
             Text("Thẻ còn lại")
                 .font(AppFont.sectionHeading)
-                .foregroundStyle(.primary)
+                .foregroundStyle(LedgerColors.accent)
                 .textCase(nil)
         }
     }

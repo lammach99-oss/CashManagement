@@ -162,7 +162,7 @@ struct GoldTradesView: View {
                 } header: {
                     Text("Đang giữ")
                         .font(AppFont.sectionHeading)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(LedgerColors.accent)
                         .textCase(nil)
                 }
             }
@@ -210,7 +210,7 @@ struct GoldTradesView: View {
             } header: {
                 Text("Giao dịch")
                     .font(AppFont.sectionHeading)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(LedgerColors.accent)
                     .textCase(nil)
             } footer: {
                 Text("Lãi tạm tính dùng giá tiệm mua vào, nên vàng vừa mua thường hiện lỗ.")

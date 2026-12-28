@@ -665,7 +665,7 @@ private struct DetailInfoSection: View {
         } header: {
             Text("Thông tin")
                 .font(AppFont.sectionHeading)
-                .foregroundStyle(.primary)
+                .foregroundStyle(LedgerColors.accent)
                 .textCase(nil)
         }
     }
