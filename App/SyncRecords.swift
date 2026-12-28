@@ -496,19 +496,21 @@ final class SyncRecords {
             card.walletRole = ""
             state.appendMessage("Thẻ \(card.name) đang lưu số lượng nên không nhận thông báo MoMo.")
         }
+        let now = Date()
+        for card in assets { try AssetPerformanceStore.adoptLatest(card, now: now, in: context) }
         let cards = assets.filter(\.usesGoldTrades)
         if cards.isEmpty, try context.fetchCount(FetchDescriptor<StoredGoldTrade>()) > 0 {
             try GoldTradeStore.linkCard(in: context)
         }
         for row in cards.dropFirst() {
-            if (row.entries ?? []).isEmpty && (row.otherEntries ?? []).isEmpty {
+            row.usesGoldTrades = false
+            if row.updatedAt == nil && row.holdingsData == nil &&
+                (row.entries ?? []).isEmpty && (row.otherEntries ?? []).isEmpty {
                 try RecurringStore.deletingCard(.asset(row.persistentModelID), in: context)
                 try AssetPerformanceStore.deleteHistory(of: row, in: context)
                 context.delete(row)
             } else {
-                row.usesGoldTrades = false
-                row.holdingsData = nil
-                row.amount = 0
+                state.appendMessage("Hai máy chọn hai thẻ khác nhau cho sổ vàng. Thẻ \(row.name) trở lại số đã nhập trước đó, hãy kiểm tra.")
             }
         }
     }

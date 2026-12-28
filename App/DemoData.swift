@@ -947,7 +947,7 @@ enum DemoScreen: String {
             try AssetStore.setHoldings([], id: cash.id, in: context)
             fatalError("Unpriced holdings left an old balance")
         } catch AssetError.missingPrice {}
-        try AssetStore.setAmount(400, id: cash.id, in: context)
+        try AssetStore.apply(400, mode: .set, id: cash.id, in: context)
 
         let card = try CreditStore.save(CreditDraft(kind: .card, name: "Thẻ", amount: 0), editing: nil, in: context)
         let purchase = EntryDraft(amount: 100_000, card: .credit(card))

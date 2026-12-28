@@ -154,6 +154,8 @@ enum RestoreFiles {
             try Data(contentsOf: sheet).write(to: candidate.appendingPathComponent(sheetName),
                                               options: .completeFileProtectionUntilFirstUserAuthentication)
         }
+        // The copy may hold fewer closes than this phone already asked for today.
+        for coin in Coins.all { UserDefaults.standard.removeObject(forKey: "CoinHistory.close." + coin.id) }
         try files.moveItem(at: candidate, to: next)
     }
 

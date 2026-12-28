@@ -19,7 +19,7 @@ enum AssetError: LocalizedError {
         case .olderPicture: return "Số dư trên thẻ mới hơn ảnh này. Hãy chụp ảnh mới."
         case .partialExpense: return "Có khoản chi sau lúc chụp chưa được trừ đủ vào thẻ. Hãy chụp ảnh mới."
         case .missingSalePrices: return "Chưa đủ giá để tính vốn bán. Hãy cập nhật giá."
-        case .missingPrice: return "Chưa có giá coin. Hãy nhập tiền nhận về hoặc thử lại sau."
+        case .missingPrice: return "Chưa có giá để tính. Hãy chọn Số tiền rồi gõ số đang có, hoặc thử lại sau."
         case .linkedGold: return "Thẻ này đang dùng sổ vàng. Hãy chỉnh giao dịch trong sổ vàng."
         case .emptyName: return "Hãy nhập tên thẻ."
         case .duplicateName: return "Tên thẻ này đã có. Hãy chọn tên khác."

@@ -31,22 +31,25 @@ public struct AssetChange {
             for case let .coin(id, count) in previous { old[id, default: 0] += count }
             for case let .coin(id, count) in next { remaining[id, default: 0] += count }
             var sold = Decimal.zero, total = Decimal.zero
-            if !old.isEmpty && old.keys.allSatisfy({ remaining[$0] == nil }) {
+            if !old.isEmpty && remaining.isEmpty {
                 self.sold = 1
                 self.total = 1
                 return
             }
-            for (id, count) in old {
-                guard let unit = old.count == 1 ? Decimal(1) : prices[id]?.vnd, unit > 0 else { return nil }
+            // Coins received in a swap keep their share of the cost. Only the part paid out in cash is sold.
+            let ids = Set(old.keys).union(remaining.keys)
+            for id in ids {
+                guard let unit = ids.count == 1 ? Decimal(1) : prices[id]?.vnd, unit > 0 else { return nil }
+                let count = old[id] ?? 0
                 total += count * unit
-                sold += max(0, count - (remaining[id] ?? 0)) * unit
+                sold += (count - (remaining[id] ?? 0)) * unit
             }
-            guard sold > 0, total >= sold else { return nil }
-            self.sold = sold
+            guard total > 0, sold <= total else { return nil }
+            self.sold = max(0, sold)
             self.total = total
         }
 
-        public var isValid: Bool { !sold.isNaN && !total.isNaN && sold > 0 && sold <= total }
+        public var isValid: Bool { !sold.isNaN && !total.isNaN && total > 0 && sold >= 0 && sold <= total }
     }
 
     public static func hasHeldCoins(_ changes: [AssetChange]) -> Bool {
@@ -147,7 +150,9 @@ public struct AssetPerformance {
         }
         // On ties a reading already includes the posting, and the bank wins over a typed reading.
         rows += Portfolio.bankTimeline(bank).map { AssetChange(date: $0.date, state: .typed($0.amount)) }
-        var events = postings.map { (date: $0.date, amount: $0.amount, change: Optional<AssetChange>.none) }
+        // Without a balance before the first reading, older postings say nothing about the value of their day.
+        let origin = rows.min { $0.date < $1.date }.flatMap { $0.before == nil ? $0.date : nil } ?? .distantPast
+        var events = postings.filter { $0.date > origin }.map { (date: $0.date, amount: $0.amount, change: Optional<AssetChange>.none) }
         events += rows.map { ($0.date, $0.moved, Optional($0)) }
         events.sort { $0.date < $1.date }
         var quotes = [Date: [String: CoinPrice]]()
@@ -188,23 +193,29 @@ public struct AssetPerformance {
                     before = Prices.value(of: holdings, gold: currentGold, coins: quotes[day] ?? [:], now: day).amount
                 }
                 var moved = event.amount
+                // A later absolute reading covers any correction to an older posting.
+                // Reconcile the covered difference as cash, so it cannot turn into a return.
+                if holdings.isEmpty, known, let captured = change?.before, let replayed = before, captured != replayed {
+                    let gap = Int64(clamping: Int128(captured) - Int128(replayed))
+                    if event.date > start, cost?.move(gap, before: replayed, sale: nil) == false { cost = nil }
+                    net += Int128(gap)
+                    added += Int128(max(0, gap))
+                    before = captured
+                }
                 if change == nil && holdings.isEmpty {
                     // Deleting a deposit can leave a negative raw sum. Only the visible delta moved.
                     let previous = max(0, total)
                     total += Int128(moved)
                     moved = Int64(clamping: max(0, total) - previous)
                 }
+                // Capital written for an empty card is what the first deposit brings, not an addition to it.
+                if holdings.isEmpty && known && before == 0 && moved > 0 && event.date > start { cost?.capital = 0 }
                 if event.date > start, cost?.move(moved, before: before, sale: change?.sale) == false {
                     cost = nil
                 }
                 net += Int128(moved)
                 added += Int128(max(0, moved))
                 guard let change else { known = true; continue }
-                // A later absolute reading covers any correction to an older posting.
-                // Reconcile the covered difference as cash, so it cannot turn into a return.
-                if holdings.isEmpty, let captured = change.before, let before, known {
-                    net += Int128(captured) - Int128(before)
-                }
                 if !holdings.isEmpty && history.points.isEmpty && initial == nil && net == Int128(moved) {
                     initial = change.before
                 }
@@ -248,7 +259,9 @@ public struct AssetPerformance {
                              firstBalance: Int64? = nil, quoted: Bool = true) {
             // A first reading without a cash movement establishes the opening balance.
             let initial = points.isEmpty && added == 0 && net == 0
-            let opening = points.last?.value ?? firstBalance ?? (initial ? value : 0)
+            // Money taken out of an unknown balance is not a gain either.
+            let unknown = Int64(clamping: max(0, Int128(value) - net))
+            let opening = points.last?.value ?? firstBalance ?? (initial ? value : added == 0 ? unknown : 0)
             let gain = Int128(value) - Int128(opening) - net
             let base = initial ? 0 : Int128(opening) + added
             let percent = base > 0 ? Double(gain) * 100 / Double(base) : nil

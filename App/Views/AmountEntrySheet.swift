@@ -175,7 +175,7 @@ struct AmountEntrySheet: View {
 
     private var amountValidationError: String? {
         guard !needsReveal else { return nil }
-        if asset.hasUnpricedHolding {
+        if asset.hasUnpricedHolding && mode != .set {
             return "Chưa có giá để tính phần chênh lệch."
         }
         guard let typed = entry.value, computedResult == nil else { return nil }

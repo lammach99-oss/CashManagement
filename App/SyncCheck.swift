@@ -109,6 +109,34 @@ enum SyncCheck {
         try AssetStore.setAmount(120, id: picture, asOf: Date(), moneyMoved: 20, in: context)
         let saved = try AssetPerformanceStore.load(picture, range: .all, in: context).performance
         try expect(saved.summary.capital == 120 && saved.days.first?.gain == 0, "picture deposit")
+        let taken = Date()
+        for amount: Int64 in [130, 140, 150] {
+            try AssetStore.setAmount(amount, id: picture, asOf: taken, moneyMoved: 10, in: context)
+        }
+        try expect(try AssetPerformanceStore.load(picture, range: .all, in: context).performance.summary.value == 150,
+                   "corrected picture keeps the last reading")
+
+        let ahead = try AssetStore.add(name: "Đồng hồ", in: context)
+        try AssetStore.setAmount(100, id: ahead, in: context)
+        let stored = try AssetStore.find(ahead, in: context)
+        guard let key = stored.syncKey else { throw AssetError.missing }
+        context.insert(StoredAssetChange(assetKey: key, date: Date().addingTimeInterval(86_400), amount: 900))
+        try context.save()
+        let total = try context.fetchCount(FetchDescriptor<StoredAssetChange>())
+        DailyTotal.record(in: context)
+        try expect(try context.fetchCount(FetchDescriptor<StoredAssetChange>()) == total &&
+                   AssetPerformanceStore.load(ahead, range: .all, in: context).performance.summary.value == 100,
+                   "future row stays out of today")
+
+        let bought = try AssetStore.add(name: "Mua coin", in: context)
+        try AssetStore.setAmount(100, id: bought, in: context)
+        try AssetStore.setHoldings(one, id: bought, moneyMoved: 50, in: context)
+        let before = try AssetPerformanceStore.load(bought, range: .all, in: context).performance.summary
+        try AssetPerformanceStore.removeCapital(for: bought, in: context)
+        try AssetPerformanceStore.setCapital(50, date: Date(), for: bought, in: context)
+        try expect(try before.capital == 50 &&
+                   AssetPerformanceStore.load(bought, range: .all, in: context).performance.summary == before,
+                   "typing the same opening again counts it once")
     }
 
     private static func checkDemoHistory() async throws {
@@ -476,6 +504,18 @@ enum SyncCheck {
             let rows = try context.fetch(FetchDescriptor<StoredAssetChange>())
             let payments = rows.filter { $0.assetKey == card.syncKey && $0.moved != 0 }.map(\.moved)
             try expect(payments.sorted() == [1_000, 2_000], "both devices keep both payments")
+        }
+        for context in [a, b] {
+            let card = try asset("Sổ mẫu", in: context)
+            try AssetStore.apply(context === a ? 20 : 30, mode: .add, id: card.persistentModelID,
+                                 moneyMoved: context === a ? 20 : 30, in: context)
+        }
+        try await converge("two deposits made offline")
+        for context in [a, b] {
+            let card = try asset("Sổ mẫu", in: context)
+            let chart = try AssetPerformanceStore.load(card.persistentModelID, range: .all, in: context).performance
+            try expect(chart.summary.value == card.wallet(bank: nil).amount && chart.days.first?.gain == 0,
+                       "wallet and chart agree after a conflict")
         }
         let settled = script.pushes
         try await converge("settled change log")
@@ -1482,7 +1522,7 @@ enum SyncCheck {
         let assets = try a.fetch(FetchDescriptor<StoredAsset>())
         try expect(assets.filter(\.usesGoldTrades).count == 1 && winner.usesGoldTrades &&
                    !assets.contains { $0.syncKey == "zz-empty" }
-                   && !used.usesGoldTrades && used.amount == 0, "one gold card and retained posting")
+                   && !used.usesGoldTrades && used.amount == 1_000, "one gold card and retained posting")
         try checkGoldSelection()
         try checkBackupEligibility()
         let isolated = try DemoScreen.empty.makeContainer()

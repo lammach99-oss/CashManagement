@@ -422,11 +422,14 @@ enum EntryDemo {
         try AssetStore.setAmount(12_000_000, id: card.id, in: context)
         let debit = try save(EntryDraft(amount: 80_000, card: .asset(card.id)), in: context)
         guard let asset = debit.card else { fatalError("Lost card") }
-        let typedAt = asset.updatedAt
         try AssetStore.setHoldings([.gold(chi: 1)], id: card.id, in: context)
-        try AssetStore.setHoldings([], id: card.id, in: context)
-        guard asset.amount == 12_000_000, asset.updatedAt == typedAt,
-              try balance(card.id, in: context) == 11_920_000 else { fatalError("Missing quote erased manual state") }
+        do {
+            try AssetStore.setHoldings([], id: card.id, in: context)
+            fatalError("Missing quote froze an unknown value")
+        } catch AssetError.missingPrice {}
+        try AssetStore.apply(11_920_000, mode: .set, id: card.id, in: context)
+        guard asset.holdingsData == nil, try balance(card.id, in: context) == 11_920_000
+        else { fatalError("Missing quote blocked a typed amount") }
 
         let quote = StoredGoldDay(kind: .sjc, quote: GoldDay(day: Date(), buy: 150_000_000, sell: 151_000_000))
         context.insert(quote)

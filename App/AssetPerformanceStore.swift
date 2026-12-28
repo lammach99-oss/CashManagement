@@ -122,22 +122,23 @@ enum AssetPerformanceStore {
         guard let key = card.syncKey else { throw AssetError.save }
         let date = card.holdingsData == nil ? card.updatedAt : now
         guard let date else { return }
-        var query = FetchDescriptor<StoredAssetChange>(predicate: #Predicate { $0.assetKey == key },
+        // A row written while the clock was ahead must not hide the current state.
+        var query = FetchDescriptor<StoredAssetChange>(predicate: #Predicate { $0.assetKey == key && $0.date <= date },
             sortBy: [SortDescriptor(\.date, order: .reverse), SortDescriptor(\.key, order: .reverse)])
         query.fetchLimit = 1
         let latest = try context.fetch(query).first
         if let data = card.holdingsData {
             if latest?.holdingsData == data { return }
             if let latest, try latest.change().state == .holdings(card.holdings()) { return }
-        } else if let latest, latest.date >= date {
-            if latest.date == date && latest.amount == card.amount { return }
+        } else if let latest, latest.date == date {
+            if latest.amount == card.amount { return }
             let existing = FetchDescriptor<StoredAssetChange>(predicate: #Predicate {
                 $0.assetKey == key && $0.date == date
             })
             if try context.fetch(existing).contains(where: { $0.amount == card.amount }) { return }
         }
         var before: Int64?
-        if let latest, latest.date <= date, !card.isAutomatic {
+        if let latest, !card.isAutomatic {
             if let amount = latest.amount {
                 before = WalletBalance(typed: amount, updatedAt: latest.date,
                                        entries: entries(card, through: date)).amount
@@ -147,6 +148,20 @@ enum AssetPerformanceStore {
         }
         context.insert(StoredAssetChange(assetKey: key, date: date, amount: card.holdingsData == nil ? card.amount : nil,
                                          holdingsData: card.holdingsData, before: before))
+    }
+
+    // The merge keeps one device's balance but every row of the log. The newest row is the balance to show.
+    static func adoptLatest(_ card: StoredAsset, now: Date, in context: ModelContext) throws {
+        guard !card.usesGoldTrades, card.holdingsData == nil, let key = card.syncKey, let date = card.updatedAt
+        else { return }
+        var query = FetchDescriptor<StoredAssetChange>(predicate: #Predicate {
+            $0.assetKey == key && $0.date > date && $0.date <= now
+        }, sortBy: [SortDescriptor(\.date, order: .reverse), SortDescriptor(\.key, order: .reverse)])
+        query.fetchLimit = 1
+        guard let row = try context.fetch(query).first, row.holdingsData == nil || card.role == nil else { return }
+        if let amount = row.amount { card.amount = amount }
+        card.holdingsData = row.holdingsData
+        card.updatedAt = row.date
     }
 
     static func deleteHistory(of asset: StoredAsset, in context: ModelContext) throws {
@@ -225,7 +240,15 @@ enum AssetPerformanceStore {
             if let existing, calendar.isDate(existing.date, inSameDayAs: day) {
                 start = existing.date
             } else {
-                start = day
+                // The amount paid on that day is the first purchase, so its own row must not add it again.
+                let query = FetchDescriptor<StoredAssetChange>(predicate: #Predicate { $0.assetKey == key },
+                                                               sortBy: [SortDescriptor(\.date)])
+                let purchase = try context.fetch(query).first { try AssetChange.hasHeldCoins([$0.change()]) }
+                if let purchase, purchase.moved > 0, calendar.isDate(purchase.date, inSameDayAs: day) {
+                    start = purchase.date
+                } else {
+                    start = day
+                }
             }
         }
         try AfterSave.begin(in: context)
@@ -253,9 +276,16 @@ enum AssetPerformanceStore {
         let kind = try Self.kind(asset)
         let now = Date()
         let prices = PriceStore.shared
-        let query = FetchDescriptor<StoredAssetChange>(predicate: #Predicate { $0.assetKey == key },
+        let query = FetchDescriptor<StoredAssetChange>(predicate: #Predicate { $0.assetKey == key && $0.date <= now },
                                                        sortBy: [SortDescriptor(\.date), SortDescriptor(\.key)])
-        let changes: [AssetChange] = kind == .book ? [] : try context.fetch(query).map { try $0.change() }
+        var rows = kind == .book ? [] : try context.fetch(query)
+        // Two readings of one picture share its time. The card tells which one was kept.
+        if asset.holdingsData == nil, let date = asset.updatedAt,
+           let kept = rows.lastIndex(where: { $0.date == date && $0.amount == asset.amount }),
+           let last = rows.lastIndex(where: { $0.date == date }) {
+            rows.insert(rows.remove(at: kept), at: last)
+        }
+        let changes: [AssetChange] = try rows.map { try $0.change() }
         let items = changes.flatMap { $0.state.holdings }
         var gold = [GoldKind: [GoldDay]]()
         if kind == .book || items.contains(where: { if case .gold = $0 { return true }; return false }) {
