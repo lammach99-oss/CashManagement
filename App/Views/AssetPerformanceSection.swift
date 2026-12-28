@@ -148,7 +148,7 @@ struct AssetPerformanceSection: View {
                 .init("ROI", missingToday ? "–" : total.roi.map(PerformanceFormat.percent) ?? "–", color)
             ])
             if history.kind == .book, let realised = total.realised, realised != 0 {
-                let title = LedgerFormat.hidesAmounts ? "Đã chốt" : realised < 0 ? "Lỗ đã chốt" : "Lãi đã chốt"
+                let title = LedgerFormat.hidesAmounts ? "Đã chốt" : realised < 0 ? "Lỗ đã chốt" : "Lời đã chốt"
                 let line = "\(title) \(LedgerFormat.netAmount(realised))"
                 Text(verbatim: line)
                     .font(AppFont.label)
@@ -171,6 +171,7 @@ enum PerformanceFormat {
 
     static func percent(_ value: Double, hidden: Bool) -> String {
         guard !hidden else { return LedgerFormat.maskedAmount }
+        let value = (value * 10).rounded() / 10
         let sign = value > 0 ? "+" : value < 0 ? "−" : ""
         return sign + abs(value).formatted(.number.locale(LedgerFormat.locale).precision(.fractionLength(1))) + "%"
     }
@@ -199,7 +200,7 @@ private struct PerformanceChart: View {
 
         VStack(alignment: .leading, spacing: 8) {
             if let point = selected ?? series.points.last {
-                readout(point).padding(.bottom, 4)
+                readout(point).padding(.bottom, 6)
             }
 
             if points.count >= 2 {

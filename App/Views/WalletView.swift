@@ -1063,10 +1063,13 @@ struct WalletFigures: View {
     private func figure(_ item: Item) -> some View {
         let stacked = dynamicTypeSize.isAccessibilitySize
         let content = VStack(alignment: .leading, spacing: stacked ? 2 : 3) {
-            Text(item.label)
-                .font(AppFont.label)
-                .foregroundStyle(LedgerColors.secondaryText)
-                .lineLimit(stacked ? nil : 1)
+            HStack(spacing: 4) {
+                Text(item.label)
+                    .font(AppFont.label)
+                    .lineLimit(stacked ? nil : 1)
+                if item.edit != nil { Image(systemName: "pencil").font(AppFont.caption) }
+            }
+            .foregroundStyle(LedgerColors.secondaryText)
             if stacked {
                 AmountText(value: item.value)
                     .font(AppFont.strong)

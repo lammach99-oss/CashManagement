@@ -48,6 +48,14 @@ struct CapitalSheet: View {
         entry.value != initialAmount || (coins && purchaseDate != initialDate)
     }
 
+    private var datePicker: some View {
+        DatePicker("Ngày mua", selection: $purchaseDate, in: ...Date(), displayedComponents: .date)
+            .environment(\.timeZone, Prices.calendar.timeZone)
+            .environment(\.locale, LedgerFormat.locale)
+            .font(AppFont.rowTitle)
+            .frame(minHeight: 44)
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -64,19 +72,24 @@ struct CapitalSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
 
                     if coins {
-                        DatePicker("Ngày mua", selection: $purchaseDate, in: ...Date(), displayedComponents: .date)
-                            .environment(\.timeZone, Prices.calendar.timeZone)
-                            .environment(\.locale, LedgerFormat.locale)
-                            .font(AppFont.rowTitle)
-                            .frame(minHeight: 44)
+                        if dynamicTypeSize.isAccessibilitySize {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Ngày mua").font(AppFont.rowTitle).accessibilityHidden(true)
+                                datePicker.labelsHidden()
+                            }
+                        } else {
+                            datePicker
+                        }
                     }
                     if existing {
                         Button(role: .destructive) { confirmingRemoval = true } label: {
                             Text("Xóa vốn")
                                 .font(AppFont.rowTitle)
+                                .foregroundStyle(LedgerColors.destructive)
                                 .frame(minHeight: 44)
                                 .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
                         .confirmationDialog("Xóa vốn?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
                             Button("Xóa vốn", role: .destructive) { save(removing: true) }
                             Button("Hủy", role: .cancel) {}

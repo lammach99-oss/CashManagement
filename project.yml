@@ -32,8 +32,8 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
-        MARKETING_VERSION: "1.7.2"
-        CURRENT_PROJECT_VERSION: "10"
+        MARKETING_VERSION: "1.7.3"
+        CURRENT_PROJECT_VERSION: "11"
 schemes:
   CashManagement:
     build:

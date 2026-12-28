@@ -359,7 +359,8 @@ struct HistoryAxes: ViewModifier {
             }
             .chartXAxis {
                 AxisMarks(values: xAxisDates) { value in
-                    AxisValueLabel {
+                    // The outer dates stay inside the plot, or the chart drops the last one.
+                    AxisValueLabel(anchor: value.index == 0 ? .topLeading : value.index == value.count - 1 ? .topTrailing : .top) {
                         if let date = value.as(Date.self) {
                             Text(verbatim: LedgerFormat.dayMonth(date, calendar: calendar))
                                 .font(AppFont.axis)

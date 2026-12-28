@@ -139,7 +139,7 @@ struct WalletCardDetail: View {
             AssetPerformanceSection(asset: asset, referenceNow: referenceNow, onRefreshPrices: onRefreshPrices)
                 .id(AssetPerformanceSection.Anchor(id: asset.id))
                 .padding(.horizontal, 20)
-                .padding(.top, 18)
+                .padding(.top, canTakeEntries && asset.holdings.isEmpty ? 8 : 18)
 
             if showsGoldTrades {
                 goldTradesSection

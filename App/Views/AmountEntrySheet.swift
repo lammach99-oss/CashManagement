@@ -287,9 +287,6 @@ struct AmountEntrySheet: View {
                     .padding(.top, 12)
                     .padding(.bottom, 16)
                 }
-                #if DEBUG
-                .defaultScrollAnchor(DemoScreen.variant == .amountMoved ? .bottom : nil)
-                #endif
                 .readableColumn()
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
