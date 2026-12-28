@@ -5,6 +5,7 @@ import SwiftData
 import UIKit
 
 enum DemoScreen: String {
+    case chartGold, chartCoin, chartFund, chartNoCapital, chartBank, capitalForm, amountMoved
     case balancePage, balancePick, balanceCard
     case screenA, screenB, screenUnknown, screenCheck, screenCard, screenNotices
     case syncUpdate, syncDamaged, syncTakeOver, syncProgress
@@ -33,7 +34,9 @@ enum DemoScreen: String {
     static var current: DemoScreen? {
         switch variant {
         case .reportDay, .reportPast: return .report
-        case .walletRing: return .wallet
+        case .chartGold: return .cardOpenGold
+        case .chartBank: return .cardOpen
+        case .walletRing, .chartCoin, .chartFund, .chartNoCapital, .capitalForm, .amountMoved: return .wallet
         default: return variant
         }
     }
@@ -55,7 +58,38 @@ enum DemoScreen: String {
     }
 
     @MainActor
+    private static func checkMovementInputs() {
+        guard AmountEntrySheet.difference(from: 100, to: 125) == 25,
+              AmountEntrySheet.difference(from: 100, to: 70) == -30,
+              AmountEntrySheet.difference(from: 100, to: 100) == nil,
+              AmountEntrySheet.difference(from: 100, to: nil) == nil else {
+            fatalError("screenCheck: amount difference")
+        }
+        let old: [Holding] = [.coin(id: "bitcoin", quantity: 1), .coin(id: "ethereum", quantity: 2)]
+        let more: [Holding] = [.coin(id: "bitcoin", quantity: 2), old[1]]
+        let mixed: [Holding] = [.coin(id: "ethereum", quantity: 3)]
+        var payment = CoinPayment()
+        guard CoinChange(from: old, to: [old[1], old[0]]) == nil,
+              CoinChange(from: old, to: more) == .increase,
+              CoinChange(from: old, to: [old[0]]) == .decrease,
+              CoinChange(from: old, to: mixed) == .mixed,
+              payment.isValid, payment.moneyMoved(for: .increase) == nil else {
+            fatalError("screenCheck: quantity change")
+        }
+        payment.text = "12.000"
+        guard payment.moneyMoved(for: .increase) == 12_000, payment.moneyMoved(for: .decrease) == -12_000,
+              payment.moneyMoved(for: .mixed) == 12_000, payment.moneyMoved(for: nil) == nil else {
+            fatalError("screenCheck: coin payment")
+        }
+        payment.paid = false
+        guard payment.moneyMoved(for: .mixed) == -12_000 else { fatalError("screenCheck: coin proceeds") }
+        payment.text = "12,5"
+        guard !payment.isValid else { fatalError("screenCheck: fractional payment") }
+    }
+
+    @MainActor
     private static func checkScreen(in context: ModelContext) async {
+        checkMovementInputs()
         let now = Date()
         let pngTime = "2026-12-26T03:00:00Z"
         guard let date = ScreenCapture.imageDate(original: nil, offset: nil, png: pngTime),

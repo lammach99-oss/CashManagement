@@ -51,6 +51,42 @@ struct CoinEntryRow: Identifiable, Equatable {
 enum QuantityFieldFocus: Hashable {
     case gold
     case coin(String)
+    case moneyMoved
+}
+
+enum CoinChange {
+    case increase, decrease, mixed
+
+    init?(from old: [Holding], to new: [Holding]) {
+        var quantities = [String: Decimal]()
+        for case let .coin(id, quantity) in old { quantities[id] = quantity }
+        var up = false
+        var down = false
+        for case let .coin(id, quantity) in new {
+            let previous = quantities.removeValue(forKey: id) ?? 0
+            if quantity > previous { up = true }
+            if quantity < previous { down = true }
+        }
+        if !quantities.isEmpty { down = true }
+        guard up || down else { return nil }
+        self = up && down ? .mixed : up ? .increase : .decrease
+    }
+}
+
+struct CoinPayment {
+    var text = ""
+    var paid = true
+
+    var isValid: Bool { text.isEmpty || Credit.parseAmount(text) != nil }
+
+    func moneyMoved(for change: CoinChange?) -> Int64? {
+        guard let change, let value = Credit.parseAmount(text), value > 0 else { return nil }
+        switch change {
+        case .increase: return value
+        case .decrease: return -value
+        case .mixed: return paid ? value : -value
+        }
+    }
 }
 
 struct QuantityEntrySection: View {
@@ -61,6 +97,8 @@ struct QuantityEntrySection: View {
     @Binding var category: QuantityCategory
     @Binding var goldText: String
     @Binding var coinRows: [CoinEntryRow]
+    let coinChange: CoinChange?
+    @Binding var payment: CoinPayment
     var focusedField: FocusState<QuantityFieldFocus?>.Binding
     let goldUnitValue: HoldingValue?
     let activeGoldKind: GoldKind?
@@ -100,6 +138,7 @@ struct QuantityEntrySection: View {
                 goldSection
             case .crypto:
                 cryptoSection
+                if let coinChange { paymentRow(coinChange) }
             }
 
             footerSection
@@ -354,6 +393,46 @@ struct QuantityEntrySection: View {
                 noPriceRow
                     .padding(.top, 12)
             }
+        }
+    }
+
+    private func paymentRow(_ change: CoinChange) -> some View {
+        let paid = change == .increase || (change == .mixed && payment.paid)
+        let label = paid ? "Tiền đã trả" : "Tiền nhận về"
+        return VStack(alignment: .leading, spacing: 6) {
+            if coinRows.isEmpty {
+                Text("Khi hết coin, thẻ chuyển sang nhập tay. Có tiền nhận về thì thẻ còn 0 ₫, để trống thì giữ giá trị hiện tại.")
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if change == .mixed {
+                Picker("Tiền mua bán", selection: $payment.paid) {
+                    Text("Tiền đã trả").tag(true)
+                    Text("Tiền nhận về").tag(false)
+                }
+                .pickerStyle(.segmented)
+                .frame(minHeight: 44)
+            } else {
+                Text(label).font(AppFont.rowTitle)
+            }
+            if amounts.hidden {
+                amounts.maskedField(label, alignment: .leading)
+                Button("Hiện số để nhập") { amounts.reveal() }
+                    .frame(minHeight: 44)
+            } else {
+                TextField("Không bắt buộc", text: $payment.text)
+                    .keyboardType(.numberPad)
+                    .font(AppFont.strong)
+                    .monospacedDigit()
+                    .focused(focusedField, equals: .moneyMoved)
+                    .frame(minHeight: 44)
+                    .accessibilityLabel(label)
+            }
+            Text(payment.isValid ? "Để trống nếu không trả hoặc nhận tiền." : CreditFormat.amountHint(allowZero: true))
+                .font(AppFont.label)
+                .foregroundStyle(payment.isValid ? LedgerColors.secondaryText : LedgerColors.moneyOut)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

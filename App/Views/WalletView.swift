@@ -208,6 +208,27 @@ struct WalletView: View {
 
     @ViewBuilder
     private var walletContent: some View {
+        #if DEBUG
+        switch DemoScreen.variant {
+        case .chartGold, .chartCoin, .chartFund, .chartNoCapital, .chartBank:
+            ScrollViewReader { proxy in
+                walletScroll
+                    .task(id: openedCardID) {
+                        guard let openedCardID else { return }
+                        do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+                        proxy.scrollTo(AssetPerformanceSection.Anchor(id: openedCardID), anchor: .top)
+                    }
+            }
+        default:
+            walletScroll
+        }
+        #else
+        walletScroll
+        #endif
+    }
+
+    @ViewBuilder
+    private var walletScroll: some View {
         if dynamicTypeSize.isAccessibilitySize {
             accessibilityWalletScroll
         } else {
@@ -775,14 +796,14 @@ struct WalletView: View {
     }
 
     @MainActor
-    private func saveAmount(id: PersistentIdentifier, entry: Int64, mode: EntryMode) throws {
-        try AssetStore.apply(entry, mode: mode, id: id, in: context)
+    private func saveAmount(id: PersistentIdentifier, entry: Int64, mode: EntryMode, moneyMoved: Int64?) throws {
+        try AssetStore.apply(entry, mode: mode, id: id, moneyMoved: moneyMoved, in: context)
         saveFeedbackCount += 1
     }
 
     @MainActor
-    private func saveHoldings(id: PersistentIdentifier, holdings: [Holding]) throws {
-        try AssetStore.setHoldings(holdings, id: id, in: context)
+    private func saveHoldings(id: PersistentIdentifier, holdings: [Holding], moneyMoved: Int64?) throws {
+        try AssetStore.setHoldings(holdings, id: id, moneyMoved: moneyMoved, in: context)
         saveFeedbackCount += 1
     }
 
@@ -814,9 +835,22 @@ struct WalletView: View {
     #if DEBUG
     @MainActor
     private func applyDemoScreenIfNeeded() {
-        guard !didApplyDemoScreen, let screen = DemoScreen.current else { return }
+        guard !didApplyDemoScreen, let screen = DemoScreen.variant else { return }
         didApplyDemoScreen = true
         switch screen {
+        case .chartCoin, .capitalForm:
+            if let coin = assets.first(where: { !$0.holdings.coinIDs.isEmpty }) {
+                openCard(coin, animated: false)
+            }
+        case .chartFund, .chartNoCapital:
+            let name = screen == .chartNoCapital ? "Tiết kiệm" : "Quỹ mở"
+            if let card = assets.first(where: { $0.name == name }) {
+                openCard(card, animated: false)
+            }
+        case .amountMoved:
+            if let fund = assets.first(where: { $0.name == "Quỹ mở" }) {
+                sheetTarget = AmountSheetTarget(asset: fund, prefill: "2000000")
+            }
         case .entry:
             if let gold = assets.first(where: { $0.name == "Vàng" }) {
                 sheetTarget = AmountSheetTarget(
@@ -865,11 +899,11 @@ struct WalletView: View {
             if let target = assets.first(where: { $0.role == .cash }) {
                 openCard(target, animated: false)
             }
-        case .cardOpen:
+        case .cardOpen, .chartBank:
             if let target = assets.first(where: { $0.isAutomatic }) ?? assets.first {
                 openCard(target, animated: false)
             }
-        case .cardOpenGold:
+        case .cardOpenGold, .chartGold:
             let gold = assets.first(where: { $0.usesGoldTrades })
                 ?? assets.first(where: {
                     $0.holdings.contains {
@@ -906,8 +940,6 @@ private enum AssetRenameLookupError: LocalizedError {
 }
 
 private struct MonthOverviewButton: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
     let monthNumber: Int
     let summary: PeriodTotals?
     let action: () -> Void
@@ -961,42 +993,11 @@ private struct MonthOverviewButton: View {
                         .accessibilityHidden(true)
                 }
 
-                if dynamicTypeSize.isAccessibilitySize {
-                    VStack(alignment: .leading, spacing: 8) {
-                        accessibilityRow(label: "Thu nhập", value: incomingText, color: incomingColor)
-                        Rectangle()
-                            .fill(LedgerColors.separator)
-                            .frame(height: 0.5)
-                        accessibilityRow(label: "Chi tiêu", value: outgoingText, color: outgoingColor)
-                        Rectangle()
-                            .fill(LedgerColors.separator)
-                            .frame(height: 0.5)
-                        accessibilityRow(label: "Còn lại", value: remainingText, color: remainingColor)
-                    }
-                } else {
-                    HStack(alignment: .top, spacing: 0) {
-                        metricColumn(label: "Thu nhập", value: incomingText, color: incomingColor)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.trailing, 10)
-
-                        Rectangle()
-                            .fill(LedgerColors.separator)
-                            .frame(width: 0.5)
-
-                        metricColumn(label: "Chi tiêu", value: outgoingText, color: outgoingColor)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 12)
-
-                        Rectangle()
-                            .fill(LedgerColors.separator)
-                            .frame(width: 0.5)
-
-                        metricColumn(label: "Còn lại", value: remainingText, color: remainingColor)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.leading, 12)
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                }
+                WalletFigures(items: [
+                    .init("Thu nhập", incomingText, incomingColor),
+                    .init("Chi tiêu", outgoingText, outgoingColor),
+                    .init("Còn lại", remainingText, remainingColor)
+                ])
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
@@ -1007,32 +1008,91 @@ private struct MonthOverviewButton: View {
         .accessibilityLabel(voiceOverSentence)
         .accessibilityHint("Mở Báo cáo")
     }
+}
 
-    private func metricColumn(label: String, value: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label)
-                .font(AppFont.label)
-                .foregroundStyle(LedgerColors.secondaryText)
-                .lineLimit(1)
-            Text(verbatim: value)
-                .font(AppFont.strong)
-                .monospacedDigit()
-                .foregroundStyle(color)
-                .lineLimit(1)
-                .minimumScaleFactor(0.55)
+struct WalletFigures: View {
+    struct Item {
+        let label: String
+        let value: String
+        let color: Color
+        let edit: (() -> Void)?
+
+        var spoken: String {
+            if value == "–" { return "\(label), chưa có dữ liệu" }
+            let unit = value == LedgerFormat.maskedAmount || value.hasSuffix("%") ? "" : " đồng"
+            return LedgerFormat.spoken("\(label), \(value)\(unit)")
+        }
+
+        init(_ label: String, _ value: String, _ color: Color, edit: (() -> Void)? = nil) {
+            self.label = label
+            self.value = value
+            self.color = color
+            self.edit = edit
         }
     }
 
-    private func accessibilityRow(label: String, value: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label)
+    let items: [Item]
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(items.indices, id: \.self) { index in
+                    if index > 0 {
+                        Rectangle().fill(LedgerColors.separator).frame(height: 0.5)
+                    }
+                    figure(items[index])
+                }
+            }
+        } else {
+            HStack(alignment: .top, spacing: 0) {
+                ForEach(items.indices, id: \.self) { index in
+                    if index > 0 {
+                        Rectangle().fill(LedgerColors.separator).frame(width: 0.5)
+                    }
+                    figure(items[index])
+                        .padding(.leading, index == 0 ? 0 : 12)
+                        .padding(.trailing, index == items.count - 1 ? 0 : index == 0 ? 10 : 12)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private func figure(_ item: Item) -> some View {
+        let stacked = dynamicTypeSize.isAccessibilitySize
+        let content = VStack(alignment: .leading, spacing: stacked ? 2 : 3) {
+            Text(item.label)
                 .font(AppFont.label)
                 .foregroundStyle(LedgerColors.secondaryText)
-            AmountText(value: value)
-                .font(AppFont.strong)
-                .foregroundStyle(color)
+                .lineLimit(stacked ? nil : 1)
+            if stacked {
+                AmountText(value: item.value)
+                    .font(AppFont.strong)
+                    .foregroundStyle(item.color)
+            } else {
+                Text(verbatim: item.value)
+                    .font(AppFont.strong)
+                    .monospacedDigit()
+                    .foregroundStyle(item.color)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.55)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(item.spoken)
+
+        if let edit = item.edit {
+            Button(action: edit) {
+                content.frame(minHeight: 44, alignment: .topLeading).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Sửa vốn")
+        } else {
+            content
+        }
     }
 }
 

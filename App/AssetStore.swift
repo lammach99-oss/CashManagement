@@ -224,7 +224,8 @@ enum AssetStore {
         }
         if holdings.isEmpty {
             asset.holdingsData = nil
-            if let amount = value.amount {
+            // Money received for the last coin has left the card, so nothing remains in it.
+            if let amount = (moneyMoved ?? 0) < 0 ? 0 : value.amount {
                 asset.amount = amount
                 asset.updatedAt = Date()
             }

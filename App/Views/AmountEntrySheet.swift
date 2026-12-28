@@ -25,8 +25,8 @@ struct AmountEntrySheet: View {
     @Environment(\.modelContext) private var context
 
     let latest: AssetSnapshot?
-    let onSave: @MainActor (PersistentIdentifier, Int64, EntryMode) throws -> Void
-    let onSaveHoldings: @MainActor (PersistentIdentifier, [Holding]) throws -> Void
+    let onSave: @MainActor (PersistentIdentifier, Int64, EntryMode, Int64?) throws -> Void
+    let onSaveHoldings: @MainActor (PersistentIdentifier, [Holding], Int64?) throws -> Void
     let onRename: @MainActor (PersistentIdentifier, String) throws -> AssetSnapshot
     let onDelete: @MainActor (PersistentIdentifier) throws -> Void
 
@@ -36,6 +36,9 @@ struct AmountEntrySheet: View {
     @State private var asset: AssetSnapshot
     @State private var inputMode: SheetInputMode
     @State private var mode: EntryMode = .set
+    @State private var hasCapital: Bool?
+    @State private var moved = false
+    @State private var payment = CoinPayment()
     @State private var entry: AmountEntry
     @State private var quantityCategory: QuantityCategory
     @State private var goldText: String
@@ -60,8 +63,8 @@ struct AmountEntrySheet: View {
 
     private let initial: Input
     private var edited: Bool {
-        initial != Input(mode: inputMode, operation: mode, entry: entry, category: quantityCategory,
-                         gold: goldText, coins: coinRows)
+        !payment.text.isEmpty || initial != Input(mode: inputMode, operation: mode, entry: entry,
+                                               category: quantityCategory, gold: goldText, coins: coinRows)
     }
 
     private var priceStore: PriceStore { PriceStore.shared }
@@ -69,8 +72,8 @@ struct AmountEntrySheet: View {
     init(
         target: AmountSheetTarget,
         latest: AssetSnapshot?,
-        onSave: @escaping @MainActor (PersistentIdentifier, Int64, EntryMode) throws -> Void,
-        onSaveHoldings: @escaping @MainActor (PersistentIdentifier, [Holding]) throws -> Void,
+        onSave: @escaping @MainActor (PersistentIdentifier, Int64, EntryMode, Int64?) throws -> Void,
+        onSaveHoldings: @escaping @MainActor (PersistentIdentifier, [Holding], Int64?) throws -> Void,
         onRename: @escaping @MainActor (PersistentIdentifier, String) throws -> AssetSnapshot,
         onDelete: @escaping @MainActor (PersistentIdentifier) throws -> Void
     ) {
@@ -103,6 +106,12 @@ struct AmountEntrySheet: View {
             }
         }
         _entry = State(initialValue: initialEntry)
+        #if DEBUG
+        if DemoScreen.variant == .amountMoved {
+            _mode = State(initialValue: .add)
+            _moved = State(initialValue: true)
+        }
+        #endif
 
         let initialCategory = QuantityCategory.initial(for: target.asset)
         _quantityCategory = State(initialValue: initialCategory)
@@ -134,7 +143,36 @@ struct AmountEntrySheet: View {
         return Portfolio.result(current: currentAmount, entry: typed, mode: mode)
     }
 
+    static func difference(from current: Int64, to result: Int64?) -> Int64? {
+        guard let result, result != current else { return nil }
+        return result - current
+    }
+
+    private var amountChange: Int64? {
+        guard hasCapital == true, !asset.hasUnpricedHolding else { return nil }
+        return Self.difference(from: currentAmount, to: computedResult)
+    }
+
+    private func coinChange(_ state: QuantityState) -> CoinChange? {
+        guard hasCapital == true, quantityCategory == .crypto, state.canSave else { return nil }
+        return CoinChange(from: asset.holdings, to: state.holdings)
+    }
+
+    private func checkCapital() throws -> Bool {
+        guard asset.role == nil, !asset.usesGoldTrades else { return false }
+        let stored = try AssetStore.find(asset.id, in: context)
+        guard stored.role == nil, !stored.usesGoldTrades else { return false }
+        guard let key = stored.syncKey else { throw AssetError.missing }
+        let query = FetchDescriptor<StoredAssetFlow>(predicate: #Predicate { $0.assetKey == key && $0.isOpening })
+        let count = try context.fetchCount(query)
+        guard count <= 1 else { throw AssetError.save }
+        return count == 1
+    }
+
     private var amountValidationError: String? {
+        if hasCapital == true && asset.hasUnpricedHolding {
+            return "Chưa có giá để tính phần chênh lệch."
+        }
         guard let typed = entry.value, computedResult == nil else { return nil }
         return mode == .subtract && typed > currentAmount
             ? "Không thể bớt nhiều hơn số đang có."
@@ -154,9 +192,10 @@ struct AmountEntrySheet: View {
             ? (try? priceStore.value(of: [.gold(chi: Decimal(1))], in: context))
             : nil
         let hidesPrefill = amounts.hidden && initial.entry.value != nil && initial.entry == entry
+        let change = coinChange(quantityState)
         let canSaveNow = inputMode == .amount
-            ? (entry.value != nil && computedResult != nil)
-            : quantityState.canSave
+            ? (computedResult != nil && amountValidationError == nil)
+            : quantityState.canSave && (change == nil || payment.isValid)
 
         NavigationStack {
             VStack(spacing: 0) {
@@ -194,8 +233,13 @@ struct AmountEntrySheet: View {
                             }
                             .pickerStyle(.segmented)
                             .labelsHidden()
-                            .onChange(of: mode) { _, _ in
+                            .onChange(of: mode) { _, newMode in
                                 entry = AmountEntry()
+                                moved = newMode != .set
+                            }
+
+                            if let amountChange {
+                                differenceRow(amountChange)
                             }
 
                             if asset.isAutomatic {
@@ -210,6 +254,8 @@ struct AmountEntrySheet: View {
                                 category: $quantityCategory,
                                 goldText: $goldText,
                                 coinRows: $coinRows,
+                                coinChange: change,
+                                payment: $payment,
                                 focusedField: $focusedField,
                                 goldUnitValue: goldUnitValue,
                                 activeGoldKind: quantityState.valued?.goldKind,
@@ -234,6 +280,9 @@ struct AmountEntrySheet: View {
                     .padding(.top, 12)
                     .padding(.bottom, 16)
                 }
+                #if DEBUG
+                .defaultScrollAnchor(DemoScreen.variant == .amountMoved ? .bottom : nil)
+                #endif
                 .readableColumn()
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
@@ -248,7 +297,8 @@ struct AmountEntrySheet: View {
                             .disabled(hidesPrefill)
                         }
 
-                        saveButton(canSave: canSaveNow && !hidesPrefill, quantityState: quantityState)
+                        saveButton(canSave: hasCapital != nil && canSaveNow && !hidesPrefill,
+                                   quantityState: quantityState)
                     }
                     .frame(maxWidth: ReadableColumn.maxWidth)
                     .padding(.horizontal, 20)
@@ -352,7 +402,15 @@ struct AmountEntrySheet: View {
                 }
             }
         }
-        .onLedgerRefresh { referenceNow = Date() }
+        .onLedgerRefresh {
+            referenceNow = Date()
+            do {
+                hasCapital = try checkCapital()
+            } catch {
+                hasCapital = nil
+                presentError(error.localizedDescription)
+            }
+        }
         .task {
             if !asset.isAutomatic { await priceStore.refresh(force: false) }
         }
@@ -361,6 +419,19 @@ struct AmountEntrySheet: View {
         .holdsSync()
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
+    }
+
+    private func differenceRow(_ change: Int64) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Phần chênh lệch").font(AppFont.rowTitle)
+            Picker("Phần chênh lệch", selection: $moved) {
+                Text(change > 0 ? "Tiền nạp thêm" : "Tiền rút ra").tag(true)
+                Text("Lời lỗ").tag(false)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(minHeight: 44)
+        }
     }
 
     private var deletionMessage: String {
@@ -526,7 +597,13 @@ struct AmountEntrySheet: View {
                 pendingReplacement = current
                 return
             }
-            try onSave(asset.id, typed, mode)
+            guard try checkCapital() == hasCapital, amountValidationError == nil else {
+                presentError("Thẻ vừa thay đổi. Hãy kiểm tra lại trước khi lưu.")
+                return
+            }
+            let result = Portfolio.result(current: current.amount, entry: typed, mode: mode)
+            let movement = hasCapital == true && moved ? Self.difference(from: current.amount, to: result) : nil
+            try onSave(asset.id, typed, mode, movement)
             dismiss()
         } catch {
             presentError(error.localizedDescription)
@@ -538,7 +615,20 @@ struct AmountEntrySheet: View {
         guard state.canSave else { return }
         focusedField = nil
         do {
-            try onSaveHoldings(asset.id, state.holdings)
+            guard try checkCapital() == hasCapital else {
+                presentError("Thẻ vừa thay đổi. Hãy kiểm tra lại trước khi lưu.")
+                return
+            }
+            let change = coinChange(state)
+            if hasCapital == true {
+                let stored = try AssetStore.find(asset.id, in: context)
+                guard try stored.holdings() == opening.holdings else {
+                    presentError("Số lượng vừa thay đổi. Hãy mở lại thẻ.")
+                    return
+                }
+                if change != nil && !payment.isValid { throw AssetError.invalidAmount }
+            }
+            try onSaveHoldings(asset.id, state.holdings, payment.moneyMoved(for: change))
             dismiss()
         } catch {
             presentError(error.localizedDescription)
@@ -634,7 +724,11 @@ private struct AmountNoteCard: View {
 
     @ViewBuilder
     private var amountDisplay: some View {
-        if asset.usesGoldTrades {
+        if asset.hasUnpricedHolding && inputMode == .amount && typedAmount == nil && amountValidationError != nil {
+            Text("Chưa có giá")
+                .font(AppFont.hero)
+                .foregroundStyle(LedgerColors.onNote.opacity(0.92))
+        } else if asset.usesGoldTrades {
             if asset.updatedAt != nil {
                 AmountText(value: amounts.amount(asset.amount), smallerCurrency: true)
                     .font(AppFont.hero)

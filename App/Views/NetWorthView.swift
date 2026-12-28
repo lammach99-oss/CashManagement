@@ -27,13 +27,7 @@ struct NetWorthView: View {
             VStack(alignment: .leading, spacing: 20) {
                 headerSummary(rangePhrase: rangePhrase)
 
-                Picker("Khoảng thời gian", selection: $selectedRange) {
-                    ForEach(NetWorthSeries.Range.allCases, id: \.self) { range in
-                        Text(Self.segmentTitle(for: range)).tag(range)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                HistoryRangePicker(selection: $selectedRange)
 
                 if series.points.count >= 2 {
                     NetWorthChartSection(
@@ -137,15 +131,6 @@ struct NetWorthView: View {
         }
     }
 
-    private static func segmentTitle(for range: NetWorthSeries.Range) -> String {
-        switch range {
-        case .month: return "1 tháng"
-        case .threeMonths: return "3 tháng"
-        case .year: return "1 năm"
-        case .all: return "Tất cả"
-        }
-    }
-
     private static func rangePhrase(for range: NetWorthSeries.Range) -> String {
         switch range {
         case .month: return "trong 1 tháng"
@@ -174,55 +159,6 @@ private struct NetWorthChartSection: View {
         }
     }
 
-    private var yBounds: (lower: Double, mid: Double, upper: Double) {
-        let values = points.map(\.net)
-        guard let minVal = values.min(), let maxVal = values.max() else {
-            return (0, 0.5, 1)
-        }
-        let minD = Double(minVal)
-        let maxD = Double(maxVal)
-        let span = maxD - minD
-        let lower: Double
-        let upper: Double
-        if span > 0 {
-            let pad = span * 0.12
-            lower = minVal >= 0 ? max(0, minD - pad) : minD - pad
-            upper = maxVal <= 0 ? min(0, maxD + pad) : maxD + pad
-        } else {
-            let pad = max(abs(maxD) * 0.05, 1_000_000)
-            lower = minVal >= 0 ? max(0, minD - pad) : minD - pad
-            upper = maxVal <= 0 && minVal < 0 ? min(0, maxD + pad) : maxD + pad
-        }
-        let safeUpper = max(upper, lower + 1)
-        let mid = (lower + safeUpper) / 2
-        return (lower, mid, safeUpper)
-    }
-
-    private var xDomain: ClosedRange<Date> {
-        guard let first = points.first?.day, let last = points.last?.day, first < last else {
-            let now = Date()
-            return now...now.addingTimeInterval(86_400)
-        }
-        return first...last
-    }
-
-    private var xAxisDates: [Date] {
-        guard !points.isEmpty else { return [] }
-        let desired = dynamicTypeSize.isAccessibilitySize ? 3 : 4
-        if points.count <= desired {
-            return points.map(\.day)
-        }
-        var indices: [Int] = []
-        let lastIndex = points.count - 1
-        for step in 0..<desired {
-            let index = Int((Double(step) * Double(lastIndex) / Double(desired - 1)).rounded())
-            if indices.last != index {
-                indices.append(index)
-            }
-        }
-        return indices.map { points[$0].day }
-    }
-
     private var voiceOverSummary: String {
         if LedgerFormat.hidesAmounts {
             return "Biểu đồ biến động tài sản \(rangePhrase), \(LedgerFormat.maskedAmountSpoken)."
@@ -244,10 +180,6 @@ private struct NetWorthChartSection: View {
     }
 
     var body: some View {
-        let bounds = yBounds
-        let yMarks = [bounds.lower, bounds.mid, bounds.upper]
-        let hidesAmounts = LedgerFormat.hidesAmounts
-
         VStack(alignment: .leading, spacing: 8) {
             selectionReadout
 
@@ -267,42 +199,8 @@ private struct NetWorthChartSection: View {
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                 }
             }
-            .chartLegend(.hidden)
-            .chartYScale(domain: bounds.lower...bounds.upper)
-            .chartXScale(domain: xDomain)
-            .chartXSelection(value: $selectedDate)
-            .chartYAxis {
-                AxisMarks(position: .leading, values: yMarks) { value in
-                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
-                        .foregroundStyle(LedgerColors.separator)
-                    if !hidesAmounts {
-                        AxisValueLabel {
-                            if let amount = value.as(Double.self) {
-                                Text(verbatim: Self.shortSignedAxisAmount(amount))
-                                    .font(AppFont.axis)
-                                    .foregroundStyle(LedgerColors.secondaryText)
-                                    .monospacedDigit()
-                            }
-                        }
-                    }
-                }
-            }
-            .chartXAxis {
-                AxisMarks(values: xAxisDates) { value in
-                    AxisValueLabel {
-                        if let date = value.as(Date.self) {
-                            Text(verbatim: LedgerFormat.dayMonth(date, calendar: calendar))
-                                .font(AppFont.axis)
-                                .foregroundStyle(LedgerColors.secondaryText)
-                                .monospacedDigit()
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.75)
-                        }
-                    }
-                }
-            }
-            .frame(height: dynamicTypeSize.isAccessibilitySize ? 240 : 200)
-            .transaction { $0.animation = nil }
+            .modifier(HistoryAxes(days: points.map(\.day), values: points.map(\.net),
+                                  calendar: calendar, selectedDate: $selectedDate))
             .id(chartKey)
             .transition(.opacity)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: chartKey)
@@ -352,6 +250,129 @@ private struct NetWorthChartSection: View {
                 .frame(height: 22)
                 .accessibilityHidden(true)
         }
+    }
+}
+
+struct HistoryRangePicker: View {
+    @Binding var selection: NetWorthSeries.Range
+
+    var body: some View {
+        Picker("Khoảng thời gian", selection: $selection) {
+            ForEach(NetWorthSeries.Range.allCases, id: \.self) { range in
+                Text(Self.segmentTitle(for: range)).tag(range)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+    }
+
+    private static func segmentTitle(for range: NetWorthSeries.Range) -> String {
+        switch range {
+        case .month: return "1 tháng"
+        case .threeMonths: return "3 tháng"
+        case .year: return "1 năm"
+        case .all: return "Tất cả"
+        }
+    }
+}
+
+struct HistoryAxes: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let days: [Date]
+    let values: [Int64]
+    let calendar: Calendar
+    @Binding var selectedDate: Date?
+
+    private var yBounds: (lower: Double, mid: Double, upper: Double) {
+        guard let minVal = values.min(), let maxVal = values.max() else {
+            return (0, 0.5, 1)
+        }
+        let minD = Double(minVal)
+        let maxD = Double(maxVal)
+        let span = maxD - minD
+        let lower: Double
+        let upper: Double
+        if span > 0 {
+            let pad = span * 0.12
+            lower = minVal >= 0 ? max(0, minD - pad) : minD - pad
+            upper = maxVal <= 0 ? min(0, maxD + pad) : maxD + pad
+        } else {
+            let pad = max(abs(maxD) * 0.05, 1_000_000)
+            lower = minVal >= 0 ? max(0, minD - pad) : minD - pad
+            upper = maxVal <= 0 && minVal < 0 ? min(0, maxD + pad) : maxD + pad
+        }
+        let safeUpper = max(upper, lower + 1)
+        let mid = (lower + safeUpper) / 2
+        return (lower, mid, safeUpper)
+    }
+
+    private var xDomain: ClosedRange<Date> {
+        guard let first = days.first, let last = days.last, first < last else {
+            let now = Date()
+            return now...now.addingTimeInterval(86_400)
+        }
+        return first...last
+    }
+
+    private var xAxisDates: [Date] {
+        guard !days.isEmpty else { return [] }
+        let desired = dynamicTypeSize.isAccessibilitySize ? 3 : 4
+        if days.count <= desired {
+            return days
+        }
+        var indices: [Int] = []
+        let lastIndex = days.count - 1
+        for step in 0..<desired {
+            let index = Int((Double(step) * Double(lastIndex) / Double(desired - 1)).rounded())
+            if indices.last != index {
+                indices.append(index)
+            }
+        }
+        return indices.map { days[$0] }
+    }
+
+    func body(content: Content) -> some View {
+        let bounds = yBounds
+        let yMarks = [bounds.lower, bounds.mid, bounds.upper]
+        let hidesAmounts = LedgerFormat.hidesAmounts
+
+        content
+            .chartLegend(.hidden)
+            .chartYScale(domain: bounds.lower...bounds.upper)
+            .chartXScale(domain: xDomain)
+            .chartXSelection(value: $selectedDate)
+            .chartYAxis {
+                AxisMarks(position: .leading, values: yMarks) { value in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
+                        .foregroundStyle(LedgerColors.separator)
+                    if !hidesAmounts {
+                        AxisValueLabel {
+                            if let amount = value.as(Double.self) {
+                                Text(verbatim: Self.shortSignedAxisAmount(amount))
+                                    .font(AppFont.axis)
+                                    .foregroundStyle(LedgerColors.secondaryText)
+                                    .monospacedDigit()
+                            }
+                        }
+                    }
+                }
+            }
+            .chartXAxis {
+                AxisMarks(values: xAxisDates) { value in
+                    AxisValueLabel {
+                        if let date = value.as(Date.self) {
+                            Text(verbatim: LedgerFormat.dayMonth(date, calendar: calendar))
+                                .font(AppFont.axis)
+                                .foregroundStyle(LedgerColors.secondaryText)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        }
+                    }
+                }
+            }
+            .frame(height: dynamicTypeSize.isAccessibilitySize ? 240 : 200)
+            .transaction { $0.animation = nil }
     }
 
     private static func shortSignedAxisAmount(_ value: Double) -> String {

@@ -114,6 +114,11 @@ enum SyncCheck {
                    "coin quantity and contribution saved together")
         try AssetPerformanceStore.removeCapital(for: coin.id, in: context)
         try expect(try history(coin).performance.summary.capital == nil, "coin additions do not recreate purchase")
+        let soldID = try AssetStore.add(name: "Coin đã bán", in: context)
+        try AssetStore.setHoldings([.coin(id: "bitcoin", quantity: 1)], id: soldID, in: context)
+        try AssetStore.setHoldings([], id: soldID, moneyMoved: -7_000_000, in: context)
+        try expect(try AssetStore.find(soldID, in: context).amount == 0, "money from the last coin leaves the card")
+        try AssetStore.delete(soldID, in: context)
         guard let gap = try context.fetch(FetchDescriptor<StoredCoinDay>()).first else { throw AssetError.missing }
         context.delete(gap)
         try context.save()
