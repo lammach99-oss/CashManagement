@@ -84,7 +84,7 @@ struct QuickEntrySheet: View {
 
     private var receiptMarker: String? {
         guard case .payment(_, _, let reference, _, _)? = target.capture?.reading else { return nil }
-        return "Mã giao dịch: #\(reference)"
+        return EntryStore.receiptPrefix + reference
     }
 
     private var destination: AssetSnapshot? {
@@ -445,7 +445,7 @@ struct QuickEntrySheet: View {
     private func coverageNote(for currentDraft: EntryDraft) -> some View {
         if receiptMarker != nil || reviewSnapshot != nil,
            let names = try? EntryStore.coveredCards(currentDraft, in: context), !names.isEmpty {
-            Text("Số dư thẻ \(names.joined(separator: " và ")) đã mới hơn giao dịch này nên giữ nguyên.")
+            Text("Thẻ \(names.joined(separator: " và ")) đã được cập nhật sau giao dịch này nên số tiền giữ nguyên.")
                 .font(AppFont.label)
                 .foregroundStyle(LedgerColors.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)

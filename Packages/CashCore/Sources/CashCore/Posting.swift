@@ -588,7 +588,8 @@ public struct Posting<ID: Hashable & Comparable> {
             row.creditAt = now
         } else if let id = row.creditID {
             guard row.creditKind == .card, row.card == nil else { throw Failure.invalidMove }
-            row.creditAt = old?.creditID == id ? old?.creditAt ?? now : now
+            row.creditAt = postingTime(old?.creditID == id ? old?.creditAt : nil, of: row, old: old,
+                                       atPayment: atPayment, now: now)
         }
         row.isDetachedCardEntry = old?.isDetachedCardEntry == true && row.card == nil && row.creditID == nil
         row.coveredAt = nil
@@ -786,7 +787,7 @@ public struct Posting<ID: Hashable & Comparable> {
             preview = .remaining(wallet.amount)
             return
         }
-        preview = result.preview
+        preview = result.preview ?? (atPayment ? .remaining(wallet.amount) : nil)
         if case .missing = preview { warnings.append(.notEnough(id, wallet.amount)) }
     }
 }

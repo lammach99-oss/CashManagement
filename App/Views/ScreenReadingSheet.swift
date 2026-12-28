@@ -445,8 +445,8 @@ private struct ConfirmationMoney: View {
             }
             return value
         }, set: { text in
-            edited?()
             value = text
+            edited?()
         })
         layout {
             Text(title).font(AppFont.rowTitle).fixedSize(horizontal: !stacked, vertical: true)
@@ -589,7 +589,9 @@ private struct DebtConfirmation: View {
                     .frame(minHeight: 44)
             }
             Divider()
-            ConfirmationMoney(title: "Dư nợ mới", value: $amount, field: .amount, focus: $focus)
+            ConfirmationMoney(title: "Dư nợ mới", value: $amount, field: .amount, focus: $focus) {
+                if keepBill { showKeptBill() }
+            }
             Divider()
             ConfirmationMoney(title: "Hạn mức", value: $ceiling, field: .limit, focus: $focus) {
                 editedLimit = true
@@ -671,13 +673,17 @@ private struct DebtConfirmation: View {
         if !editedDate { date = due ?? selected?.status.due ?? Date() }
         if !editedBill {
             bill = toPay.map { String($0) } ?? ""
-            if keepBill, let selected, selected.billed != nil {
-                switch selected.status.state {
-                case .toPay(let remaining, _): bill = String(remaining)
-                case .settled, .nothingDue: bill = "0"
-                case .notYet, .open: break
-                }
-            }
+            if keepBill { showKeptBill() }
+        }
+    }
+
+    // The store keeps the rest of the saved bill, never more than the new debt.
+    private func showKeptBill() {
+        guard let selected, selected.billed != nil else { return }
+        switch selected.status.state {
+        case .toPay(let remaining, _): bill = String(min(remaining, Int64(amount) ?? remaining))
+        case .settled, .nothingDue: bill = "0"
+        case .notYet, .open: break
         }
     }
 
@@ -695,7 +701,7 @@ private struct DebtConfirmation: View {
                 error = "Ảnh này thuộc kỳ trước. Hãy chụp ảnh mới hoặc xóa số cần trả."
                 return
             }
-            if owed != nil, capturedAt == nil, due == nil, !editedDate, !editedBill, !keepBill, !bill.isEmpty, !acceptedUndated {
+            if owed != nil, capturedAt == nil, due == nil, !editedDate, !keepBill, !bill.isEmpty, !acceptedUndated {
                 acceptedUndated = true
                 error = "Ảnh không có ngày. Nếu số cần trả là của kỳ đến hạn \(LedgerFormat.dayMonthYear(date, calendar: calendar)), hãy bấm Lưu lần nữa."
                 return

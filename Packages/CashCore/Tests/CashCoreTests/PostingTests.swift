@@ -129,6 +129,7 @@ extension PostingTests {
         try book.apply(.entry(entry("r", 120, 40, card: "cash"), atPayment: true), now: now)
         XCTAssertEqual(book.preview, .remaining(460))
         try book.apply(.entry(entry("r", 90, 40, card: "cash"), atPayment: true), now: now)
+        XCTAssertEqual(book.preview, .remaining(500))
         XCTAssertEqual(book.wallet("cash")?.amount, 500)
         try book.apply(.entry(entry("r", 90, 70, card: "cash"), atPayment: true), now: now)
         XCTAssertEqual(book.wallet("cash")?.amount, 500)
@@ -148,6 +149,17 @@ extension PostingTests {
         // An ordinary entry changes today's balance whatever date it carries.
         try book.apply(.entry(entry("hand", 10, 20, card: "cash")), now: now)
         XCTAssertEqual(book.wallet("cash")?.amount, 450)
+    }
+
+    func testReceiptOlderThanTheDebtReadingIsNotOwedAgain() throws {
+        for (at, owed) in [(90.0, Int64(500)), (110, 600)] {
+            var book = Book(rows: [], cards: wallets(), creditBalances: ["visa": (typed: 500, date: time(100))])
+            var row = entry("r", at, 100)
+            row.creditID = "visa"
+            row.creditKind = .card
+            try book.apply(.entry(row, atPayment: true), now: now)
+            XCTAssertEqual(book.preview, .owed(owed))
+        }
     }
 
     func testUndoingOneCountedCopyLetsAnotherTakeItsPlace() throws {

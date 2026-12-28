@@ -307,7 +307,25 @@ enum DemoScreen: String {
             try CreditStore.save(card, editing: paid, pictureAt: Date(), in: context)
             let status = try CreditStore.find(paid, in: context).status(now: Date())
             guard status.state == .settled, status.owed == 30_000 else { fatalError("screenCheck: reopened paid cycle") }
+            try CreditStore.markSettled(id: paid, undo: true, in: context)
+            guard try CreditStore.newMove(for: paid, in: context).amount == 30_000 else { fatalError("screenCheck: undo paid mark") }
         }
+        // Undoing the mark brings back the unpaid part of the bill, not purchases made after it closed.
+        var plain = CreditDraft(kind: .card, name: "Thẻ trả dần", amount: 100_000, remindersOn: false)
+        plain.schedule = .monthly(dueDay: day, statementDay: nil)
+        let partly = try CreditStore.save(plain, editing: nil, in: context)
+        _ = try CreditStore.record(CreditMoveDraft(creditID: partly, transfer: .payDebt, amount: 60_000), accepting: [], in: context)
+        try CreditStore.markSettled(id: partly, in: context)
+        plain = try CreditStore.draft(for: partly, in: context)
+        plain.amount = 70_000
+        try CreditStore.save(plain, editing: partly, pictureAt: Date(), in: context)
+        try CreditStore.markSettled(id: partly, undo: true, in: context)
+        guard try CreditStore.newMove(for: partly, in: context).amount == 40_000 else { fatalError("screenCheck: undo bill") }
+        // A purchase older than the debt reading is already in it.
+        let bought = try EntryStore.save(EntryDraft(amount: 5_000, date: Date().addingTimeInterval(-3600), card: .credit(partly)),
+                                         editing: nil, accepting: [], receiptMarker: EntryStore.receiptPrefix + "1", in: context)
+        guard try CreditStore.find(partly, in: context).status(now: Date()).owed == 70_000,
+              try EntryStore.record(bought, in: context).credit != nil else { fatalError("screenCheck: receipt on card") }
     }
 
     @MainActor
@@ -812,7 +830,11 @@ enum DemoScreen: String {
         let purchase = EntryDraft(amount: 100_000, card: .credit(card))
         let buy = try EntryStore.save(purchase, editing: nil, accepting: [], in: context)
         let first = try capture("- VND 100,000", "Số dư: VND 800,000")
-        try CreditStore.link(notice: first.persistentModelID, to: card, in: context)
+        do {
+            try CreditStore.link(notice: first.persistentModelID, to: card, in: context)
+            fatalError("Link released a held payment without asking")
+        } catch EntryError.confirm {}
+        try CreditStore.link(notice: first.persistentModelID, to: card, confirmed: true, in: context)
         let copy = try capture("- VND 100,000", "Số dư: VND 800,000")
         guard !first.matchesEntry, copy.possibleDuplicate,
               try EntryStore.warnings(for: purchase, editing: nil, in: context).isEmpty,

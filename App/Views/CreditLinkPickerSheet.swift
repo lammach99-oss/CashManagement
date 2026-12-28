@@ -168,7 +168,7 @@ struct CreditLinkPickerSheet: View {
                 }
                 Button("Hủy", role: .cancel) { pendingCreditID = nil }
             } message: {
-                Text("Khoản này đang được xem là trùng nên chưa tính. Nếu tiếp tục, khoản này sẽ được tính và có thể làm thay đổi số dư thẻ.")
+                Text("Có khoản đang được xem là trùng nên chưa tính. Nếu tiếp tục, khoản đó sẽ được tính và có thể làm thay đổi số dư hoặc dư nợ.")
             }
             .alert("Lỗi dữ liệu", isPresented: hasError) {
                 Button("Đóng", role: .cancel) {}

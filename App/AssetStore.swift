@@ -257,7 +257,7 @@ enum AssetStore {
         try AfterSave.commit(in: context)
     }
 
-    private static func find(_ id: PersistentIdentifier, in context: ModelContext) throws -> StoredAsset {
+    static func find(_ id: PersistentIdentifier, in context: ModelContext) throws -> StoredAsset {
         let assets = try context.fetch(FetchDescriptor<StoredAsset>())
         guard let asset = assets.first(where: { $0.persistentModelID == id }) else { throw AssetError.missing }
         return asset

@@ -149,6 +149,11 @@ struct PostingSession {
         }
     }
 
+    // Linking one payment can also free a different copy of the same amount.
+    var releasesHold: Bool {
+        result.rows.values.contains { row in original.rows[row.id].map(row.releasesHold(from:)) ?? false }
+    }
+
     var holdsAnother: Bool {
         result.rows.values.contains { $0.possibleDuplicate && original.rows[$0.id]?.possibleDuplicate == false }
     }
@@ -276,6 +281,8 @@ enum EntryStore {
         return row
     }
 
+    static let receiptPrefix = "Mã giao dịch: #"
+
     static func wallet(_ role: WalletRole, in context: ModelContext) throws -> CardChoice {
         let wallets = try context.fetch(FetchDescriptor<StoredAsset>()).filter { $0.role == role && $0.selectableForEntry }
         return wallets.count == 1 ? .asset(wallets[0].persistentModelID) : .none
@@ -283,6 +290,10 @@ enum EntryStore {
 
     // The displayed update time may be a later debit. Only a balance reading covers a receipt or notice.
     static func coveredCards(_ draft: EntryDraft, in context: ModelContext) throws -> [String] {
+        if case .credit(let id) = draft.card {
+            let card = try CreditStore.find(id, in: context)
+            return draft.date <= card.typedAt ? [card.name] : []
+        }
         var ids = [PersistentIdentifier]()
         if case .asset(let id) = draft.card { ids.append(id) }
         if let target = draft.targetCardID { ids.append(target) }
@@ -295,7 +306,7 @@ enum EntryStore {
     }
 
     private static func postsAtPayment(_ row: StoredNotice) -> Bool {
-        row.source != "manual" || row.enteredAt == row.receivedAt || row.otherEnteredAt == row.receivedAt
+        row.source != "manual" || row.memo?.contains(receiptPrefix) == true || row.enteredAt == row.receivedAt || row.otherEnteredAt == row.receivedAt
     }
 
     static func draft(for id: PersistentIdentifier, in context: ModelContext) throws -> EntryDraft {
