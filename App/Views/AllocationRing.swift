@@ -85,6 +85,7 @@ struct AllocationRing: View {
 
     private func legendRow(_ slice: Ring.Slice, ring: Ring) -> some View {
         let name = slice.asset?.name ?? "Các thẻ khác"
+        let selected = ring.selected == slice.id
         let spoken = slice.percent == 0 ? "dưới 1 phần trăm" : "\(slice.percent) phần trăm"
         return Button {
             toggle(slice.id, in: ring)
@@ -103,8 +104,8 @@ struct AllocationRing: View {
                     .lineLimit(1)
                     .fixedSize()
             }
-            .font(AppFont.table)
-            .foregroundStyle(LedgerColors.action)
+            .font(selected ? AppFont.table.weight(.semibold) : AppFont.table)
+            .foregroundStyle(ring.selected == nil || selected ? LedgerColors.action : LedgerColors.secondaryText)
             .padding(.vertical, typeSize.isAccessibilitySize ? 6 : 0)
             // Few rows share the height of the ring; many stay compact.
             .frame(minHeight: typeSize.isAccessibilitySize ? 44 : max(36, CGFloat(Ring.diameter) / CGFloat(ring.slices.count)))
@@ -112,7 +113,7 @@ struct AllocationRing: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(name), \(spoken)")
-        .accessibilityAddTraits(ring.selected == slice.id ? .isSelected : [])
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func color(_ slice: Ring.Slice) -> Color {

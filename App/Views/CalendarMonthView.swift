@@ -79,12 +79,18 @@ struct CalendarMonthView: View {
                 .monospacedDigit()
                 .foregroundStyle(dayNumberColor(cell: cell, isSelected: isSelected))
 
-            Text(verbatim: amount?.text ?? " ")
-                .font(AppFont.axis)
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.65)
-                .foregroundStyle(amountColor(amount: amount, isSelected: isSelected))
+            if cell.hasGap && amount == nil {
+                Image(systemName: "exclamationmark.circle")
+                    .font(AppFont.axis)
+                    .foregroundStyle(isSelected ? LedgerColors.onAccent : LedgerColors.attention)
+            } else {
+                Text(verbatim: amount?.text ?? " ")
+                    .font(AppFont.axis)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+                    .foregroundStyle(amountColor(amount: amount, isSelected: isSelected))
+            }
         }
         .padding(.vertical, 5)
         .padding(.horizontal, 2)
@@ -121,7 +127,7 @@ struct CalendarMonthView: View {
     private var accessibilityDayList: some View {
         let activeDays: [CalendarDayCell] = Array(
             grid.monthDays
-                .filter { $0.isSelectable && ($0.itemCount > 0 || $0.isToday || $0.date == selectedDay) }
+                .filter { $0.isSelectable && ($0.hasActivity || $0.isToday || $0.date == selectedDay) }
                 .reversed()
         )
 
@@ -190,7 +196,11 @@ struct CalendarMonthView: View {
                                     .monospacedDigit()
                                     .foregroundStyle(isSelected ? LedgerColors.onAccent : LedgerColors.moneyIn)
                             }
-                            if cell.outgoing == 0 && cell.incoming == 0 {
+                            if cell.hasGap {
+                                Text("Có thể thiếu giao dịch")
+                                    .font(AppFont.label)
+                                    .foregroundStyle(isSelected ? LedgerColors.onAccent : LedgerColors.secondaryText)
+                            } else if cell.outgoing == 0 && cell.incoming == 0 {
                                 Text(cell.itemCount == 0 ? "Không có giao dịch" : "Không tính vào thu chi")
                                     .font(AppFont.label)
                                     .foregroundStyle(isSelected ? LedgerColors.onAccent.opacity(0.85) : LedgerColors.secondaryText)
@@ -211,6 +221,7 @@ struct CalendarMonthView: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
                     .accessibilityLabel(dayAccessibilityLabel(cell))
+                    .padding(.top, index == 0 ? 10 : 0)
 
                     if index < activeDays.count - 1 {
                         Rectangle()
@@ -230,7 +241,8 @@ struct CalendarMonthView: View {
     private func cellAmount(_ cell: CalendarDayCell) -> CellAmount? {
         guard cell.isInMonth, !cell.isFuture else { return nil }
         if cell.outgoing > 0 {
-            return CellAmount(text: LedgerFormat.shortAmount(cell.outgoing), isOutgoing: true)
+            let sign = cell.date == selectedDay && !LedgerFormat.hidesAmounts ? "−" : ""
+            return CellAmount(text: sign + LedgerFormat.shortAmount(cell.outgoing), isOutgoing: true)
         }
         if cell.incoming > 0 {
             return CellAmount(text: LedgerFormat.shortAmount(cell.incoming, plus: true), isOutgoing: false)
@@ -271,7 +283,9 @@ struct CalendarMonthView: View {
         if cell.incoming > 0 {
             parts.append("tiền vào \(LedgerFormat.displayAmount(cell.incoming))")
         }
-        if cell.outgoing == 0 && cell.incoming == 0 {
+        if cell.hasGap {
+            parts.append("có thể thiếu giao dịch")
+        } else if cell.outgoing == 0 && cell.incoming == 0 {
             parts.append(cell.itemCount == 0 ? "không có giao dịch" : "không tính vào thu chi")
         }
         return LedgerFormat.spoken(parts.joined(separator: ", "))

@@ -80,6 +80,7 @@ struct WalletCardDetail: View {
                 ScrollView {
                     detailContent
                 }
+                .environment(\.isScrollEnabled, true)
                 .refreshable {
                     await onRefreshPrices()
                 }
@@ -221,7 +222,7 @@ struct WalletCardDetail: View {
             } else {
                 SecondaryActionButton(
                     item: .init(
-                        title: "Sửa số tiền",
+                        title: coinHoldings.isEmpty ? "Sửa số tiền" : "Sửa số lượng",
                         symbol: "pencil",
                         action: onEditAmount
                     )
@@ -371,7 +372,7 @@ struct WalletCardDetail: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Image(systemName: "chevron.right")
                                 .font(AppFont.caption)
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(LedgerColors.secondaryText)
                                 .accessibilityHidden(true)
                         }
                         .padding(.horizontal, 20)
@@ -595,6 +596,24 @@ private struct CardMonthTotalsSection: View {
     }
 }
 
+struct GoldTradeRowFormat {
+    let trade: GoldTrade
+
+    var priceText: String {
+        if LedgerFormat.hidesAmounts { return LedgerFormat.maskedAmount }
+        return "\(LedgerFormat.displayPlainAmount(trade.pricePerChi))/chỉ"
+    }
+
+    var amountColor: Color { trade.isBuy ? LedgerColors.moneyOut : LedgerColors.moneyIn }
+
+    var amountText: String {
+        guard let total = try? GoldTrades.roundedTotal(chi: trade.chi, pricePerChi: trade.pricePerChi) else {
+            return "\u{2013}"
+        }
+        return LedgerFormat.signedPlainAmount(total, direction: trade.isBuy ? .outgoing : .incoming)
+    }
+}
+
 private struct CardGoldTradeRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .callout) private var badgeSize: CGFloat = 24
@@ -608,20 +627,15 @@ private struct CardGoldTradeRow: View {
         return "\(action) \(LedgerFormat.displayQuantity(trade.chi)) chỉ \(LedgerFormat.goldKindName(trade.kind))"
     }
 
+    private var format: GoldTradeRowFormat { GoldTradeRowFormat(trade: trade) }
+
     private var subtitleText: String {
-        let pricePart = "\(LedgerFormat.displayPlainAmount(trade.pricePerChi)) mỗi chỉ"
+        let pricePart = format.priceText
         let trimmedNote = trade.note.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedNote.isEmpty {
             return pricePart
         }
         return "\(pricePart), \(LedgerFormat.displayNote(trimmedNote))"
-    }
-
-    private var amountText: String {
-        guard let total = try? GoldTrades.roundedTotal(chi: trade.chi, pricePerChi: trade.pricePerChi) else {
-            return "\u{2013}"
-        }
-        return LedgerFormat.signedPlainAmount(total, direction: trade.isBuy ? .outgoing : .incoming)
     }
 
     var body: some View {
@@ -676,9 +690,9 @@ private struct CardGoldTradeRow: View {
 
     private func trailingColumn(alignment: HorizontalAlignment) -> some View {
         VStack(alignment: alignment, spacing: 2) {
-            AmountText(value: amountText)
+            AmountText(value: format.amountText)
                 .font(AppFont.strong)
-                .foregroundStyle(trade.isBuy ? LedgerColors.moneyOut : LedgerColors.moneyIn)
+                .foregroundStyle(format.amountColor)
 
             if let profit = realisedProfit {
                 let profitColor: Color = profit > 0
@@ -696,7 +710,7 @@ private struct CardGoldTradeRow: View {
             titleText,
             "ngày \(LedgerFormat.dayMonthYear(trade.date, calendar: calendar))",
             "đơn giá \(LedgerFormat.displayAmount(trade.pricePerChi)) mỗi chỉ",
-            "tổng \(amountText)"
+            "tổng \(format.amountText)"
         ]
         if let profit = realisedProfit {
             let label = profit >= 0 ? "lãi chốt" : "lỗ chốt"

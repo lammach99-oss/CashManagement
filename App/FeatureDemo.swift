@@ -132,6 +132,17 @@ enum FeatureDemo {
         do {
             try AfterSave.attempt(in: context) { () throws -> Void in
                 try RecurringStore.deletingCard(.credit(card), in: context)
+                guard let template = try context.fetch(FetchDescriptor<StoredRecurring>()).first
+                else { fatalError("Missing recurring template") }
+                let wallet = StoredAsset(name: "Ví Lá", colorIndex: 0, sortOrder: 0)
+                context.insert(wallet)
+                template.asset = wallet
+                guard let ready = try RecurringStore.waiting(in: context).first,
+                      ready.paymentCardName == wallet.name, !ready.needsSheet
+                else { fatalError("Missing recurring wallet") }
+                wallet.usesGoldTrades = true
+                guard try RecurringStore.occurrence(ready.id, in: context).needsSheet
+                else { fatalError("Unavailable wallet bypassed recurring review") }
                 throw AssetError.save
             }
         } catch AssetError.save {}
@@ -153,9 +164,13 @@ enum FeatureDemo {
         guard try RecurringStore.load(in: context).first?.draft.entry.card == .credit(card)
         else { fatalError("Failed deletion detached a recurring card") }
         try NoticeStore.delete(pending, in: context)
+        guard let linked = try RecurringStore.waiting(in: context).first,
+              linked.paymentCardName == "Cloud", !linked.needsSheet
+        else { fatalError("Missing recurring payment card") }
         try CreditStore.delete(id: card, in: context)
         draft.entry.card = .none
-        guard let due = try RecurringStore.waiting(in: context).first else { fatalError("No due entry") }
+        guard let due = try RecurringStore.waiting(in: context).first, due.needsSheet, due.paymentCardName == nil
+        else { fatalError("Deleted card bypassed recurring review") }
         let count = try context.fetchCount(FetchDescriptor<StoredNotice>())
         var duplicate = due.entry
         duplicate.amount = 85

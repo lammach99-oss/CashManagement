@@ -3,6 +3,7 @@ import SwiftData
 import SwiftUI
 
 struct RecurringFormSheet: View {
+    @ScaledMetric(relativeTo: .body) private var categoryIconSize: CGFloat = 22
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -324,7 +325,7 @@ struct RecurringFormSheet: View {
                                 symbol: selectedCategory?.symbol,
                                 caption: categoryName,
                                 placement: .beside,
-                                size: 22,
+                                size: categoryIconSize,
                                 captionFont: AppFont.body,
                                 captionColor: selectedCategory == nil ? LedgerColors.secondaryText : .primary
                             )
@@ -332,7 +333,7 @@ struct RecurringFormSheet: View {
                             Image(systemName: "chevron.right")
                                 .symbolVariant(.none)
                                 .font(AppFont.caption)
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(LedgerColors.secondaryText)
                                 .accessibilityHidden(true)
                         }
                     }
@@ -348,14 +349,14 @@ struct RecurringFormSheet: View {
                             symbol: selectedCategory?.symbol,
                             caption: categoryName,
                             placement: .beside,
-                            size: 22,
+                            size: categoryIconSize,
                             captionFont: AppFont.body,
                             captionColor: selectedCategory == nil ? LedgerColors.secondaryText : .primary
                         )
                         Image(systemName: "chevron.right")
                             .symbolVariant(.none)
                             .font(AppFont.caption)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(LedgerColors.secondaryText)
                             .accessibilityHidden(true)
                     }
                     .frame(minHeight: 44)

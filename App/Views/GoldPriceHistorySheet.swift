@@ -135,7 +135,7 @@ struct GoldPriceHistorySheet: View {
 
                     Image(systemName: "chevron.right")
                         .font(AppFont.caption)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(LedgerColors.secondaryText)
                         .accessibilityHidden(true)
                 }
                 .padding(.vertical, 12)
