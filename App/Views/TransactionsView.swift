@@ -25,6 +25,7 @@ struct TransactionsView: View {
     @State private var pendingDeletion: NoticeSnapshot?
     @State private var pendingGapRecord: MissingNotice?
     @State private var errorMessage: String?
+    @State private var recordingOccurrence: RecurringOccurrence?
     #if DEBUG
     @State private var didApplyDemoScreen = false
     #endif
@@ -144,6 +145,9 @@ struct TransactionsView: View {
             } message: {
                 Text(errorMessage ?? "")
             }
+        }
+        .sheet(item: $recordingOccurrence) { occurrence in
+            RecordOccurrenceSheet(occurrence: occurrence)
         }
         .holdsSync(while: pendingDeletion != nil)
         .onLedgerRefresh {
@@ -273,7 +277,7 @@ struct TransactionsView: View {
 
         return List {
             if showsCalendar {
-                WaitingSection()
+                WaitingSection { recordingOccurrence = $0 }
             }
 
             if showsCalendar && !snapshots.isEmpty {

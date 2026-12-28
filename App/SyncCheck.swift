@@ -308,6 +308,7 @@ enum SyncCheck {
         try await checkDemoHistory()
         try checkNoticePage()
         try checkScreenCardChoice()
+        try expect(BackupStore.checkUploadRetry(), "listing or exporting preserves upload retry")
         step = "load Apps Script"
         let script = try Script()
         let phone = try DemoScreen.goldTrades.makeContainer()
@@ -500,6 +501,18 @@ enum SyncCheck {
         for context in [a, b] {
             let pair = try context.fetch(FetchDescriptor<StoredNotice>()).filter { $0.memo == "Cốc giấy" }
             try expect(pair.count == 3 && pair.filter(\.possibleDuplicate).count == 1, "two against one flags only one")
+            guard let held = pair.first(where: { $0.possibleDuplicate }) else { throw SyncError.invalidRecord }
+            let id = held.persistentModelID
+            var draft = try EntryStore.draft(for: id, in: context)
+            draft.content = "Cốc giấy đã sửa"
+            try EntryStore.save(draft, editing: id, accepting: [], in: context)
+            try expect(held.possibleDuplicate && held.memo == draft.content, "memo edit preserves the hold")
+            draft.amount = 518
+            do {
+                try EntryStore.save(draft, editing: id, accepting: [], in: context)
+                try expect(false, "replacement counted without confirmation")
+            } catch EntryError.confirm {}
+            try expect(held.possibleDuplicate && held.amount == 517, "unconfirmed replacement leaves payment held")
         }
         let sale = GoldTradeDraft(isBuy: false, kind: .sjc, chi: 4, pricePerChi: 12_000_000, date: Date(), note: "")
         for context in [a, b] { try GoldTradeStore.save(sale, editing: nil, in: context) }
@@ -723,6 +736,11 @@ enum SyncCheck {
         let statementKey = try CreditStore.find(id, in: a).status(now: Date()).statementKey
         try CreditStore.markSettled(id: id, statement: statementKey, in: a)
         try expect(try CreditStore.newMove(for: id, in: a).amount == nil, "marked bill has no default payment")
+        var picture = try CreditStore.draft(for: id, in: a)
+        picture.billed = nil
+        try CreditStore.save(picture, editing: id, pictureAt: Date(), in: a)
+        try expect(try CreditStore.find(id, in: a).billed == card.billed &&
+                   CreditStore.newMove(for: id, in: a).amount == nil, "debt-only picture keeps bill and paid marker")
         try CreditStore.markSettled(id: id, statement: statementKey, undo: true, in: a)
         try expect(try CreditStore.newMove(for: id, in: a).amount == card.billed, "undo restores amount due")
 
@@ -743,6 +761,35 @@ enum SyncCheck {
             try expect(wallet.wallet(bank: nil).amount == beforePayment - 317 &&
                        payments.count == 2 && payments.filter(\.possibleDuplicate).count == 1 &&
                        payments.first?.credit?.status(now: Date()).owed == 6_999_683, "one repayment held")
+        }
+
+        let loanID = try CreditStore.save(CreditDraft(kind: .loan, name: "Khoản mẫu", amount: 1_000,
+                                                       remindersOn: false), editing: nil, in: a)
+        let loanKey = try CreditStore.find(loanID, in: a).reminderID
+        try await converge("shared loan")
+        var loan = try CreditStore.draft(for: loanID, in: a)
+        loan.paymentsAreSpending = true
+        try CreditStore.save(loan, editing: loanID, in: a)
+        for context in [a, b] {
+            guard let debt = try context.fetch(FetchDescriptor<StoredCredit>()).first(where: { $0.reminderID == loanKey })
+            else { throw SyncError.invalidRecord }
+            let payment = CreditMoveDraft(creditID: debt.persistentModelID, transfer: .payDebt, amount: 213, note: "Trả kỳ hai")
+            try CreditStore.record(payment, accepting: [], in: context)
+        }
+        try EntryStore.save(EntryDraft(amount: 214, content: "Cùng số tiền", card: .credit(id)),
+                            editing: nil, accepting: [], in: a)
+        guard let peer = try b.fetch(FetchDescriptor<StoredCredit>()).first(where: { $0.reminderID == creditKey })
+        else { throw SyncError.invalidRecord }
+        try CreditStore.record(CreditMoveDraft(creditID: peer.persistentModelID, transfer: .payDebt,
+                                               amount: 214, note: "Cùng số tiền"), accepting: [], in: b)
+        try await converge("loan payment classified differently offline")
+        for context in [a, b] {
+            let rows = try context.fetch(FetchDescriptor<StoredNotice>())
+            let repayments = rows.filter { $0.credit?.reminderID == loanKey }
+            try expect(repayments.count == 2 && repayments.filter(\.possibleDuplicate).count == 1 &&
+                       repayments.first?.credit?.status(now: Date()).owed == 787, "one loan repayment counted")
+            let distinct = rows.filter { $0.memo == "Cùng số tiền" }
+            try expect(distinct.count == 2 && distinct.allSatisfy { !$0.possibleDuplicate }, "card purchase and repayment")
         }
 
         step = "migration and replacement"
@@ -1325,6 +1372,20 @@ enum SyncCheck {
                        context.fetchCount(FetchDescriptor<StoredCategoryRule>()) == 0 &&
                        context.fetchCount(FetchDescriptor<StoredBudget>()) == 0, "category cleanup")
         }
+        let winner = StoredAsset(name: "Vàng mới", colorIndex: 2, sortOrder: 33)
+        winner.syncKey = "00-gold"
+        let fund = StoredAsset(name: "Quỹ thử", colorIndex: 3, sortOrder: 34)
+        a.insert(winner)
+        a.insert(fund)
+        try a.save()
+        try await converge("ordinary cards before concurrent role and quantity changes")
+        let quantities = try JSONEncoder().encode([Holding.gold(chi: 2)])
+        fund.walletRole = WalletRole.cash.rawValue
+        let peerFund = try asset("Quỹ thử", in: b)
+        let peerBook = try asset("Vàng mới", in: b)
+        peerFund.holdingsData = quantities
+        peerBook.walletRole = WalletRole.cash.rawValue
+
         step = "gold card conflict"
         let extra = StoredAsset(name: "Vàng phụ", colorIndex: 1, sortOrder: 31)
         extra.syncKey = "zz-empty"
@@ -1341,16 +1402,23 @@ enum SyncCheck {
         for card in try b.fetch(FetchDescriptor<StoredAsset>()) where card !== used && card.usesGoldTrades {
             card.usesGoldTrades = false
         }
-        let winner = StoredAsset(name: "Vàng mới", colorIndex: 2, sortOrder: 33)
-        winner.syncKey = "00-gold"
         winner.usesGoldTrades = true
         for card in try a.fetch(FetchDescriptor<StoredAsset>()) where card.usesGoldTrades && card !== extra {
             card.usesGoldTrades = false
         }
-        a.insert(winner)
         try a.save()
         try b.save()
         try await converge("gold card conflict")
+        for context in [a, b] {
+            let held = try asset("Quỹ thử", in: context)
+            let gold = try asset("Vàng mới", in: context)
+            try expect(held.holdingsData == quantities && held.role == nil && gold.usesGoldTrades && gold.role == nil,
+                       "quantities and gold book take priority over receiving notices")
+        }
+        let lines = try StoredSyncState.read(in: b)?.message?.components(separatedBy: "\n") ?? []
+        for name in ["Quỹ thử", "Vàng mới"] {
+            try expect(lines.contains("Thẻ \(name) đang lưu số lượng nên không nhận thông báo MoMo."), "role conflict message")
+        }
         let assets = try a.fetch(FetchDescriptor<StoredAsset>())
         try expect(assets.filter(\.usesGoldTrades).count == 1 && winner.usesGoldTrades &&
                    !assets.contains { $0.syncKey == "zz-empty" }

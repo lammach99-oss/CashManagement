@@ -68,8 +68,7 @@ enum BackupError: LocalizedError {
         UserDefaults.standard.removeObject(forKey: Self.uploadedKey)
         UserDefaults.standard.removeObject(forKey: Self.dateKey)
         lastBackup = nil
-        storageError = nil
-        uploadError = nil
+        clearErrors(includingUpload: true)
     }
 
     static func changed() {
@@ -77,13 +76,28 @@ enum BackupError: LocalizedError {
         UserDefaults.standard.set(UUID().uuidString, forKey: revisionKey)
     }
 
-    private func begin() throws {
+    private func begin(upload: Bool = false) throws {
         guard !BackupEnvironment.demo, !restorePending else { throw BackupError.storage }
         guard !isWorking else { throw SheetSyncError.busy }
         isWorking = true
-        storageError = nil
-        uploadError = nil
+        clearErrors(includingUpload: upload)
     }
+
+    private func clearErrors(includingUpload: Bool) {
+        storageError = nil
+        if includingUpload { uploadError = nil }
+    }
+
+    #if DEBUG
+    static func checkUploadRetry() -> Bool {
+        let store = BackupStore()
+        store.uploadError = BackupError.network.localizedDescription
+        store.clearErrors(includingUpload: false)
+        guard store.canRetryUpload, store.lastError == BackupError.network.localizedDescription else { return false }
+        store.clearErrors(includingUpload: true)
+        return !store.canRetryUpload && store.lastError == nil
+    }
+    #endif
 
     private func failure(_ error: Error) -> Error {
         let safe: Error
@@ -97,7 +111,7 @@ enum BackupError: LocalizedError {
     }
 
     private func perform<T>(upload: Bool = false, _ work: () async throws -> T) async throws -> T {
-        try begin()
+        try begin(upload: upload)
         defer { isWorking = false }
         do { return try await work() } catch {
             let safe = failure(error)

@@ -54,7 +54,7 @@ final class SyncMergeTests: XCTestCase {
         XCTAssertEqual(Set(edit.base.map(\.key)), Set(([asset] + unknown).map(\.key)))
     }
 
-    func testLimitAndScheduleRoundTripWithLegacyCreditFields() throws {
+    func testConcurrentLimitAndScheduleEditsRoundTripAndMergeWithRename() throws {
         let base = row(.credit, ["limit": .integer(100), "dueDay": .integer(15), "statementDay": .integer(5)])
         var schedule = base
         schedule.fields["dueDay"] = .integer(20)
@@ -62,11 +62,10 @@ final class SyncMergeTests: XCTestCase {
         limit.fields["limit"] = .integer(200)
         for (local, peer) in [(limit, schedule), (schedule, limit)] {
             let merged = try XCTUnwrap(SyncMerge.record(base: base, local: local, remote: .upsert(peer)))
-            let legacy = #"{"fields":{"dueDay":20,"limit":200,"statementDay":5},"id":"a","kind":"credit","v":1}"#
-            XCTAssertEqual(try merged.encoded(), Data(legacy.utf8))
+            let expectedJSON = #"{"fields":{"dueDay":20,"limit":200,"statementDay":5},"id":"a","kind":"credit","v":1}"#
+            XCTAssertEqual(try merged.encoded(), Data(expectedJSON.utf8))
             let decoded = try SyncRecord(decoding: merged.encoded())
             XCTAssertEqual(decoded.fields, ["limit": .integer(200), "dueDay": .integer(20), "statementDay": .integer(5)])
-            // A peer with the old, combined schedule group edits only the name.
             var renamed = peer
             renamed.fields["name"] = .string("Thẻ mẫu")
             var expected = decoded

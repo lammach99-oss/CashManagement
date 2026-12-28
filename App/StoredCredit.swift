@@ -55,7 +55,8 @@ final class StoredCredit {
         CreditTerms(kind: kind, schedule: schedule, installment: installment, firstDue: dueDay == nil ? nil : dueDate)
     }
 
-    func status(now: Date, excluding row: StoredNotice? = nil, adding extra: CreditEntry? = nil) -> CreditStatus {
+    func status(now: Date, excluding row: StoredNotice? = nil, adding extra: CreditEntry? = nil,
+                ignoringSettlement: Bool = false) -> CreditStatus {
         var movements = (entries ?? []).compactMap { entry -> CreditEntry? in
             guard entry !== row else { return nil }
             // A bank notice can take over a typed payment made after the last balance correction.
@@ -64,7 +65,8 @@ final class StoredCredit {
         }
         if let extra { movements.append(extra) }
         return Credit.status(typed: typed, typedAt: typedAt, billed: billed, createdAt: createdAt, terms: terms,
-                             entries: movements, settledStatement: settledStatement, now: now, calendar: LedgerFormat.calendar)
+                             entries: movements, settledStatement: ignoringSettlement ? nil : settledStatement,
+                             now: now, calendar: LedgerFormat.calendar)
     }
 }
 

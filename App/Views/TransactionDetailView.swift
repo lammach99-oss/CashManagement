@@ -141,11 +141,12 @@ struct TransactionDetailView: View {
             }
         }
         .sheet(isPresented: $showingCategoryPicker, onDismiss: {
-            if countingCategoryID != nil { confirmingCategory = true }
-            if let suggestion = pendingCategorySuggestion {
-                pendingCategorySuggestion = nil
-                activeCategorySuggestion = suggestion
+            if countingCategoryID != nil {
+                confirmingCategory = true
+            } else {
+                activeCategorySuggestion = pendingCategorySuggestion
             }
+            pendingCategorySuggestion = nil
         }) {
             if let direction = displaySnapshot.direction {
                 CategoryPickerSheet(
@@ -161,8 +162,7 @@ struct TransactionDetailView: View {
         .sheet(isPresented: $showingCreditLinkPicker) {
             CreditLinkPickerSheet(
                 noticeID: displaySnapshot.id,
-                selectedCreditID: displaySnapshot.creditID,
-                onSelect: handleLinkCredit
+                selectedCreditID: displaySnapshot.creditID
             )
         }
         .sheet(isPresented: $showingMovePicker) {
@@ -174,10 +174,15 @@ struct TransactionDetailView: View {
         .holdsSync(while: confirmingDelete || confirmingCategory)
         .alert("Tính khoản này vào chi tiêu?", isPresented: $confirmingCategory) {
             Button("Chọn danh mục và tính") {
-                if let id = countingCategoryID { applyCategory(id) }
+                if let id = countingCategoryID, let suggestion = applyCategory(id) {
+                    Task { @MainActor in activeCategorySuggestion = suggestion }
+                }
                 countingCategoryID = nil
             }
-            Button("Hủy", role: .cancel) { countingCategoryID = nil }
+            Button("Hủy", role: .cancel) {
+                countingCategoryID = nil
+                pendingCategorySuggestion = nil
+            }
         } message: {
             Text("Khoản này đang được xem là trùng nên chưa tính. Khi có danh mục, khoản sẽ vào Chi tiêu và có thể trừ vào thẻ.")
         }
@@ -213,29 +218,18 @@ struct TransactionDetailView: View {
             actionError = error.localizedDescription
             return
         }
-        applyCategory(categoryID)
+        pendingCategorySuggestion = applyCategory(categoryID)
     }
 
     @MainActor
-    private func applyCategory(_ categoryID: String?) {
+    private func applyCategory(_ categoryID: String?) -> CategorySuggestion? {
         do {
             try EntryStore.setCategory(categoryID, id: displaySnapshot.id, in: context)
-            if categoryID != nil && !displaySnapshot.isManual {
-                pendingCategorySuggestion = try? CategoryRuleStore.suggestion(for: displaySnapshot.id, in: context)
-            } else {
-                pendingCategorySuggestion = nil
-            }
+            guard categoryID != nil, !displaySnapshot.isManual else { return nil }
+            return try? CategoryRuleStore.suggestion(for: displaySnapshot.id, in: context)
         } catch {
             actionError = error.localizedDescription
-        }
-    }
-
-    @MainActor
-    private func handleLinkCredit(_ creditID: PersistentIdentifier?) {
-        do {
-            try CreditStore.link(notice: displaySnapshot.id, to: creditID, in: context)
-        } catch {
-            actionError = error.localizedDescription
+            return nil
         }
     }
 

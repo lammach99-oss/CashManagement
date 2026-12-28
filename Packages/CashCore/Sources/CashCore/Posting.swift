@@ -1,5 +1,18 @@
 import Foundation
 
+public enum DuplicateBlocker: LocalizedError, Equatable {
+    case category, credit, move, unmatched
+
+    public var errorDescription: String? {
+        switch self {
+        case .category: return "Hãy bỏ danh mục đã chọn trước."
+        case .credit: return "Hãy bỏ liên kết với khoản tín dụng trước."
+        case .move: return "Hãy bỏ đánh dấu chuyển giữa các thẻ trước."
+        case .unmatched: return "Không còn giao dịch trùng. Hãy kiểm tra lại giao dịch này."
+        }
+    }
+}
+
 /// A snapshot of the ledger. Apply to a copy for a preview or commit its changed rows together.
 public struct Posting<ID: Hashable & Comparable> {
     public struct Card {
@@ -109,6 +122,18 @@ public struct Posting<ID: Hashable & Comparable> {
                        transfer: transfer, creditKind: creditKind)
         }
 
+        public func startsSpending(from previous: Row) -> Bool {
+            previous.possibleDuplicate && direction == .outgoing && item.isCounted
+        }
+
+        public var duplicateBlocker: DuplicateBlocker? {
+            guard !possibleDuplicate else { return nil }
+            if transfer == .betweenCards { return .move }
+            if creditID != nil || creditKind != nil { return .credit }
+            if hasManualCategory { return .category }
+            return .unmatched
+        }
+
         public func posting(on id: ID) -> (Date, Int64)? {
             guard !isHistoryOnly else { return nil }
             // A confirmed pair keeps the bank's posting date, even across a typed wallet balance.
@@ -138,9 +163,12 @@ public struct Posting<ID: Hashable & Comparable> {
             delta = 0
         }
 
+        private var hasManualCategory: Bool {
+            !categoryFromRule && (categoryID != nil || categoryName != nil)
+        }
+
         fileprivate var hasUserChoice: Bool {
-            countedByUser || creditID != nil || creditKind != nil ||
-                (!categoryFromRule && (categoryID != nil || categoryName != nil))
+            countedByUser || creditID != nil || creditKind != nil || hasManualCategory
         }
 
         fileprivate var canJoin: Bool {
@@ -263,6 +291,14 @@ public struct Posting<ID: Hashable & Comparable> {
             }
             let old = rows[row.id]
             try prepare(&row, old: old, payment: payment, now: now)
+            if let old, old.notice == nil {
+                let samePayment = old.amount == row.amount && old.direction == row.direction &&
+                    old.card == row.card && old.otherCard == row.otherCard && old.creditID == row.creditID
+                row.possibleDuplicate = samePayment && old.possibleDuplicate
+                row.countedByUser = samePayment && old.countedByUser
+                // A replacement must be confirmed even if no bank notice matches its new amount.
+                if old.possibleDuplicate && !samePayment { warnings.append(.duplicate(old.id)) }
+            }
             put(row)
             if !row.isHistoryOnly { proposed = row.id }
         case .notice(let row):
@@ -699,7 +735,7 @@ public struct Posting<ID: Hashable & Comparable> {
 
     private mutating func post(_ row: inout Row, before: Self, now: Date) throws {
         let old = before.rows[row.id]
-        if let old, let id = old.card, id != row.card, let card = cards[id], card.selectable, old.delta > 0,
+        if let old, !old.possibleDuplicate, let id = old.card, id != row.card, let card = cards[id], card.selectable, old.delta > 0,
            let entered = old.enteredAt, let wallet = before.wallet(id), old.delta > wallet.amount,
            WalletBalance.postingDate(entered, coveredAt: card.role == .automatic ? old.coveredAt : nil) > wallet.anchor {
             warnings.append(.notEnough(id, wallet.amount))
@@ -719,7 +755,7 @@ public struct Posting<ID: Hashable & Comparable> {
         guard let id = row.card, let card = cards[id] else { return }
         let reading = card.role == .automatic ? bank : nil
         if let old, old.card == id, old.amount == row.amount, old.direction == row.direction,
-           old.otherCard == row.otherCard, reading == nil || old.date == row.date {
+           old.otherCard == row.otherCard, row.possibleDuplicate || reading == nil || old.date == row.date {
             row.enteredAt = old.enteredAt
             row.delta = old.delta
             rows[row.id] = row

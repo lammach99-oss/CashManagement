@@ -42,6 +42,34 @@ final class PostingTests: XCTestCase {
         XCTAssertNil(book.rows["peer"]?.coveredAt)
     }
 
+    func testManualEditsKeepHoldAndCountOverrideUntilPaymentChanges() throws {
+        var held = entry("held", 10, card: "cash")
+        held.enteredAt = time(11)
+        held.delta = -123
+        held.possibleDuplicate = true
+        var book = Book(rows: [held, notice("bank", 15, balance: 500)],
+                        cards: [.init(id: "cash", role: .automatic)])
+        var edit = entry("held", 20, card: "cash")
+        edit.categoryID = "food"
+        try book.apply(.entry(edit), now: now)
+        XCTAssertEqual(book.rows["held"]?.possibleDuplicate, true)
+        XCTAssertEqual(book.rows["bank"]?.matchesEntry, false)
+        XCTAssertEqual(book.preview, .remaining(500))
+        XCTAssertTrue(book.warnings.isEmpty)
+
+        try book.apply(.count("held", true), now: now)
+        try book.apply(.entry(edit), now: now)
+        XCTAssertEqual(book.rows["held"]?.countedByUser, true)
+        try book.apply(.count("held", false), now: now)
+        XCTAssertEqual(book.rows["held"]?.possibleDuplicate, true)
+
+        edit.amount = 50
+        try book.apply(.entry(edit), now: now)
+        XCTAssertEqual(book.warnings, [.duplicate("held")])
+        XCTAssertEqual(book.rows["held"]?.possibleDuplicate, false)
+        XCTAssertEqual(book.rows["held"]?.countedByUser, false)
+    }
+
     func testOverlappingWindowsReassignAcrossAmountDateDirectionAndDeletion() throws {
         var book = Book()
         var a = entry("a", 0, 456), b = entry("b", 1800, 456)
@@ -990,6 +1018,55 @@ extension PostingTests {
         try late.apply(.notice(b), now: now)
         try late.apply(.notice(fromMoMo("late", 621)), now: now)
         XCTAssertEqual(late.rows["sent"]?.item.isCounted, true)
+    }
+
+    func testLinkPreviewOnlyAsksWhenHeldPaymentStartsCounting() throws {
+        let book = try posted([purchase(), bank("bank", 10, "Mua hàng")])
+        let held = try XCTUnwrap(book.rows["shop"])
+        XCTAssertTrue(held.possibleDuplicate)
+        for spending in [false, true] {
+            var preview = book
+            try preview.apply(.link("shop", .init("loan", kind: .loan, spending: spending)), now: now)
+            let linked = try XCTUnwrap(preview.rows["shop"])
+            XCTAssertEqual(linked.startsSpending(from: held), spending)
+            XCTAssertFalse(linked.startsSpending(from: linked))
+        }
+        XCTAssertEqual(book.rows["shop"], held)
+        XCTAssertNil(held.creditID)
+
+        var matched = Book(rows: [entry("typed", 10), notice("payment", 12)])
+        try matched.apply(.rebuild, now: now)
+        let payment = try XCTUnwrap(matched.rows["payment"])
+        XCTAssertTrue(payment.matchesEntry)
+        try matched.apply(.link("payment", .init("loan", kind: .loan, spending: true)), now: now)
+        let linked = try XCTUnwrap(matched.rows["payment"])
+        XCTAssertTrue(linked.possibleDuplicate)
+        XCTAssertFalse(linked.startsSpending(from: payment))
+    }
+
+    func testUndoCountPreviewExplainsEachProtectedChoice() throws {
+        var book = try posted([purchase(), bank("bank", 10, "Mua hàng")])
+        try book.apply(.count("shop", true), now: now)
+        let counted = try XCTUnwrap(book.rows["shop"])
+        XCTAssertTrue(counted.countedByUser)
+        func blocker(_ row: Row) throws -> DuplicateBlocker? {
+            var preview = Book(rows: [row, try XCTUnwrap(book.rows["bank"])], cards: cards)
+            try preview.apply(.count("shop", false), now: now)
+            return try XCTUnwrap(preview.rows["shop"]).duplicateBlocker
+        }
+        XCTAssertNil(try blocker(counted))
+        var categorized = counted
+        categorized.categoryID = "food"
+        XCTAssertEqual(try blocker(categorized), .category)
+        categorized.categoryFromRule = true
+        XCTAssertNil(try blocker(categorized))
+        var linked = book
+        try linked.apply(.link("shop", .init("loan", kind: .loan, spending: true)), now: now)
+        XCTAssertEqual(try blocker(XCTUnwrap(linked.rows["shop"])), .credit)
+        var moved = book
+        try moved.apply(.mark("shop", other: "bank"), now: now)
+        XCTAssertEqual(try blocker(XCTUnwrap(moved.rows["shop"])), .move)
+        XCTAssertEqual(book.rows["shop"], counted)
     }
 
     func testOnlyHandPickedCategoriesProtectPayments() throws {

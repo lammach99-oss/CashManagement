@@ -574,8 +574,6 @@ private struct DebtConfirmation: View {
                 Text("Thêm thẻ mới").tag(ScreenCardChoice.new)
             }
             .onChange(of: selection) { _, _ in
-                if owed != nil, toPay == nil { editedBill = false }
-                if owed != nil, due == nil { editedDate = false }
                 fillDefaults()
             }
             if let selected {
@@ -689,6 +687,11 @@ private struct DebtConfirmation: View {
             guard let amount = Int64(amount), (0...Portfolio.maximumAmount).contains(amount),
                   ceiling.isEmpty || Int64(ceiling) != nil, bill.isEmpty || Int64(bill) != nil else {
                 throw CreditError.amount
+            }
+            if !keepBill, let pictureDate,
+               Credit.isPreviousBill(Int64(bill), capturedAt: pictureDate, schedule: schedule, now: Date(), calendar: calendar) {
+                error = "Ảnh này thuộc kỳ trước. Hãy chụp ảnh mới hoặc xóa số cần trả."
+                return
             }
             var draft: CreditDraft
             if let selected {
