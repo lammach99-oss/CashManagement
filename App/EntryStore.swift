@@ -306,7 +306,8 @@ enum EntryStore {
     }
 
     private static func postsAtPayment(_ row: StoredNotice) -> Bool {
-        row.source != "manual" || row.memo?.contains(receiptPrefix) == true || row.enteredAt == row.receivedAt || row.otherEnteredAt == row.receivedAt
+        row.source != "manual" || row.memo?.contains(receiptPrefix) == true ||
+            [row.enteredAt, row.otherEnteredAt, row.creditAt].contains(row.receivedAt)
     }
 
     static func draft(for id: PersistentIdentifier, in context: ModelContext) throws -> EntryDraft {

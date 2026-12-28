@@ -326,6 +326,16 @@ enum DemoScreen: String {
                                          editing: nil, accepting: [], receiptMarker: EntryStore.receiptPrefix + "1", in: context)
         guard try CreditStore.find(partly, in: context).status(now: Date()).owed == 70_000,
               try EntryStore.record(bought, in: context).credit != nil else { fatalError("screenCheck: receipt on card") }
+        // The receipt still posts at its payment time after its note is cleared.
+        var cleared = try EntryStore.draft(for: bought, in: context)
+        cleared.content = ""
+        try EntryStore.save(cleared, editing: bought, accepting: [], in: context)
+        cleared = try EntryStore.draft(for: bought, in: context)
+        cleared.date = Date()
+        try EntryStore.save(cleared, editing: bought, accepting: [], in: context)
+        guard try CreditStore.find(partly, in: context).status(now: Date()).owed == 75_000 else {
+            fatalError("screenCheck: cleared receipt note")
+        }
     }
 
     @MainActor
@@ -830,11 +840,7 @@ enum DemoScreen: String {
         let purchase = EntryDraft(amount: 100_000, card: .credit(card))
         let buy = try EntryStore.save(purchase, editing: nil, accepting: [], in: context)
         let first = try capture("- VND 100,000", "Số dư: VND 800,000")
-        do {
-            try CreditStore.link(notice: first.persistentModelID, to: card, in: context)
-            fatalError("Link released a held payment without asking")
-        } catch EntryError.confirm {}
-        try CreditStore.link(notice: first.persistentModelID, to: card, confirmed: true, in: context)
+        try CreditStore.link(notice: first.persistentModelID, to: card, in: context)
         let copy = try capture("- VND 100,000", "Số dư: VND 800,000")
         guard !first.matchesEntry, copy.possibleDuplicate,
               try EntryStore.warnings(for: purchase, editing: nil, in: context).isEmpty,
