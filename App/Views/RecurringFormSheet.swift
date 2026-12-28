@@ -12,6 +12,7 @@ struct RecurringFormSheet: View {
 
     @State private var direction: Direction = .outgoing
     @State private var amountText = ""
+    @State private var amounts = SheetAmounts()
     @State private var content = ""
     @State private var categoryID: String?
     @State private var card: CardChoice = .none
@@ -163,6 +164,7 @@ struct RecurringFormSheet: View {
             .navigationTitle(navigationTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { amounts.button }
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Hủy") {
                         dismiss()
@@ -193,6 +195,7 @@ struct RecurringFormSheet: View {
             if didLoad { reloadChoices() } else { loadInitialState() }
         }
         .interactiveDismissDisabled(hasUnsavedChanges)
+        .environment(amounts)
         .holdsSync()
         .presentationDetents([.large])
     }
@@ -219,7 +222,10 @@ struct RecurringFormSheet: View {
                     .font(AppFont.label)
                     .foregroundStyle(LedgerColors.secondaryText)
 
-                TextField("Ví dụ: Tiền nhà, Tiền điện…", text: $content, axis: .vertical)
+                let displayed = content == initialContent ? amounts.note(content) : content
+                TextField("Ví dụ: Tiền nhà, Tiền điện…", text: displayed == content ? $content : .constant(displayed),
+                          axis: .vertical)
+                    .disabled(displayed != content)
                     .font(AppFont.body)
                     .lineLimit(1...3)
                     .focused($focusedField, equals: .content)
@@ -277,7 +283,7 @@ struct RecurringFormSheet: View {
     }
 
     private func amountField(alignment: TextAlignment) -> some View {
-        let masked = LedgerFormat.hidesAmounts && focusedField != .amount
+        let masked = amounts.hidden && focusedField != .amount
             && editing?.draft.entry.amount != nil && parsedAmount == editing?.draft.entry.amount
         let displayed = Binding(get: { masked ? "" : amountText }, set: { amountText = $0 })
         return TextField(masked ? LedgerFormat.maskedAmount : "Nhập khi ghi", text: displayed)

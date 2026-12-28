@@ -8,8 +8,9 @@ struct CreditLinkPickerSheet: View {
 
     let noticeID: PersistentIdentifier
     let selectedCreditID: PersistentIdentifier?
-    let onSelect: @MainActor (PersistentIdentifier?) -> Void
 
+    @State private var pendingCreditID: PersistentIdentifier?
+    @State private var confirmingSpending = false
     @State private var choices: [CreditSnapshot] = []
     @State private var errorMessage: String?
     @State private var direction: Direction?
@@ -46,8 +47,7 @@ struct CreditLinkPickerSheet: View {
         NavigationStack {
             List {
                 Button {
-                    onSelect(nil)
-                    dismiss()
+                    select(nil)
                 } label: {
                     HStack(spacing: 12) {
                         CategoryIcon(
@@ -94,8 +94,7 @@ struct CreditLinkPickerSheet: View {
                         ForEach(choices) { credit in
                             let isSelected = selectedCreditID == credit.id
                             Button {
-                                onSelect(credit.id)
-                                dismiss()
+                                select(credit.id)
                             } label: {
                                 HStack(alignment: .center, spacing: 12) {
                                     IconTile(
@@ -162,6 +161,15 @@ struct CreditLinkPickerSheet: View {
                     }
                 }
             }
+            .alert("Tính khoản này vào chi tiêu?", isPresented: $confirmingSpending) {
+                Button("Gắn và tính") {
+                    select(pendingCreditID, confirmed: true)
+                    pendingCreditID = nil
+                }
+                Button("Hủy", role: .cancel) { pendingCreditID = nil }
+            } message: {
+                Text("Khoản này đang được xem là trùng nên chưa tính. Nếu tiếp tục, khoản này sẽ vào chi tiêu và có thể trừ vào thẻ.")
+            }
             .alert("Lỗi dữ liệu", isPresented: hasError) {
                 Button("Đóng", role: .cancel) {}
             } message: {
@@ -171,6 +179,18 @@ struct CreditLinkPickerSheet: View {
         .onLedgerRefresh { loadChoices() }
         .holdsSync()
         .presentationDetents([.medium, .large])
+    }
+
+    private func select(_ id: PersistentIdentifier?, confirmed: Bool = false) {
+        do {
+            try CreditStore.link(notice: noticeID, to: id, confirmedSpending: confirmed, in: context)
+            dismiss()
+        } catch EntryError.confirm {
+            pendingCreditID = id
+            confirmingSpending = true
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     @MainActor

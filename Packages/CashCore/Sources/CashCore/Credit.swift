@@ -116,6 +116,10 @@ public struct CreditStatus: Equatable {
     public let due: Date?
     public let nextDue: Date?
     public let statementKey: Int?
+
+    public func conflictsWithCorrection(from opening: Int64?, to amount: Int64, billChanged: Bool) -> Bool {
+        (amount != opening || billChanged) && owed != opening
+    }
 }
 
 public struct CreditReminder: Equatable {
@@ -156,6 +160,13 @@ public enum Credit {
     public static func isCurrentDue(_ date: Date, schedule: CreditSchedule, now: Date, calendar: Calendar) -> Bool {
         let current = cycle(schedule, today: calendar.startOfDay(for: now), offset: 0, calendar: calendar)
         return current.due.map { calendar.isDate(date, inSameDayAs: $0) } ?? false
+    }
+
+    public static func isPreviousBill(_ bill: Int64?, capturedAt date: Date, schedule: CreditSchedule,
+                                      now: Date, calendar: Calendar) -> Bool {
+        guard bill != nil else { return false }
+        let current = cycle(schedule, today: calendar.startOfDay(for: now), offset: 0, calendar: calendar)
+        return current.start.map { date < $0 } ?? false
     }
 
     public static func retainedBill(_ billed: Int64?, from prior: CreditSchedule, to schedule: CreditSchedule) -> Int64? {

@@ -363,7 +363,7 @@ enum CreditStore {
     }
 
     static func link(notice id: PersistentIdentifier, to creditID: PersistentIdentifier?,
-                     in context: ModelContext) throws {
+                     confirmedSpending: Bool = false, in context: ModelContext) throws {
         let link = try creditID.map { id in
             let credit = try find(id, in: context)
             let category = try EntryStore.resolveCategory(credit.spendingCategoryID, direction: .outgoing, in: context)
@@ -371,7 +371,12 @@ enum CreditStore {
                               category: category)
         }
         try AfterSave.begin(in: context)
-        try PostingSession.stage(.link(id, link), in: context)
+        var session = try PostingSession(in: context)
+        guard let previous = session.result.rows[id] else { throw EntryError.unavailable }
+        try session.propose(.link(id, link))
+        guard let proposed = session.result.rows[id] else { throw EntryError.unavailable }
+        if !confirmedSpending, proposed.startsSpending(from: previous) { throw EntryError.confirm }
+        session.apply(in: context)
         try AfterSave.commit(in: context)
     }
 

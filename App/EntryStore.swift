@@ -379,8 +379,11 @@ enum EntryStore {
 
     static func countDuplicate(id: PersistentIdentifier, counted: Bool = true, in context: ModelContext) throws {
         try AfterSave.begin(in: context)
-        _ = try record(id, in: context)
-        try PostingSession.stage(.count(id, counted), in: context)
+        var session = try PostingSession(in: context)
+        try session.propose(.count(id, counted))
+        guard let proposed = session.result.rows[id] else { throw EntryError.unavailable }
+        if !counted, let blocker = proposed.duplicateBlocker { throw blocker }
+        session.apply(in: context)
         try AfterSave.commit(in: context)
     }
 

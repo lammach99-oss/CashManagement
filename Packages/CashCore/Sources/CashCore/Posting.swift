@@ -1,5 +1,18 @@
 import Foundation
 
+public enum DuplicateBlocker: LocalizedError, Equatable {
+    case category, credit, move, unmatched
+
+    public var errorDescription: String? {
+        switch self {
+        case .category: return "Hãy bỏ danh mục đã chọn trước."
+        case .credit: return "Hãy bỏ liên kết với khoản tín dụng trước."
+        case .move: return "Hãy bỏ đánh dấu chuyển giữa các thẻ trước."
+        case .unmatched: return "Không còn giao dịch trùng. Hãy kiểm tra lại giao dịch này."
+        }
+    }
+}
+
 /// A snapshot of the ledger. Apply to a copy for a preview or commit its changed rows together.
 public struct Posting<ID: Hashable & Comparable> {
     public struct Card {
@@ -109,6 +122,18 @@ public struct Posting<ID: Hashable & Comparable> {
                        transfer: transfer, creditKind: creditKind)
         }
 
+        public func startsSpending(from previous: Row) -> Bool {
+            previous.possibleDuplicate && direction == .outgoing && item.isCounted
+        }
+
+        public var duplicateBlocker: DuplicateBlocker? {
+            guard !possibleDuplicate else { return nil }
+            if transfer == .betweenCards { return .move }
+            if creditID != nil || creditKind != nil { return .credit }
+            if hasManualCategory { return .category }
+            return .unmatched
+        }
+
         fileprivate func posting(on id: ID) -> (Date, Int64)? {
             guard !isHistoryOnly else { return nil }
             // A confirmed pair keeps the bank's posting date, even across a typed wallet balance.
@@ -138,9 +163,12 @@ public struct Posting<ID: Hashable & Comparable> {
             delta = 0
         }
 
+        private var hasManualCategory: Bool {
+            !categoryFromRule && (categoryID != nil || categoryName != nil)
+        }
+
         fileprivate var hasUserChoice: Bool {
-            countedByUser || creditID != nil || creditKind != nil ||
-                (!categoryFromRule && (categoryID != nil || categoryName != nil))
+            countedByUser || creditID != nil || creditKind != nil || hasManualCategory
         }
 
         fileprivate var canJoin: Bool {

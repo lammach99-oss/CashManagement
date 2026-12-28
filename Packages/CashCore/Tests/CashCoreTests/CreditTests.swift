@@ -26,6 +26,28 @@ final class CreditTests: XCTestCase {
         CreditEntry(amount: amount, date: date, since: since ?? date)
     }
 
+    func testPrincipalCorrectionRejectsInterveningChargeWithoutBill() {
+        let opened = status(card, date(1, 8))
+        let fresh = status(card, date(1, 9), entries: [entry(25, date(1, 9))])
+        XCTAssertEqual(fresh.owed, 125)
+        XCTAssertTrue(fresh.conflictsWithCorrection(from: opened.owed, to: 110, billChanged: false))
+        XCTAssertTrue(fresh.conflictsWithCorrection(from: opened.owed, to: 125, billChanged: false))
+        XCTAssertTrue(fresh.conflictsWithCorrection(from: opened.owed, to: 100, billChanged: true))
+        XCTAssertFalse(fresh.conflictsWithCorrection(from: opened.owed, to: 100, billChanged: false))
+        XCTAssertFalse(opened.conflictsWithCorrection(from: opened.owed, to: 110, billChanged: false))
+    }
+
+    func testPictureBillMustReachCurrentWindowWithOrWithoutStatementDay() {
+        let now = date(1, 10)
+        for (schedule, start) in [(card.schedule, date(1, 6)),
+                                  (CreditSchedule.monthly(dueDay: 25, statementDay: nil), date(1, 5))] {
+            let older = start.addingTimeInterval(-1)
+            XCTAssertTrue(Credit.isPreviousBill(0, capturedAt: older, schedule: schedule, now: now, calendar: calendar))
+            XCTAssertFalse(Credit.isPreviousBill(40, capturedAt: start, schedule: schedule, now: now, calendar: calendar))
+            XCTAssertFalse(Credit.isPreviousBill(nil, capturedAt: older, schedule: schedule, now: now, calendar: calendar))
+        }
+    }
+
     func testWholeDongRequiresConsistentThousands() {
         for value in ["1250000", "1.250.000", "1,250,000", " 1 250 000 ", "1\u{a0}250\u{a0}000"] {
             XCTAssertEqual(Credit.parseAmount(value), 1_250_000, value)
