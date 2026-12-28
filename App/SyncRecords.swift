@@ -276,7 +276,8 @@ final class SyncRecords {
             return row.key
         }, other: ["key"], make: { id in
             StoredCapital(key: id, assetKey: "", date: today, amount: 0)
-        }, fields: [.init("assetKey", \.assetKey), .init("date", \.date), .init("amount", \.amount)])
+        }, fields: [.init("assetKey", \.assetKey), .init("date", \.date), .init("amount", \.amount),
+                    .init("balance", \.balance)])
 
         try register(StoredAssetChange.self, .assetChange, id: { row in
             guard UUID(uuidString: row.key) != nil, !row.assetKey.isEmpty,
@@ -427,7 +428,7 @@ final class SyncRecords {
             try write(change)
         }
         try detachDeletedCredits(changes, prior: prior)
-        try reconcileCards(state: state)
+        try reconcileCards(state: state, incoming: Set(changes.map(\.key)))
         if plan.needsRebuild {
             try flagConcurrentEntries(prior: prior, sheet: plan.base)
             try PostingSession.stage(.rebuild, in: context)
@@ -489,7 +490,7 @@ final class SyncRecords {
         }
     }
 
-    private func reconcileCards(state: StoredSyncState) throws {
+    private func reconcileCards(state: StoredSyncState, incoming: Set<SyncKey>) throws {
         let assets = try context.fetch(FetchDescriptor<StoredAsset>())
             .sorted { ($0.syncKey ?? "") < ($1.syncKey ?? "") }
         for card in assets where card.role == .cash && !card.selectableForEntry {
@@ -497,7 +498,7 @@ final class SyncRecords {
             state.appendMessage("Thẻ \(card.name) đang lưu số lượng nên không nhận thông báo MoMo.")
         }
         let now = Date()
-        for card in assets { try AssetPerformanceStore.adoptLatest(card, now: now, in: context) }
+        for card in assets { try AssetPerformanceStore.adoptLatest(card, incoming: incoming, now: now, in: context) }
         let cards = assets.filter(\.usesGoldTrades)
         if cards.isEmpty, try context.fetchCount(FetchDescriptor<StoredGoldTrade>()) > 0 {
             try GoldTradeStore.linkCard(in: context)

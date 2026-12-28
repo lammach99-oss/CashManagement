@@ -228,7 +228,7 @@ private extension SyncKind {
         .gold: [["entryOrder"], ["isBuy"], ["code"], ["quantity"], ["pricePerChi"], ["date"], ["note"]],
         .gap: [["key"], ["entryID"]],
         .day: [["assets"], ["debts"], ["lent"], ["overpaid"]],
-        .assetCapital: [["assetKey", "date", "amount"]],
+        .assetCapital: [["assetKey", "date", "amount", "balance"]],
         .assetChange: [["assetKey", "date", "amount", "holdingsData", "moved", "before", "saleData"]],
         .summary: [["enabled"]]
     ]

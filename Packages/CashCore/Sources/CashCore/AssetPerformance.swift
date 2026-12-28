@@ -131,7 +131,7 @@ public struct AssetPerformance {
         }
     }
 
-    public init(changes: [AssetChange], postings: [MoneyFlow] = [], opening: MoneyFlow? = nil,
+    public init(changes: [AssetChange], postings: [MoneyFlow] = [], opening: MoneyFlow? = nil, openingBalance: Int64? = nil,
                 bank: [BalanceReading] = [], prices: [String: [CoinDay]] = [:],
                 live: [String: CoinPrice] = [:], gold: [GoldKind: [GoldDay]] = [:],
                 range: NetWorthSeries.Range, today: Date) {
@@ -146,7 +146,8 @@ public struct AssetPerformance {
             let first = rows[index]
             // A recorded first payment and its opening refer to the same purchase.
             rows[index] = AssetChange(date: min(first.date, opening.date), state: first.state,
-                                      moved: first.moved == 0 ? opening.amount : first.moved)
+                                      moved: first.moved == 0 ? opening.amount : first.moved,
+                                      before: opening.date < first.date ? nil : first.before)
         }
         // On ties a reading already includes the posting, and the bank wins over a typed reading.
         rows += Portfolio.bankTimeline(bank).map { AssetChange(date: $0.date, state: .typed($0.amount)) }
@@ -168,6 +169,14 @@ public struct AssetPerformance {
         var history = History()
         var cost = opening.map { Cost(capital: Int128($0.amount)) }
         let start = opening?.date ?? .distantFuture
+        // The typed capital already accounts for the balance of its moment, also when an older entry changes later.
+        var counted = openingBalance
+        var early = Int64(0)
+        func pay(_ amount: Int64, before: Int64?, sale: AssetChange.Sale? = nil, typed: Bool) {
+            // Capital written for an empty card is what the first deposit brings, not an addition to it.
+            if typed && before == 0 && amount > 0 { cost?.capital = 0 }
+            if cost?.move(amount, before: before, sale: sale) == false { cost = nil }
+        }
         var total = Int128(0)
         var holdings = [Holding]()
         var missing = Set<String>()
@@ -193,11 +202,19 @@ public struct AssetPerformance {
                     before = Prices.value(of: holdings, gold: currentGold, coins: quotes[day] ?? [:], now: day).amount
                 }
                 var moved = event.amount
+                let typed = holdings.isEmpty && known
+                if event.date > start, let balance = counted {
+                    if typed, let before { early = Int64(clamping: Int128(balance) - Int128(before)) }
+                    counted = nil
+                }
                 // A later absolute reading covers any correction to an older posting.
                 // Reconcile the covered difference as cash, so it cannot turn into a return.
-                if holdings.isEmpty, known, let captured = change?.before, let replayed = before, captured != replayed {
+                if typed, let captured = change?.before, let replayed = before {
                     let gap = Int64(clamping: Int128(captured) - Int128(replayed))
-                    if event.date > start, cost?.move(gap, before: replayed, sale: nil) == false { cost = nil }
+                    if event.date > start {
+                        let paid = Int64(clamping: Int128(gap) - Int128(early))
+                        pay(paid, before: Int64(clamping: Int128(captured) - Int128(paid)), typed: true)
+                    }
                     net += Int128(gap)
                     added += Int128(max(0, gap))
                     before = captured
@@ -208,11 +225,8 @@ public struct AssetPerformance {
                     total += Int128(moved)
                     moved = Int64(clamping: max(0, total) - previous)
                 }
-                // Capital written for an empty card is what the first deposit brings, not an addition to it.
-                if holdings.isEmpty && known && before == 0 && moved > 0 && event.date > start { cost?.capital = 0 }
-                if event.date > start, cost?.move(moved, before: before, sale: change?.sale) == false {
-                    cost = nil
-                }
+                if event.date > start { pay(moved, before: before, sale: change?.sale, typed: typed) }
+                if change != nil { early = 0 }
                 net += Int128(moved)
                 added += Int128(max(0, moved))
                 guard let change else { known = true; continue }

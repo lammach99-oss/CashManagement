@@ -505,6 +505,7 @@ enum SyncCheck {
             let payments = rows.filter { $0.assetKey == card.syncKey && $0.moved != 0 }.map(\.moved)
             try expect(payments.sorted() == [1_000, 2_000], "both devices keep both payments")
         }
+        let gain = try AssetPerformanceStore.load(joinedAsset.persistentModelID, range: .all, in: b).performance.days.first?.gain
         for context in [a, b] {
             let card = try asset("Sổ mẫu", in: context)
             try AssetStore.apply(context === a ? 20 : 30, mode: .add, id: card.persistentModelID,
@@ -514,9 +515,11 @@ enum SyncCheck {
         for context in [a, b] {
             let card = try asset("Sổ mẫu", in: context)
             let chart = try AssetPerformanceStore.load(card.persistentModelID, range: .all, in: context).performance
-            try expect(chart.summary.value == card.wallet(bank: nil).amount && chart.days.first?.gain == 0,
+            try expect(chart.summary.value == card.wallet(bank: nil).amount && chart.days.first?.gain == gain,
                        "wallet and chart agree after a conflict")
         }
+        try AssetStore.setAmount(100_000, id: asset("Sổ mẫu", in: a).persistentModelID, in: a)
+        try await converge("balance after the conflict")
         let settled = script.pushes
         try await converge("settled change log")
         try expect(script.pushes == settled, "no repeated historical uploads")
@@ -1256,7 +1259,7 @@ enum SyncCheck {
             card.updatedAt = Date()
             context.insert(card)
             let flow = SyncRecord(kind: .assetCapital, id: StoredCapital.openingKey(key), fields: [
-                "assetKey": .string(key), "amount": .integer(100), "date": .date(day)
+                "assetKey": .string(key), "amount": .integer(100), "date": .date(day), "balance": .null
             ])
             let change = SyncRecord(kind: .assetChange, id: UUID().uuidString, fields: [
                 "assetKey": .string(key), "date": .date(day), "amount": .integer(130), "holdingsData": .null,

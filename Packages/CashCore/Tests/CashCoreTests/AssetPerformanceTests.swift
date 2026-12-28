@@ -87,6 +87,37 @@ final class AssetPerformanceTests: XCTestCase {
         }
     }
 
+    func testCapitalTypedAfterACoveredPostingDoesNotCountItAgain() {
+        let changes = [typed(1, 100), typed(3, 120, before: 120)]
+        for entries in [[flow(2, 20)], []] {
+            let book = AssetPerformance(changes: changes, postings: entries, opening: flow(2, 120, hour: 9),
+                                        openingBalance: 120, range: .all, today: date(3))
+            XCTAssertEqual(book.summary.capital, 120)
+            XCTAssertEqual(book.summary.profit, 0)
+            XCTAssertEqual(book.days.map(\.gain), [0, 0, 0])
+        }
+    }
+
+    func testDeletingTheFirstDepositOfAnEmptyCardKeepsItsCapital() {
+        let changes = [typed(1, 0), typed(1, 50, hour: 15, before: 50)]
+        for entries in [[flow(1, 50, hour: 12)], []] {
+            let book = AssetPerformance(changes: changes, postings: entries, opening: flow(1, 80, hour: 9),
+                                        openingBalance: 0, range: .all, today: date(1, hour: 20))
+            XCTAssertEqual(book.summary.capital, 50)
+            XCTAssertEqual(book.summary.profit, 0)
+        }
+    }
+
+    func testFirstPurchaseKeepsTheMoneyAlreadyOnTheCard() {
+        let row = coins(2, 1, moved: 50, before: 20)
+        let book = AssetPerformance(changes: [row], postings: [flow(1, 20)], opening: flow(2, 50),
+                                    prices: ["a": [CoinDay(day: date(2), vnd: 70)]], live: live(2, 70),
+                                    range: .all, today: date(2))
+        XCTAssertEqual(book.points.map(\.value), [20, 70])
+        XCTAssertEqual(book.days.map(\.gain), [0, 0])
+        XCTAssertEqual(book.summary.capital, 50)
+    }
+
     func testSwapWithCashBackSellsOnlyTheCashPart() throws {
         let old = [Holding.coin(id: "a", quantity: 1)], new = [Holding.coin(id: "b", quantity: 1)]
         let prices = ["a": CoinPrice(vnd: 100, date: date(1)), "b": CoinPrice(vnd: 80, date: date(1))]
