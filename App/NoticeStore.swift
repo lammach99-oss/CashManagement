@@ -12,7 +12,7 @@ enum NoticeError: LocalizedError {
         switch self {
         case .pageChanged: return "Danh sách giao dịch đã thay đổi. Hãy kiểm tra lại trước khi lưu."
         case .manualOverlap: return "Ảnh này có thể làm thay đổi giao dịch đã ghi. Chưa lưu. Hãy kiểm tra riêng các giao dịch cùng số tiền."
-        case .openStore: return "Không mở được kho dữ liệu trên iPhone. Hãy mở khóa máy rồi thử lại."
+        case .openStore: return "Không mở được kho dữ liệu trên máy. Hãy mở khóa máy rồi thử lại."
         case .rawSave: return "Không lưu được thông báo gốc. Hãy kiểm tra dung lượng rồi chạy lại tác vụ."
         case .resultSave: return "Đã lưu thông báo gốc. Hãy mở chi tiết trong ứng dụng và chọn Phân tích lại."
         case .sender: return "Không cập nhật được thông tin ví MoMo trên máy này. Hãy mở khóa máy rồi thử lại."

@@ -236,7 +236,7 @@ struct CreditPaySheet: View {
 
     private var noteRow: some View {
         HStack(spacing: 8) {
-            TextField("Ghi chú", text: noteBinding, axis: .vertical)
+            TextField("Ghi chú", text: noteBinding, prompt: CreditFormat.prompt("Ghi chú"), axis: .vertical)
                 .font(AppFont.body)
                 .lineLimit(1...3)
                 .focused($isNoteFocused)
@@ -272,7 +272,7 @@ struct CreditPaySheet: View {
             Text("Lưu")
                 .font(AppFont.strong)
                 .foregroundStyle(LedgerColors.onAccent)
-                .frame(maxWidth: .infinity, minHeight: 50, maxHeight: 50)
+                .frame(maxWidth: .infinity, minHeight: 50)
                 .background(
                     canSave ? LedgerColors.action : LedgerColors.action.opacity(0.4),
                     in: RoundedRectangle(cornerRadius: 14, style: .continuous)

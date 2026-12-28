@@ -270,6 +270,10 @@ struct QuickEntrySheet: View {
                     .scrollBounceBehavior(.basedOnSize)
                     .scrollDismissesKeyboard(.interactively)
 
+                    Rectangle()
+                        .fill(LedgerColors.separator)
+                        .frame(height: 0.5)
+
                     VStack(spacing: 10) {
                         if !isContentFocused {
                             CalculatorKeypad(
@@ -955,7 +959,7 @@ struct ExpressionAmountHeader: View {
         if let value = expression.value, value > 0 {
             return activeColor
         }
-        return LedgerColors.secondaryText.opacity(0.6)
+        return LedgerColors.secondaryText
     }
 
     private var accessibilityValueText: String {

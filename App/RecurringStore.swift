@@ -26,6 +26,8 @@ struct RecurringOccurrence: Identifiable {
     let id: RecurringID
     let entry: EntryDraft
     let paymentCardName: String?
+    // The linked card still exists but no longer takes payments.
+    let lostCard: Bool
 
     // A deleted card and an intentional “Chỉ ghi lại” both leave no link.
     var needsSheet: Bool { entry.amount == nil || paymentCardName == nil }
@@ -41,6 +43,7 @@ struct RecurringOccurrence: Identifiable {
         case .none:
             paymentCardName = nil
         }
+        lostCard = entry.card != .none && paymentCardName == nil
     }
 }
 

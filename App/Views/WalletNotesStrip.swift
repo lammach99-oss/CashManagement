@@ -217,6 +217,7 @@ struct WalletNotesStrip: View {
                         .foregroundStyle(.primary)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
                     Image(systemName: "chevron.down")
                         .symbolVariant(.none)
                         .font(AppFont.caption)

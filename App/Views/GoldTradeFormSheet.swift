@@ -303,7 +303,7 @@ struct GoldTradeFormSheet: View {
                     .foregroundStyle(.primary)
                 Spacer(minLength: 8)
                 chiTextField(alignment: .trailing)
-                    .frame(maxWidth: 160)
+                    .frame(maxWidth: 180)
             }
         }
     }

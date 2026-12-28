@@ -188,7 +188,7 @@ private struct WaitingOccurrenceRow: View {
     }
 
     private var paymentText: String {
-        occurrence.paymentCardName ?? "Chỉ ghi lại"
+        occurrence.paymentCardName ?? (occurrence.lostCard ? "Chọn thẻ khi ghi" : "Chỉ ghi lại")
     }
 
     private var spokenDueDate: String {

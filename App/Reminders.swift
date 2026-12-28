@@ -12,7 +12,7 @@ private enum RecurringAction {
 
     static func register() {
         let save = UNNotificationAction(identifier: record, title: "Ghi", options: [.authenticationRequired, .foreground])
-        let ignore = UNNotificationAction(identifier: skip, title: "Bỏ qua tháng này", options: [.authenticationRequired])
+        let ignore = UNNotificationAction(identifier: skip, title: "Bỏ qua kỳ này", options: [.authenticationRequired])
         let actions = UNNotificationCategory(identifier: category, actions: [save, ignore],
                                              intentIdentifiers: [], options: [])
         UNUserNotificationCenter.current().setNotificationCategories([actions])
@@ -103,7 +103,7 @@ final class Reminders {
                 try? RecurringStore.skip(id, in: context)
             case RecurringAction.record:
                 // EntryStore rejects unconfirmed warnings before saving anything.
-                guard due.entry.amount != nil,
+                guard !due.needsSheet,
                       (try? RecurringStore.record(id, entry: due.entry, in: context)) != nil else {
                     afterSheets { self.openedRecurring.append(id) }
                     return

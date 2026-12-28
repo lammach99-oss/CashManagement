@@ -220,7 +220,7 @@ struct QuantityEntrySection: View {
 
                         Image(systemName: "chevron.right")
                             .font(AppFont.caption)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(LedgerColors.secondaryText)
                             .accessibilityHidden(true)
                     }
                     .padding(.vertical, 12)
@@ -255,7 +255,7 @@ struct QuantityEntrySection: View {
 
                         Image(systemName: "chevron.right")
                             .font(AppFont.caption)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(LedgerColors.secondaryText)
                             .accessibilityHidden(true)
                     }
                     .padding(.vertical, 12)
@@ -522,6 +522,8 @@ struct QuantityEntrySection: View {
                         .font(AppFont.label)
                         .foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)
+                        .frame(minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
             }
         }

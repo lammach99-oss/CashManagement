@@ -536,6 +536,14 @@ struct WalletView: View {
             .accessibilityLabel("Biến động tài sản")
             .accessibilityHint("Mở biểu đồ biến động tài sản")
 
+            if assets.contains(where: \.hasUnpricedHolding) {
+                Text("Chưa tính tài sản chưa có giá")
+                    .font(AppFont.label)
+                    .foregroundStyle(LedgerColors.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 8)
+            }
+
             if !hasAnyEntered {
                 Text("Chạm vào một thẻ để nhập số tiền.")
                     .font(AppFont.label)

@@ -928,13 +928,22 @@ enum SyncCheck {
                 return SyncKey(kind: .notice, id: key)
             }
             // Use the actual local deletion path as the reference for every posting field.
-            try PostingSession.stage(.removeCredit(card.reminderID), in: b)
-            spend.card = nil
+            func removeTargets(in context: ModelContext) throws -> [SyncKey: Data] {
+                try PostingSession.stage(.removeCredit(card.reminderID), in: context)
+                try EntryStore.record(spend.persistentModelID, in: context).card = nil
+                try EntryStore.record(transferID, in: context).otherCard = nil
+                return try contents(context)
+            }
+            let scratch = ModelContext(b.container)
+            scratch.autosaveEnabled = false
+            let expected = try removeTargets(in: scratch)
+            // iOS 26 keeps the changed links in memory after a rollback.
+            if #available(iOS 27.0, *) {
+                _ = try removeTargets(in: b)
+                b.rollback()
+            }
             let moved = try EntryStore.record(transferID, in: b)
-            moved.otherCard = nil
-            let expected = try contents(b)
-            b.rollback()
-            try expect(try EntryStore.record(refund, in: b).credit != nil && spend.card != nil && moved.otherCard != nil,
+            try expect(try !b.hasChanges && EntryStore.record(refund, in: b).credit != nil && spend.card != nil && moved.otherCard != nil,
                        "linked postings restored before sync, \(order)")
             let leading = deletionFirst ? first : second
             let following = deletionFirst ? second : first

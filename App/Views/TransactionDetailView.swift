@@ -15,6 +15,9 @@ struct TransactionDetailView: View {
     @State private var reprocessError: String?
     @State private var showingCategoryPicker = false
     @State private var pendingCategorySuggestion: CategorySuggestion?
+    @State private var countingCategoryID: String?
+    @State private var confirmingCategory = false
+    @State private var isHistoryOnly = false
     @State private var activeCategorySuggestion: CategorySuggestion?
     @State private var showingCreditLinkPicker = false
     @State private var showingMovePicker = false
@@ -67,6 +70,7 @@ struct TransactionDetailView: View {
 
             DetailInfoSection(
                 snapshot: displaySnapshot,
+                isHistoryOnly: isHistoryOnly,
                 calendar: calendar,
                 onPickCategory: {
                     showingCategoryPicker = true
@@ -137,6 +141,7 @@ struct TransactionDetailView: View {
             }
         }
         .sheet(isPresented: $showingCategoryPicker, onDismiss: {
+            if countingCategoryID != nil { confirmingCategory = true }
             if let suggestion = pendingCategorySuggestion {
                 pendingCategorySuggestion = nil
                 activeCategorySuggestion = suggestion
@@ -166,7 +171,16 @@ struct TransactionDetailView: View {
                 calendar: calendar
             )
         }
-        .holdsSync(while: confirmingDelete)
+        .holdsSync(while: confirmingDelete || confirmingCategory)
+        .alert("Tính khoản này vào chi tiêu?", isPresented: $confirmingCategory) {
+            Button("Chọn danh mục và tính") {
+                if let id = countingCategoryID { applyCategory(id) }
+                countingCategoryID = nil
+            }
+            Button("Hủy", role: .cancel) { countingCategoryID = nil }
+        } message: {
+            Text("Khoản này đang được xem là trùng nên chưa tính. Khi có danh mục, khoản sẽ vào Chi tiêu và có thể trừ vào thẻ.")
+        }
         .onLedgerRefresh { refreshLocalSnapshot() }
         .sheet(item: $quickEntryTarget) { target in
             QuickEntrySheet(target: target)
@@ -190,6 +204,20 @@ struct TransactionDetailView: View {
 
     @MainActor
     private func handleSetCategory(_ categoryID: String?) {
+        do {
+            if try EntryStore.wouldCountAfterCategory(categoryID, id: displaySnapshot.id, in: context) {
+                countingCategoryID = categoryID
+                return
+            }
+        } catch {
+            actionError = error.localizedDescription
+            return
+        }
+        applyCategory(categoryID)
+    }
+
+    @MainActor
+    private func applyCategory(_ categoryID: String?) {
         do {
             try EntryStore.setCategory(categoryID, id: displaySnapshot.id, in: context)
             if categoryID != nil && !displaySnapshot.isManual {
@@ -238,6 +266,7 @@ struct TransactionDetailView: View {
                 return
             }
             displaySnapshot = NoticeSnapshot(record)
+            isHistoryOnly = record.isHistoryOnly
         } catch { return }
     }
 }
@@ -438,6 +467,7 @@ private struct AttentionMessageRow: View {
 private struct DetailInfoSection: View {
     @ScaledMetric(relativeTo: .body) private var categoryIconSize: CGFloat = 22
     let snapshot: NoticeSnapshot
+    let isHistoryOnly: Bool
     let calendar: Calendar
     let onPickCategory: () -> Void
     let onPickCreditLink: () -> Void
@@ -567,6 +597,10 @@ private struct DetailInfoSection: View {
                 .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
                 .listRowSeparatorTint(LedgerColors.separator)
                 .listRowBackground(LedgerColors.canvas)
+            }
+
+            if isHistoryOnly {
+                infoRow(label: "Thẻ", value: "Chỉ bổ sung lịch sử, không đổi số dư")
             }
 
             if !snapshot.sourceName.isEmpty {

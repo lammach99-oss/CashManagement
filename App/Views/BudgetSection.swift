@@ -72,7 +72,7 @@ struct BudgetSection: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.vertical, -10)
+        .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 0 : -10)
         .accessibilityLabel("Quản lý ngân sách")
     }
 

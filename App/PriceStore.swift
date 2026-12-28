@@ -127,7 +127,7 @@ final class StoredCoinPrice {
                 try await fetchPrices(extraCoinIDs: extra, in: context)
                 if lastError == nil { UserDefaults.standard.set(Date(), forKey: successKey) }
             } catch {
-                lastError = "Không lưu được giá trên iPhone."
+                lastError = "Không lưu được giá trên máy."
             }
         } while pending
         isRefreshing = false
