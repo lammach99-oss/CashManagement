@@ -98,6 +98,74 @@ final class AssetPerformanceTests: XCTestCase {
         }
     }
 
+    func testOvernightEmptyReplayKeepsTheTypedCapital() {
+        let changes = [typed(1, 0), typed(2, 100, before: 100)]
+        for entries in [[flow(1, 100, hour: 8)], []] {
+            let book = AssetPerformance(changes: changes, postings: entries, opening: flow(1, 100, hour: 9),
+                                        openingBalance: 100, range: .all, today: date(3))
+            XCTAssertEqual(book.summary.capital, 100)
+            XCTAssertEqual(book.summary.profit, 0)
+        }
+        let deleted = AssetPerformance(changes: Array(changes.prefix(1)), opening: flow(1, 100, hour: 9),
+                                       openingBalance: 100, range: .all, today: date(3))
+        XCTAssertEqual(deleted.summary.capital, 0)
+        XCTAssertEqual(deleted.summary.profit, 0)
+    }
+
+    // Once a later reading covers a deposit, deleting that deposit must change neither capital nor total gain.
+    func testDeletingAnyCoveredDepositKeepsCapitalAndGain() {
+        var random = SystemRandomNumberGenerator()
+        for _ in 0..<2_000 {
+            var changes = [typed(1, Int64.random(in: 0...2, using: &random) * 50)]
+            var entries = [MoneyFlow]()
+            var balance = changes[0].state == .typed(0) ? Int64(0) : { if case .typed(let x) = changes[0].state { return x }; return 0 }()
+            var opening: (MoneyFlow, Int64)?
+            var log = [String]()
+            for step in 1...8 {
+                let time = date(1).addingTimeInterval(Double(step) * 5 * 3_600)
+                let kind = Int.random(in: 0...3, using: &random)
+                if kind == 0 || (step == 8 && opening == nil) {
+                    guard opening == nil else { continue }
+                    opening = (MoneyFlow(date: time, amount: 70), balance)
+                    log.append("\(step) opening")
+                } else if kind == 1 {
+                    entries.append(MoneyFlow(date: time, amount: 30))
+                    balance += 30
+                    log.append("\(step) +30")
+                } else {
+                    let next = kind == 2 ? balance : balance + 11
+                    changes.append(AssetChange(date: time, state: .typed(next), before: balance))
+                    balance = next
+                    log.append("\(step) reads \(next)")
+                }
+            }
+            guard let opening, let last = changes.last?.date else { continue }
+            func book(_ rows: [MoneyFlow]) -> AssetPerformance {
+                AssetPerformance(changes: changes, postings: rows, opening: opening.0, openingBalance: opening.1,
+                                 range: .all, today: date(4))
+            }
+            let full = book(entries)
+            for index in entries.indices where entries[index].date < last {
+                var rows = entries
+                rows.remove(at: index)
+                let less = book(rows)
+                let note = "\(changes[0].state) \(log) without \(index)"
+                XCTAssertEqual(less.summary, full.summary, note)
+                XCTAssertEqual(less.days.reduce(0) { $0 + $1.gain }, full.days.reduce(0) { $0 + $1.gain }, note)
+            }
+        }
+    }
+
+    func testDeletingAPartialExpenseBeforeTheCapitalKeepsTheFirstDeposit() {
+        let changes = [typed(1, 80), typed(1, 50, hour: 15, before: 50)]
+        for entries in [[flow(1, -80, hour: 8), flow(1, 50, hour: 12)], [flow(1, 50, hour: 12)]] {
+            let book = AssetPerformance(changes: changes, postings: entries, opening: flow(1, 80, hour: 9),
+                                        openingBalance: 0, range: .all, today: date(1, hour: 20))
+            XCTAssertEqual(book.summary.capital, 50)
+            XCTAssertEqual(book.summary.profit, 0)
+        }
+    }
+
     func testDeletingTheFirstDepositOfAnEmptyCardKeepsItsCapital() {
         let changes = [typed(1, 0), typed(1, 50, hour: 15, before: 50)]
         for entries in [[flow(1, 50, hour: 12)], []] {

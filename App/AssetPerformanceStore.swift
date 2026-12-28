@@ -213,6 +213,10 @@ enum AssetPerformanceStore {
                 }
             }
         }
+        // A picture taken before the capital was typed changes the balance that capital was typed on.
+        if let amount, let row = try opening(key, in: context), row.balance != nil, row.date > date {
+            row.balance = WalletBalance(typed: amount, updatedAt: date, entries: entries(asset, through: row.date)).amount
+        }
         let encoded = try sale.map { try JSONEncoder().encode($0) }
         context.insert(StoredAssetChange(key: try nextKey(key, at: date, in: context), assetKey: key, date: date, amount: amount, holdingsData: data,
                                          moved: payment ?? 0, before: before, saleData: encoded))

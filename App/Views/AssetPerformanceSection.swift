@@ -199,7 +199,7 @@ private struct PerformanceChart: View {
 
         VStack(alignment: .leading, spacing: 8) {
             if let point = selected ?? series.points.last {
-                readout(point)
+                readout(point).padding(.bottom, 4)
             }
 
             if points.count >= 2 {

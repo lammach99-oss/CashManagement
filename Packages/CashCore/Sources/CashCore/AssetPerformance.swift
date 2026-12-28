@@ -169,24 +169,30 @@ public struct AssetPerformance {
         var history = History()
         var cost = opening.map { Cost(capital: Int128($0.amount)) }
         let start = opening?.date ?? .distantFuture
+        var total = Int128(0)
+        var holdings = [Holding]()
+        var known = false
         // The typed capital already accounts for the balance of its moment, also when an older entry changes later.
+        // Until the next reading, the cost follows the balance the owner saw: the replayed one plus this difference.
         var counted = openingBalance
-        var early = Int64(0)
+        var early = Int128(0)
+        func settleOpening() {
+            if let balance = counted, known, holdings.isEmpty { early = Int128(balance) - max(0, total) }
+            counted = nil
+        }
         func pay(_ amount: Int64, before: Int64?, sale: AssetChange.Sale? = nil, typed: Bool) {
             // Capital written for an empty card is what the first deposit brings, not an addition to it.
             if typed && before == 0 && amount > 0 { cost?.capital = 0 }
             if cost?.move(amount, before: before, sale: sale) == false { cost = nil }
         }
-        var total = Int128(0)
-        var holdings = [Holding]()
         var missing = Set<String>()
         var index = 0
         var day = calendar.startOfDay(for: min(events.first?.date ?? end, end))
         for (date, updates) in metals.sorted(by: { $0.key < $1.key }) where date < day {
             currentGold.merge(updates) { _, new in new }
         }
-        var known = false
         var quoted = true
+        var empty = false
         while day <= end {
             let next = calendar.date(byAdding: .day, value: 1, to: day)!
             defer { day = next }
@@ -203,17 +209,15 @@ public struct AssetPerformance {
                 }
                 var moved = event.amount
                 let typed = holdings.isEmpty && known
-                if event.date > start, let balance = counted {
-                    if typed, let before { early = Int64(clamping: Int128(balance) - Int128(before)) }
-                    counted = nil
-                }
+                if event.date > start { settleOpening() }
                 // A later absolute reading covers any correction to an older posting.
                 // Reconcile the covered difference as cash, so it cannot turn into a return.
                 if typed, let captured = change?.before, let replayed = before {
                     let gap = Int64(clamping: Int128(captured) - Int128(replayed))
                     if event.date > start {
-                        let paid = Int64(clamping: Int128(gap) - Int128(early))
+                        let paid = Int64(clamping: Int128(gap) - early)
                         pay(paid, before: Int64(clamping: Int128(captured) - Int128(paid)), typed: true)
+                        early = 0
                     }
                     net += Int128(gap)
                     added += Int128(max(0, gap))
@@ -225,7 +229,10 @@ public struct AssetPerformance {
                     total += Int128(moved)
                     moved = Int64(clamping: max(0, total) - previous)
                 }
-                if event.date > start { pay(moved, before: before, sale: change?.sale, typed: typed) }
+                if event.date > start {
+                    let seen = typed ? before.map { Int64(clamping: Int128($0) + early) } : before
+                    pay(moved, before: seen, sale: change?.sale, typed: typed)
+                }
                 if change != nil { early = 0 }
                 net += Int128(moved)
                 added += Int128(max(0, moved))
@@ -254,11 +261,13 @@ public struct AssetPerformance {
                 if !quoted && previous == nil && net == 0 && day < end { continue }
                 value = result.amount ?? Int64(clamping: Int128(previous ?? initial ?? 0) + net)
             }
-            if quoted && value == 0 && holdings.isEmpty && start < next { cost?.capital = 0 }
-            let capital = start < next ? cost.map { Int64(clamping: $0.capital) } : nil
+            if start < next { settleOpening() }
+            empty = quoted && value == 0 && holdings.isEmpty && start < next
+            if empty && early == 0 { cost?.capital = 0 }
+            let capital = start < next ? cost.map { empty ? 0 : Int64(clamping: $0.capital) } : nil
             history.append(day, value: value, capital: capital, net: net, added: added, firstBalance: initial, quoted: quoted)
         }
-        let capital = start <= today ? cost?.capital : nil
+        let capital = start <= today ? cost.map { empty ? 0 : $0.capital } : nil
         let profit = quoted ? capital.map { Int128(history.points.last?.value ?? 0) - $0 } : nil
         self.init(history, capital: capital, profit: profit,
                   realised: capital == nil ? nil : cost.map { Int64(clamping: $0.realised) },

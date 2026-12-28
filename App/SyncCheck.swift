@@ -116,6 +116,15 @@ enum SyncCheck {
         try expect(try AssetPerformanceStore.load(picture, range: .all, in: context).performance.summary.value == 150,
                    "corrected picture keeps the last reading")
 
+        let late = try AssetStore.add(name: "Ảnh cũ", in: context)
+        let base = Date().addingTimeInterval(-3_600)
+        try AssetStore.setAmount(100, id: late, asOf: base, in: context)
+        try AssetPerformanceStore.setCapital(80, for: late, in: context)
+        try AssetStore.setAmount(120, id: late, asOf: base.addingTimeInterval(60), in: context)
+        try AssetStore.setAmount(120, id: late, in: context)
+        try expect(try AssetPerformanceStore.load(late, range: .all, in: context).performance.summary.capital == 80,
+                   "older picture is a revaluation, not a deposit")
+
         let ahead = try AssetStore.add(name: "Đồng hồ", in: context)
         try AssetStore.setAmount(100, id: ahead, in: context)
         let stored = try AssetStore.find(ahead, in: context)
