@@ -110,6 +110,13 @@ jobs:
             echo "::error::Missing QuickEntryWidget executable"
             exit 1
           fi
+          point=$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "$widget/Info.plist")
+          app_id=$(plutil -extract CFBundleIdentifier raw "$packaged/Info.plist")
+          widget_id=$(plutil -extract CFBundleIdentifier raw "$widget/Info.plist")
+          if [[ "$point" != com.apple.widgetkit-extension || "$widget_id" != "$app_id".* ]]; then
+            echo "::error::QuickEntryWidget has a wrong extension point or bundle identifier"
+            exit 1
+          fi
           for key in CFBundleShortVersionString CFBundleVersion; do
             app_value=$(plutil -extract "$key" raw "$packaged/Info.plist")
             widget_value=$(plutil -extract "$key" raw "$widget/Info.plist")

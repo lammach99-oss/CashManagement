@@ -37,6 +37,18 @@ enum EntryDemo {
         guard router.target?.link?.categoryID == "hoa-don", router.target?.capture == nil,
               !router.hasPendingShortcut else { fatalError("Lost widget choice after capture") }
         router.target = nil
+
+        router.handle(income)
+        router.requestForm()
+        router.openPendingShortcut()
+        guard let plain = router.target, plain.link == nil, !router.hasPendingShortcut
+        else { fatalError("Shortcut kept an old widget choice") }
+        router.target = nil
+        router.handle(income)
+        router.openNew()
+        guard let blank = router.target, blank.link == nil, !router.hasPendingShortcut
+        else { fatalError("Plus button left a widget form waiting") }
+        router.target = nil
     }
 
     static func populate(_ screen: DemoScreen, in context: ModelContext) throws {

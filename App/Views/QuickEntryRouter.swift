@@ -81,16 +81,19 @@ final class QuickEntryRouter {
     private static let autoDismissDuration: TimeInterval = 5
 
     var target: QuickEntryTarget?
-    var shortcutPending = false
-    private var pendingLink: QuickEntryLink?
+    // One waiting form, so a plain request can never inherit an earlier widget choice.
+    private var pendingForm: QuickEntryTarget?
     private var pendingCapture: ScreenCapture?
-    var hasPendingShortcut: Bool { shortcutPending || pendingCapture != nil }
+    var hasPendingShortcut: Bool { pendingForm != nil || pendingCapture != nil }
+
+    func requestForm(link: QuickEntryLink? = nil) {
+        if case .new = target?.mode { return }
+        pendingForm = QuickEntryTarget(mode: .new, link: link)
+    }
 
     func handle(_ url: URL) {
         guard let link = QuickEntryLink(url: url), (try? BackupStore.shared.captureBlocked) == false else { return }
-        if case .new = target?.mode { return }
-        pendingLink = link
-        shortcutPending = true
+        requestForm(link: link)
     }
 
     func queue(_ capture: ScreenCapture) throws {
@@ -107,14 +110,17 @@ final class QuickEntryRouter {
                 try ScreenCapture.requireAvailable()
                 present(QuickEntryTarget(mode: .new, capture: capture))
             } catch {
+                pendingForm = nil
                 undoErrorMessage = error.localizedDescription
             }
-        } else {
-            shortcutPending = false
-            let link = pendingLink
-            pendingLink = nil
-            guard (try? BackupStore.shared.captureBlocked) == false else { return }
-            present(QuickEntryTarget(mode: .new, link: link))
+        } else if let form = pendingForm {
+            pendingForm = nil
+            do {
+                try ScreenCapture.requireAvailable()
+                present(form)
+            } catch {
+                undoErrorMessage = error.localizedDescription
+            }
         }
     }
 
@@ -145,6 +151,7 @@ final class QuickEntryRouter {
 
     func openNew(cardID: PersistentIdentifier? = nil) {
         if case .new = target?.mode { return }
+        pendingForm = nil
         present(QuickEntryTarget(mode: .new, cardID: cardID))
     }
 
