@@ -52,6 +52,10 @@ Cần `Code.gs` phiên bản 4. Nếu đã nối từ trước, dán tệp mới
 - Quên mật khẩu thì không đọc lại được phiên cũ. Dữ liệu trên máy vẫn còn, và **Dùng dữ liệu của máy này** tạo phiên mới.
 - Khôi phục bản sao lưu cần tắt đồng bộ trên máy đó trước.
 
+## Tiện ích Nhập nhanh
+
+Trên Màn hình chính, nhấn giữ chỗ trống, chọn Sửa → Thêm tiện ích → Sổ giao dịch → Nhập nhanh. Chạm vào một trong sáu danh mục chi, chọn Thu nhập để ghi khoản thu hoặc chọn Khác để mở biểu mẫu trống. Tiện ích không đọc dữ liệu giao dịch. Ứng dụng chỉ ghi giao dịch khi bạn chọn Lưu.
+
 ## Tự động
 
 - **Khoản lặp lại** (trong **Cài đặt**) nhắc lúc 8 giờ sáng ngày đến hạn và ngày hôm sau. Khoản đến hạn nằm ở **Chờ ghi** cho đến khi bạn chọn **Ghi** hoặc **Bỏ qua tháng này**. Ứng dụng không tự ghi.

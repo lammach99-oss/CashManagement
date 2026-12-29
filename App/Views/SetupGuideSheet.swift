@@ -22,6 +22,8 @@ struct SetupGuideSheet: View {
     ]
 
     private static let quickEntrySteps: [String] = [
+        "Nhấn giữ chỗ trống trên Màn hình chính, chọn Sửa → Thêm tiện ích, rồi tìm Sổ giao dịch.",
+        "Thêm tiện ích Nhập nhanh. Chạm vào danh mục để nhập số tiền, rồi chọn Lưu.",
         "Nút Tác vụ: vào Cài đặt → Nút Tác vụ → Phím tắt, chọn Ghi giao dịch nhanh để nhập mà không cần mở ứng dụng (hoặc Nhập giao dịch nhanh để mở thẳng biểu mẫu).",
         "Màn hình chính: mở ứng dụng Phím tắt, tạo phím tắt với tác vụ Ghi giao dịch nhanh rồi chọn Thêm vào Màn hình chính.",
         "Bạn có thể đặt sẵn thẻ ví hoặc danh mục trong Phím tắt để bỏ qua bước hỏi lại."

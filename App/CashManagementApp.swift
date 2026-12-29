@@ -15,6 +15,7 @@ struct CashManagementApp: App {
     var body: some Scene {
         WindowGroup {
             StoreRoot()
+                .onOpenURL { QuickEntryRouter.shared.handle($0) }
                 .font(AppFont.body)
                 .tint(LedgerColors.accent)
                 .environment(\.locale, LedgerFormat.locale)
@@ -186,6 +187,17 @@ private struct DemoScreenPresenter: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .overlay {
+                if DemoScreen.current == .widget {
+                    ZStack {
+                        Color(uiColor: .systemGray4).ignoresSafeArea()
+                        VStack(spacing: 32) {
+                            sample(width: 364, height: 170)
+                            sample(width: 329, height: 155)
+                        }
+                    }
+                }
+            }
             .sheet(isPresented: $showDemoSettings) {
                 SettingsView()
             }
@@ -198,6 +210,12 @@ private struct DemoScreenPresenter: ViewModifier {
             .onAppear {
                 applyIfNeeded()
             }
+    }
+
+    private func sample(width: CGFloat, height: CGFloat) -> some View {
+        QuickEntryWidgetView()
+            .frame(width: width, height: height)
+            .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 22))
     }
 
     @MainActor

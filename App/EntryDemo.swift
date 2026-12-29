@@ -5,6 +5,40 @@ import SwiftData
 
 @MainActor
 enum EntryDemo {
+    static func checkWidgetRouter() throws {
+        let router = QuickEntryRouter.shared
+        let bill = URL(string: "cashmanagement://entry/hoa-don")!
+        let income = URL(string: "cashmanagement://entry/thu-nhap")!
+        router.handle(bill)
+        router.handle(income)
+        router.handle(URL(string: "cashmanagement://entry/luong")!)
+        guard router.target == nil, router.hasPendingShortcut else { fatalError("Widget opened too soon") }
+        router.markViewReady()
+        router.openPendingShortcut()
+        guard let first = router.target, case .new = first.mode,
+              let link = first.link, link.direction == .incoming, link.categoryID == nil,
+              !router.hasPendingShortcut else { fatalError("Expected only the latest widget choice") }
+        router.handle(bill)
+        guard router.target?.id == first.id, !router.hasPendingShortcut else { fatalError("Replaced draft") }
+        router.target = nil
+
+        let edit = QuickEntryTarget(mode: .edit(StoredNotice(manualAt: Date()).persistentModelID))
+        router.target = edit
+        router.handle(bill)
+        router.openPendingShortcut()
+        guard router.target?.id == edit.id, router.hasPendingShortcut else { fatalError("Replaced edit") }
+        router.target = nil
+        try router.queue(ScreenCapture(reading: nil))
+        router.openPendingShortcut()
+        guard router.target?.capture != nil, router.target?.link == nil, router.hasPendingShortcut
+        else { fatalError("Mixed widget choice with capture") }
+        router.target = nil
+        router.openPendingShortcut()
+        guard router.target?.link?.categoryID == "hoa-don", router.target?.capture == nil,
+              !router.hasPendingShortcut else { fatalError("Lost widget choice after capture") }
+        router.target = nil
+    }
+
     static func populate(_ screen: DemoScreen, in context: ModelContext) throws {
         var draft = try EntryStore.newDraft(in: context)
         if case .asset(let cash) = draft.card {

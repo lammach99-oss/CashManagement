@@ -12,6 +12,7 @@ enum DemoScreen: String {
     case syncOff, syncOn, syncJoin, syncAgain, syncFailed, syncCheck
     case list, detail, review, duplicate, empty, guide
     case budgets, budgetForm, categoryRule, categoryRules, missingNotice, recurring, recurringForm, waiting, netWorth
+    case widget, widgetBill, widgetIncome
     case quickEntry, quickCalc, quickReview, entrySaved, reportCategory, detailManual, move, categoryFilter
     case wallet, entry, walletEmpty, manyAssets, migrate, cardOpen, cardOpenGold
     case goldEntry, coinEntry, goldHistory, goldRing
@@ -442,8 +443,13 @@ enum DemoScreen: String {
         context.autosaveEnabled = false
         try populatePrices(in: context)
         if self == .screenCheck {
+            try EntryDemo.checkWidgetRouter()
             Task { await Self.checkScreen(in: context) }
             return container
+        }
+        if self == .widgetBill || self == .widgetIncome {
+            let id = self == .widgetBill ? "hoa-don" : "thu-nhap"
+            QuickEntryRouter.shared.handle(URL(string: "cashmanagement://entry/\(id)")!)
         }
         if [.balancePage, .balancePick, .balanceCard].contains(self) {
             let now = Date()

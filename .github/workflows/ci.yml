@@ -103,6 +103,21 @@ jobs:
           fi
           mkdir Payload
           ditto "$app" Payload/CashManagement.app
+          packaged=Payload/CashManagement.app
+          widget="$packaged/PlugIns/QuickEntryWidget.appex"
+          executable=$(plutil -extract CFBundleExecutable raw "$widget/Info.plist")
+          if [[ "$executable" != QuickEntryWidget || ! -f "$widget/$executable" || ! -x "$widget/$executable" || ! -s "$widget/$executable" ]]; then
+            echo "::error::Missing QuickEntryWidget executable"
+            exit 1
+          fi
+          for key in CFBundleShortVersionString CFBundleVersion; do
+            app_value=$(plutil -extract "$key" raw "$packaged/Info.plist")
+            widget_value=$(plutil -extract "$key" raw "$widget/Info.plist")
+            if [[ -z "$app_value" || "$app_value" != "$widget_value" ]]; then
+              echo "::error::QuickEntryWidget and CashManagement differ in $key"
+              exit 1
+            fi
+          done
           /usr/bin/zip -qry CashManagement-unsigned.ipa Payload
       - uses: actions/upload-artifact@v4
         with:

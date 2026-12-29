@@ -20,6 +20,7 @@ struct QuickEntryTarget: Identifiable {
     let mode: Mode
     var cardID: PersistentIdentifier? = nil
     var capture: ScreenCapture?
+    var link: QuickEntryLink?
 }
 
 extension LedgerRow where ID == PersistentIdentifier {
@@ -81,8 +82,16 @@ final class QuickEntryRouter {
 
     var target: QuickEntryTarget?
     var shortcutPending = false
+    private var pendingLink: QuickEntryLink?
     private var pendingCapture: ScreenCapture?
     var hasPendingShortcut: Bool { shortcutPending || pendingCapture != nil }
+
+    func handle(_ url: URL) {
+        guard let link = QuickEntryLink(url: url), (try? BackupStore.shared.captureBlocked) == false else { return }
+        if case .new = target?.mode { return }
+        pendingLink = link
+        shortcutPending = true
+    }
 
     func queue(_ capture: ScreenCapture) throws {
         try ScreenCapture.requireAvailable()
@@ -91,6 +100,7 @@ final class QuickEntryRouter {
     }
 
     func openPendingShortcut() {
+        guard target == nil, hasPendingShortcut else { return }
         if let capture = pendingCapture {
             pendingCapture = nil
             do {
@@ -101,7 +111,10 @@ final class QuickEntryRouter {
             }
         } else {
             shortcutPending = false
-            openNew()
+            let link = pendingLink
+            pendingLink = nil
+            guard (try? BackupStore.shared.captureBlocked) == false else { return }
+            present(QuickEntryTarget(mode: .new, link: link))
         }
     }
 

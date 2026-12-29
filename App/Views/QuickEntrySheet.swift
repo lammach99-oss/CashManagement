@@ -669,6 +669,10 @@ struct QuickEntrySheet: View {
                                              syncID: EntryStore.stableID("receipt\n" + reference))
                 } else {
                     loadedDraft = try EntryStore.newDraft(in: context)
+                    if let link = target.link {
+                        loadedDraft.direction = link.direction
+                        loadedDraft.categoryID = link.categoryID
+                    }
                 }
                 if receiptMarker == nil, let id = target.cardID {
                     loadedDraft.card = availableCards.contains(where: { $0.id == id }) ? .asset(id) : .none

@@ -3,6 +3,10 @@ options:
   developmentLanguage: vi
   deploymentTarget:
     iOS: "18.0"
+settings:
+  base:
+    MARKETING_VERSION: "1.8"
+    CURRENT_PROJECT_VERSION: "12"
 packages:
   CashCore:
     path: Packages/CashCore
@@ -10,9 +14,11 @@ targets:
   CashManagement:
     type: application
     platform: iOS
-    sources: [App]
+    sources: [App, Widget/QuickEntryWidgetView.swift]
     dependencies:
       - package: CashCore
+      - target: QuickEntryWidget
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.cashmanagement.app
@@ -32,8 +38,24 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
-        MARKETING_VERSION: "1.7.3"
-        CURRENT_PROJECT_VERSION: "11"
+  QuickEntryWidget:
+    type: app-extension
+    platform: iOS
+    sources: [Widget]
+    dependencies:
+      - package: CashCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.cashmanagement.app.widget
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: "NO"
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: "NO"
+        SWIFT_VERSION: "5.0"
+        SKIP_INSTALL: "YES"
+        APPLICATION_EXTENSION_API_ONLY: "YES"
+        GENERATE_INFOPLIST_FILE: "YES"
+        INFOPLIST_FILE: Widget/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: Sổ giao dịch
 schemes:
   CashManagement:
     build:
