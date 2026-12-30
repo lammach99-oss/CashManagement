@@ -38,7 +38,7 @@ struct QuickEntryWidgetView: View {
     }
 
     private func label(for item: QuickEntryLink) -> String {
-        if item.direction == .incoming { return "Ghi khoản thu nhập" }
+        if item.direction == .incoming { return "Nhập khoản thu nhập" }
         if item.categoryID == nil { return "Nhập giao dịch khác, mở biểu mẫu trống" }
         return "Nhập chi tiêu, " + item.name
     }
@@ -48,18 +48,18 @@ struct QuickEntryWidgetView: View {
         let image = Image(systemName: item.symbol)
         if item.direction == .incoming {
             image
-                .font(.system(size: 24, weight: .semibold))
+                .font(.system(size: 25, weight: .medium))
                 .foregroundStyle(moneyIn)
                 .widgetAccentable()
         } else if item.categoryID == nil {
             if renderingMode == .fullColor {
                 image.symbolRenderingMode(.palette)
                     .foregroundStyle(.white, addButton)
-                    .font(.system(size: 28))
+                    .font(.system(size: 26))
             } else {
                 // A monochrome plus is cut out of the circle even when both layers would be tinted alike.
                 image.symbolRenderingMode(.monochrome)
-                    .font(.system(size: 28))
+                    .font(.system(size: 26))
                     .widgetAccentable()
             }
         } else {
