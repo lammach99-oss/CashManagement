@@ -58,10 +58,13 @@ private struct StoreRoot: View {
                             await SheetSync.shared.poll()
                         }
                     }
+                    .task(id: scenePhase) {
+                        if scenePhase == .active {
+                            await AfterSave.opened(in: container.mainContext)
+                        }
+                    }
                     .task(id: scenePhase == .active && !lock.isLocked) {
-                        guard scenePhase == .active, !lock.isLocked else { return }
-                        await AfterSave.opened(in: container.mainContext)
-                        guard !BackupEnvironment.demo else { return }
+                        guard scenePhase == .active, !lock.isLocked, !BackupEnvironment.demo else { return }
                         while !Task.isCancelled {
                             await PriceStore.shared.refresh(force: false)
                             do { try await Task.sleep(for: .seconds(60)) } catch { return }

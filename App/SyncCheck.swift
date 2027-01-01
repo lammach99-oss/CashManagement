@@ -438,16 +438,20 @@ enum SyncCheck {
         var requests = [Set<String>]()
         var duringFetch: (@MainActor () throws -> Void)?
         var price = 100
+        var includeEther = true
+        var limited = false
         let prices = PriceStore(context: context, defaults: defaults, now: { now }) { ids in
             requests.append(ids)
             let hook = duringFetch
             duringFetch = nil
             do { try hook?() }
-            catch { return (Data(), Data(), Data()) }
+            catch { return (.failed, .failed, .failed) }
+            let ether = includeEther ? #","ethereum":{"vnd":50,"last_updated_at":1798045200}"# : ""
             let coins = Data("""
-            {"bitcoin":{"vnd":\(price),"last_updated_at":1798045200}}
+            {"bitcoin":{"vnd":\(price),"last_updated_at":1798045200}\(ether)}
             """.utf8)
-            return (gold(.sjc), gold(.ring), Task.isCancelled ? Data() : coins)
+            let reply: PriceFeed = limited ? .limited : .json(coins)
+            return (.json(gold(.sjc)), .json(gold(.ring)), Task.isCancelled ? .failed : reply)
         }
         await prices.refresh(force: false)
         try expect(requests.isEmpty, "recent success before joining")
@@ -472,16 +476,43 @@ enum SyncCheck {
                    "cancelled caller still waits for the stored price")
 
         let draft = StoredAsset(name: "Đang nhập", colorIndex: 1, sortOrder: 2)
+        context.insert(StoredAsset(name: "Nháp", colorIndex: 0, sortOrder: 3))
+        do {
+            _ = try SheetSync.snapshot(in: context, token: "")
+            try expect(false, "snapshot saved a foreign draft")
+        } catch SheetSyncError.unsaved {}
+        let count = requests.count
+        await prices.refresh(force: true, extraCoinIDs: ["ethereum"])
+        try expect(requests.count == count && context.hasChanges, "dirty context defers forced request")
+        context.rollback()
+        await prices.refresh(force: false)
+        try expect(try requests.count == count + 1 && requests.last == ["bitcoin", "ethereum"] &&
+                   prices.coinPrices(in: context)["ethereum"]?.vnd == 50, "deferred extra coin fetched")
+
         duringFetch = { context.insert(draft) }
         price = 102
-        now = now.addingTimeInterval(600)
-        await prices.refresh(force: false)
+        await prices.refresh(force: true, extraCoinIDs: ["ethereum"])
         try expect(try context.insertedModelsArray.contains { $0 === draft } &&
                    prices.coinPrices(in: context)["bitcoin"]?.vnd == 101, "price write leaves another insert unsaved")
         context.rollback()
-        now = now.addingTimeInterval(60)
         await prices.refresh(force: false)
-        try expect(try prices.coinPrices(in: context)["bitcoin"]?.vnd == 102, "price retry after draft cleared")
+        try expect(try requests.count == count + 3 && requests.last == ["bitcoin", "ethereum"] &&
+                   prices.coinPrices(in: context)["bitcoin"]?.vnd == 102, "force and extra coin survive discarded reply")
+
+        now = now.addingTimeInterval(600)
+        duringFetch = { context.insert(StoredAsset(name: "Nháp", colorIndex: 0, sortOrder: 3)) }
+        await prices.refresh(force: false)
+        context.rollback()
+        await prices.refresh(force: false)
+        try expect(requests.count == count + 5, "discarded reply does not start back-off")
+
+        let started = now
+        duringFetch = { now = now.addingTimeInterval(600) }
+        await prices.refresh(force: true)
+        try expect((defaults.object(forKey: "Prices.lastSuccess") as? Date) == started, "stamp uses request start")
+        let beforeResume = requests.count
+        await prices.refresh(force: false)
+        try expect(requests.count == beforeResume + 1, "suspended response already due on resume")
 
         let beforeMidnight = AfterSave.revision
         now = now.addingTimeInterval(86_400)
@@ -492,6 +523,8 @@ enum SyncCheck {
         other.holdingsData = try JSONEncoder().encode([Holding.coin(id: "ethereum", quantity: 1)])
         phone.mainContext.insert(other)
         try phone.mainContext.save()
+        try expect(try prices.coinPrices(in: context)["ethereum"] != nil, "returning coin still has an old quote")
+        includeEther = false
         requests.removeAll()
         duringFetch = { try merge(into: prices) }
         await prices.refresh(force: true)
@@ -502,6 +535,47 @@ enum SyncCheck {
         now = now.addingTimeInterval(60)
         await prices.refresh(force: false)
         try expect(requests.count == 3, "missing quote retries after one minute")
+        now = now.addingTimeInterval(299)
+        await prices.refresh(force: false)
+        try expect(requests.count == 3, "second failure waits five minutes")
+        includeEther = true
+        now = now.addingTimeInterval(1)
+        await prices.refresh(force: false)
+        try expect(requests.count == 4 && prices.lastError == nil, "repeated failure recovers")
+        includeEther = false
+        await prices.refresh(force: true)
+        now = now.addingTimeInterval(60)
+        await prices.refresh(force: false)
+        try expect(requests.count == 6, "success resets failure streak")
+
+        var history = [String]()
+        prices.historySource = { id in
+            history.append(id)
+            return id == "bitcoin" ? .limited : .failed
+        }
+        await prices.refreshHistory(["ethereum"], in: context)
+        let priorError = prices.historyErrors["ethereum"]
+        await prices.refreshHistory(["ethereum"], in: context)
+        try expect(history == ["ethereum"] && priorError != nil, "history failure pauses only that coin")
+        now = now.addingTimeInterval(60)
+        await prices.refreshHistory(["bitcoin", "ethereum"], in: context)
+        try expect(history == ["ethereum", "bitcoin"] && prices.historyLoading.isEmpty &&
+                   prices.historyErrors["ethereum"] == priorError, "429 stops batch and preserves unrequested error")
+        now = now.addingTimeInterval(299)
+        await prices.refreshHistory(["ethereum"], in: context)
+        try expect(history.count == 2, "history 429 pauses all coins")
+        now = now.addingTimeInterval(1)
+        await prices.refreshHistory(["ethereum"], in: context)
+        try expect(history.count == 3, "history resumes at five minutes")
+        limited = true
+        await prices.refresh(force: true)
+        await prices.refreshHistory(["solana"], in: context)
+        try expect(history.count == 3 && prices.historyLoading.isEmpty, "spot 429 pauses history")
+        await prices.refreshHistory(["solana"], force: true, in: context)
+        try expect(history.count == 4 && history.last == "solana", "explicit history retry ignores pause")
+        await prices.refreshHistory(["bitcoin", "ethereum"], force: true, in: context)
+        try expect(history.count == 5 && history.last == "bitcoin" && prices.historyLoading.isEmpty,
+                   "new 429 stops even a forced batch")
     }
 
     private static func check() async throws {
@@ -661,8 +735,8 @@ enum SyncCheck {
             try await first.device.syncNow()
             try expect(false, "unsaved edit accepted")
         } catch SheetSyncError.unsaved {}
-        try expect(try a.hasChanges && cardA.name == "Bản nháp" && StoredSyncState.read(in: a)?.cursor == unchanged,
-                   "unsaved edit preserved")
+        try expect(try a.hasChanges && cardA.name == "Bản nháp" && StoredSyncState.read(in: a)?.cursor == unchanged &&
+                   first.status == .idle && StoredSyncState.read(in: a)?.failure == nil, "unsaved edit deferred cleanly")
         a.rollback()
         let purchase = try add(701, "Vé tàu", card: cardA, in: a)
         try add(809, "Bánh", card: cardB, in: b)

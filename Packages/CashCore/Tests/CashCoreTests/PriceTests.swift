@@ -7,9 +7,10 @@ final class PriceTests: XCTestCase {
 
     func testRefreshDue() {
         func due(_ age: TimeInterval?, missing: Bool = false, failedAgo: TimeInterval? = nil,
-                 limited: Bool = false, force: Bool = false) -> Bool {
+                 limited: Bool = false, repeated: Bool = false, force: Bool = false) -> Bool {
             Prices.refreshDue(now: today, lastSuccess: age.map { today.addingTimeInterval(-$0) },
-                              missingCoin: missing, failure: failedAgo.map { (today.addingTimeInterval(-$0), limited) },
+                              requested: ["bitcoin"], covered: ["bitcoin"], stored: missing ? [] : ["bitcoin"],
+                              failure: failedAgo.map { (today.addingTimeInterval(-$0), limited, repeated) },
                               force: force)
         }
 
@@ -25,9 +26,34 @@ final class PriceTests: XCTestCase {
         XCTAssertFalse(due(10, missing: true, failedAgo: 1, limited: true))
         XCTAssertFalse(due(900, failedAgo: 299, limited: true))
         XCTAssertTrue(due(900, failedAgo: 300, limited: true))
+        XCTAssertFalse(due(900, failedAgo: 299, repeated: true))
+        XCTAssertTrue(due(900, failedAgo: 300, repeated: true))
+        XCTAssertTrue(due(10, failedAgo: 1, repeated: true, force: true))
         XCTAssertTrue(due(-1, failedAgo: -1))
         XCTAssertTrue(due(10, force: true))
         XCTAssertTrue(due(10, missing: true, failedAgo: 1, limited: true, force: true))
+    }
+
+    func testRefreshNeedsBothCoverageAndStoredPrice() {
+        func due(covered: Set<String>, stored: Set<String>) -> Bool {
+            Prices.refreshDue(now: today, lastSuccess: today, requested: ["bitcoin", "ethereum"],
+                              covered: covered, stored: stored, failure: nil, force: false)
+        }
+        let both: Set<String> = ["bitcoin", "ethereum"]
+        XCTAssertTrue(due(covered: ["bitcoin"], stored: both))
+        XCTAssertTrue(due(covered: both, stored: ["bitcoin"]))
+        XCTAssertFalse(due(covered: both, stored: both))
+    }
+
+    func testDelayedReplyAndDeferredForce() {
+        let ids: Set<String> = ["bitcoin", "ethereum"]
+        func due(after elapsed: TimeInterval, force: Bool) -> Bool {
+            Prices.refreshDue(now: today.addingTimeInterval(elapsed), lastSuccess: today,
+                              requested: ids, covered: ids, stored: ids, failure: nil, force: force)
+        }
+        XCTAssertTrue(due(after: 601, force: false), "The request started before suspension")
+        XCTAssertFalse(due(after: 60, force: false))
+        XCTAssertTrue(due(after: 60, force: true), "A deferred force still runs on the next tick")
     }
 
     func testVietnameseQuantities() throws {

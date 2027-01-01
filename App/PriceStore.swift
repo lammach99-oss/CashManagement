@@ -66,10 +66,13 @@ final class StoredCoinPrice {
     private static let limited = "Nguồn giá đang giới hạn lượt gọi. Hãy thử lại sau vài phút."
 
     private let successKey = "Prices.lastSuccess"
+    private let coveredKey = "Prices.coveredCoinIDs"
     @ObservationIgnored private(set) var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var pending: Bool?
     @ObservationIgnored private var pendingCoins = Set<String>()
-    @ObservationIgnored private var failure: (date: Date, limited: Bool)?
+    @ObservationIgnored private var failure: (date: Date, limited: Bool, repeated: Bool)?
+    @ObservationIgnored private var historyLimited: Date?
+    @ObservationIgnored private var historyFailures = [String: Date]()
     @ObservationIgnored private var lastDay: Date
     private let defaults: UserDefaults
     private let now: () -> Date
@@ -83,10 +86,11 @@ final class StoredCoinPrice {
     }
 
     #if DEBUG
-    @ObservationIgnored private var source: (@MainActor (Set<String>) async -> (Data, Data, Data))?
+    @ObservationIgnored private var source: (@MainActor (Set<String>) async -> (PriceFeed, PriceFeed, PriceFeed))?
+    @ObservationIgnored var historySource: (@MainActor (String) -> PriceFeed)?
 
     init(context: ModelContext, defaults: UserDefaults, now: @escaping () -> Date,
-         source: @escaping @MainActor (Set<String>) async -> (Data, Data, Data)) {
+         source: @escaping @MainActor (Set<String>) async -> (PriceFeed, PriceFeed, PriceFeed)) {
         loadContext = { context }
         lastDay = Prices.calendar.startOfDay(for: now())
         self.defaults = defaults
@@ -153,25 +157,35 @@ final class StoredCoinPrice {
 
     private func runRefresh() async {
         var forced = false
-        while let force = pending {
-            pending = nil
-            let extra = pendingCoins
-            pendingCoins.removeAll()
-            guard canRefresh else { break }
+        while let force = pending, canRefresh {
+            var limited = false
             do {
                 let context = try loadContext()
-                guard !context.hasChanges else { continue }
+                guard !context.hasChanges else { break }
+                let extra = pendingCoins
+                pending = nil
+                pendingCoins.removeAll()
                 let ids = try requestedCoinIDs(extraCoinIDs: extra, in: context)
-                let missing = try !ids.isEmpty && !ids.isSubset(of: coinPrices(in: context).keys)
+                let covered = Set(defaults.stringArray(forKey: coveredKey) ?? [])
+                let stored: Set<String> = ids.isEmpty ? [] : try Set(coinPrices(in: context).keys)
                 let success = defaults.object(forKey: successKey) as? Date
-                guard Prices.refreshDue(now: now(), lastSuccess: success, missingCoin: missing,
-                                        failure: failure, force: force) else { continue }
+                let started = now()
+                guard Prices.refreshDue(now: started, lastSuccess: success, requested: ids, covered: covered,
+                                        stored: stored, failure: failure, force: force) else { continue }
                 isRefreshing = true
-                try await fetchPrices(ids, in: context)
-                if force && !context.hasChanges { forced = true }
+                let responses = await replies(for: ids)
+                guard canRefresh, !context.hasChanges else {
+                    pending = force || pending == true
+                    pendingCoins.formUnion(extra)
+                    break
+                }
+                limited = [responses.0, responses.1, responses.2].contains(.limited)
+                try savePrices(responses, ids: ids, started: started, limited: limited, in: context)
+                forced = forced || force
             } catch {
-                failure = (now(), failure?.limited == true)
+                failure = (now(), limited, failure != nil)
                 lastError = "Không lưu được giá trên máy."
+                break
             }
         }
         refreshTask = nil
@@ -200,15 +214,23 @@ final class StoredCoinPrice {
         return URLSession(configuration: config)
     }
 
+    private func historyPaused(_ id: String, at date: Date) -> Bool {
+        if let historyLimited, (0..<300).contains(date.timeIntervalSince(historyLimited)) { return true }
+        guard let failed = historyFailures[id] else { return false }
+        return (0..<60).contains(date.timeIntervalSince(failed))
+    }
+
     func refreshHistory(_ ids: Set<String>, force: Bool = false, in context: ModelContext) async {
         #if DEBUG
-        if DemoScreen.current != nil { return }
+        if DemoScreen.current != nil && historySource == nil { return }
         #endif
         let requested = ids.intersection(Coins.all.map(\.id))
-        let completed = CoinHistory.lastCompleted(at: Date())
+        let date = now()
+        let completed = CoinHistory.lastCompleted(at: date)
         let pending = requested.subtracting(historyLoading).filter { id in
             if force { return true }
-            let last = UserDefaults.standard.object(forKey: "CoinHistory.close." + id) as? Date
+            guard !historyPaused(id, at: date) else { return false }
+            let last = defaults.object(forKey: "CoinHistory.close." + id) as? Date
             return last != completed
         }
         let previous = historyTask
@@ -217,33 +239,54 @@ final class StoredCoinPrice {
             return
         }
         historyLoading.formUnion(pending)
-        for id in pending { historyErrors[id] = nil }
         // A second card may open while the first is waiting for a response.
         let task = Task { @MainActor in
             await previous?.value
             let client = Self.client()
             defer { client.finishTasksAndInvalidate() }
-            for id in pending.sorted() {
+            let previousLimit = historyLimited
+            var remaining = pending.sorted()[...]
+            while let id = remaining.first {
+                // A spot request can hit the limit while a chart is loading.
+                guard historyLimited == previousLimit, force || !historyPaused(id, at: self.now()) else { break }
+                remaining = remaining.dropFirst()
                 defer { historyLoading.remove(id) }
-                let response = await PriceFeed.history(id, using: client)
+                historyErrors[id] = nil
+                let response = await historyReply(id, using: client)
+                let now = self.now()
+                if response == .limited {
+                    historyLimited = now
+                    historyErrors[id] = Self.limited
+                    break
+                }
                 guard !BackupStore.shared.restorePending else { continue }
-                let now = Date()
                 guard case .json(let data) = response,
                       let days = try? CoinHistory.days(data, through: now), let last = days.last else {
-                    historyErrors[id] = response == .limited ? Self.limited : "Không tải được lịch sử giá. Hãy thử lại sau."
+                    historyFailures[id] = now
+                    historyErrors[id] = "Không tải được lịch sử giá. Hãy thử lại sau."
                     continue
                 }
                 do {
                     try saveHistory(days, id: id, in: context)
-                    UserDefaults.standard.set(last.day, forKey: "CoinHistory.close." + id)
+                    historyFailures[id] = nil
+                    defaults.set(last.day, forKey: "CoinHistory.close." + id)
                 } catch {
+                    historyFailures[id] = now
                     historyErrors[id] = "Không lưu được giá trên máy."
                 }
             }
+            if !remaining.isEmpty { historyLoading.subtract(remaining) }
             if historyLoading.isEmpty { historyTask = nil }
         }
         historyTask = task
         await task.value
+    }
+
+    private func historyReply(_ id: String, using client: URLSession) async -> PriceFeed {
+        #if DEBUG
+        if let historySource { return historySource(id) }
+        #endif
+        return await PriceFeed.history(id, using: client)
     }
 
     private func saveHistory(_ days: [CoinDay], id: String, in context: ModelContext) throws {
@@ -263,10 +306,7 @@ final class StoredCoinPrice {
 
     private func replies(for ids: Set<String>) async -> (PriceFeed, PriceFeed, PriceFeed) {
         #if DEBUG
-        if let source {
-            let (sjc, ring, coins) = await source(ids)
-            return (.json(sjc), .json(ring), .json(coins))
-        }
+        if let source { return await source(ids) }
         #endif
         let client = Self.client()
         defer { client.finishTasksAndInvalidate() }
@@ -276,13 +316,11 @@ final class StoredCoinPrice {
         return await (sjc, ring, coins)
     }
 
-    private func fetchPrices(_ ids: Set<String>, in context: ModelContext) async throws {
-        let (sjcReply, ringReply, coinReply) = await replies(for: ids)
-        let limited = [sjcReply, ringReply, coinReply].contains(.limited)
+    private func savePrices(_ replies: (PriceFeed, PriceFeed, PriceFeed), ids: Set<String>,
+                            started: Date, limited: Bool, in context: ModelContext) throws {
+        let (sjcReply, ringReply, coinReply) = replies
         let now = self.now()
-        failure = (now, limited)
-        // No suspension from this guard through save or rollback of the entire main context.
-        guard canRefresh, !context.hasChanges else { return }
+        if coinReply == .limited { historyLimited = now }
         let gold: [GoldKind: PriceFeed] = [.sjc: sjcReply, .ring: ringReply]
         var failed = false
         do {
@@ -313,14 +351,14 @@ final class StoredCoinPrice {
             context.rollback()
             throw error
         }
-        if limited {
-            lastError = Self.limited
-        } else if failed {
-            lastError = "Không tải được đầy đủ giá. Hãy thử lại sau."
+        if limited || failed {
+            failure = (now, limited, failure != nil)
+            lastError = limited ? Self.limited : "Không tải được đầy đủ giá. Hãy thử lại sau."
         } else {
             lastError = nil
             failure = nil
-            defaults.set(now, forKey: successKey)
+            defaults.set(ids.sorted(), forKey: coveredKey)
+            defaults.set(started, forKey: successKey)
         }
     }
 
@@ -353,7 +391,7 @@ final class StoredCoinPrice {
     }
 }
 
-private enum PriceFeed: Equatable {
+enum PriceFeed: Equatable {
     case json(Data), limited, failed, skipped
 
     static func gold(_ kind: GoldKind, using session: URLSession) async -> PriceFeed {

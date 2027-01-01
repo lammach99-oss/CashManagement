@@ -87,14 +87,15 @@ public struct CoinPrice: Equatable {
 }
 
 public enum Prices {
-    public static func refreshDue(now: Date, lastSuccess: Date?, missingCoin: Bool,
-                                  failure: (date: Date, limited: Bool)?, force: Bool) -> Bool {
+    public static func refreshDue(now: Date, lastSuccess: Date?,
+                                  requested: Set<String>, covered: Set<String>, stored: Set<String>,
+                                  failure: (date: Date, limited: Bool, repeated: Bool)?, force: Bool) -> Bool {
         if force { return true }
         if let failure {
             let elapsed = now.timeIntervalSince(failure.date)
-            return elapsed < 0 || elapsed >= (failure.limited ? 300 : 60)
+            return elapsed < 0 || elapsed >= (failure.limited || failure.repeated ? 300 : 60)
         }
-        guard let lastSuccess, !missingCoin else { return true }
+        guard let lastSuccess, requested.isSubset(of: covered), requested.isSubset(of: stored) else { return true }
         let age = now.timeIntervalSince(lastSuccess)
         return age < 0 || age >= 600
     }
