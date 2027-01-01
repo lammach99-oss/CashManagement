@@ -400,6 +400,110 @@ enum SyncCheck {
         try expect(before == after && !context.hasChanges, "rollback all staged notices")
     }
 
+    private static func checkPrices() async throws {
+        step = "price refresh after merge"
+        let schema = NoticeStore.schema
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        let pad = try ModelContainer(for: schema, configurations: [config])
+        let context = pad.mainContext
+        context.autosaveEnabled = false
+        let state = StoredSyncState()
+        context.insert(state)
+        try context.save()
+        let sheet = SheetSync(store: pad) { _ in throw SheetSyncError.network }
+
+        let phone = try DemoScreen.empty.makeContainer()
+        let card = StoredAsset(name: "Ví thử", colorIndex: 0, sortOrder: 1)
+        card.holdingsData = try JSONEncoder().encode([Holding.coin(id: "bitcoin", quantity: 1)])
+        phone.mainContext.insert(card)
+        try phone.mainContext.save()
+        @MainActor func merge(into prices: PriceStore) throws {
+            let remote = try SyncRecords(phone.mainContext).local.filter { $0.kind == .asset }.map(SyncChange.upsert)
+            AfterSave.prices = prices
+            defer { AfterSave.prices = .shared }
+            _ = try sheet.device.checkMerge(remote, state: state, in: context)
+        }
+
+        let suite = "price-check." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw SyncError.invalidRecord }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var now = Date(timeIntervalSince1970: 1_798_045_200)
+        defaults.set(now, forKey: "Prices.lastSuccess")
+        func gold(_ kind: GoldKind) -> Data {
+            Data("""
+            {"success":true,"type":"\(kind.rawValue)","history":[
+              {"date":"2026-12-24","prices":{"\(kind.rawValue)":{"buy":120000000,"sell":123000000}}}]}
+            """.utf8)
+        }
+        var requests = [Set<String>]()
+        var duringFetch: (@MainActor () throws -> Void)?
+        var price = 100
+        let prices = PriceStore(context: context, defaults: defaults, now: { now }) { ids in
+            requests.append(ids)
+            let hook = duringFetch
+            duringFetch = nil
+            do { try hook?() }
+            catch { return (Data(), Data(), Data()) }
+            let coins = Data("""
+            {"bitcoin":{"vnd":\(price),"last_updated_at":1798045200}}
+            """.utf8)
+            return (gold(.sjc), gold(.ring), Task.isCancelled ? Data() : coins)
+        }
+        await prices.refresh(force: false)
+        try expect(requests.isEmpty, "recent success before joining")
+        try merge(into: prices)
+        await prices.refreshTask?.value
+        try expect(try requests == [["bitcoin"]] && prices.coinPrices(in: context)["bitcoin"]?.vnd == 100 &&
+                   prices.lastError == nil && !context.hasChanges, "merged coin priced despite recent success")
+
+        let revision = AfterSave.revision
+        await prices.refresh(force: false)
+        try expect(requests.count == 1 && AfterSave.revision == revision, "fresh prices skip request and revision")
+        await prices.refresh(force: true)
+        try expect(requests.count == 2 && AfterSave.revision == revision, "identical prices skip revision")
+
+        now = now.addingTimeInterval(600)
+        price = 101
+        var caller: Task<Void, Never>?
+        duringFetch = { caller?.cancel() }
+        caller = Task { await prices.refresh(force: false) }
+        await caller?.value
+        try expect(try caller?.isCancelled == true && prices.coinPrices(in: context)["bitcoin"]?.vnd == 101,
+                   "cancelled caller still waits for the stored price")
+
+        let draft = StoredAsset(name: "Đang nhập", colorIndex: 1, sortOrder: 2)
+        duringFetch = { context.insert(draft) }
+        price = 102
+        now = now.addingTimeInterval(600)
+        await prices.refresh(force: false)
+        try expect(try context.insertedModelsArray.contains { $0 === draft } &&
+                   prices.coinPrices(in: context)["bitcoin"]?.vnd == 101, "price write leaves another insert unsaved")
+        context.rollback()
+        now = now.addingTimeInterval(60)
+        await prices.refresh(force: false)
+        try expect(try prices.coinPrices(in: context)["bitcoin"]?.vnd == 102, "price retry after draft cleared")
+
+        let beforeMidnight = AfterSave.revision
+        now = now.addingTimeInterval(86_400)
+        await prices.refresh(force: false)
+        try expect(AfterSave.revision == beforeMidnight + 1, "new Vietnamese day with identical quotes")
+
+        let other = StoredAsset(name: "Ví phụ", colorIndex: 2, sortOrder: 2)
+        other.holdingsData = try JSONEncoder().encode([Holding.coin(id: "ethereum", quantity: 1)])
+        phone.mainContext.insert(other)
+        try phone.mainContext.save()
+        requests.removeAll()
+        duringFetch = { try merge(into: prices) }
+        await prices.refresh(force: true)
+        try expect(requests == [["bitcoin"], ["bitcoin", "ethereum"]] && prices.lastError != nil,
+                   "mid-fetch merge rechecks holdings before the caller returns")
+        await prices.refresh(force: false)
+        try expect(requests.count == 2, "missing quote backs off")
+        now = now.addingTimeInterval(60)
+        await prices.refresh(force: false)
+        try expect(requests.count == 3, "missing quote retries after one minute")
+    }
+
     private static func check() async throws {
         try checkPerformance()
         try checkChangeLog()
@@ -1075,6 +1179,7 @@ enum SyncCheck {
         try expect(script.writes == priorWrites, "no visible writes after leaving")
         try expect(try contents(a) == kept && !first.device.isOn && a.fetchCount(FetchDescriptor<StoredSyncBase>()) == 0,
                    "leave forgets base only")
+        try await checkPrices()
         try timeMerge()
     }
 

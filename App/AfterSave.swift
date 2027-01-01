@@ -32,9 +32,16 @@ enum AfterSave {
         if SheetSync.shared.device.isOn { SheetSync.shared.schedule() }
     }
 
+    #if DEBUG
+    static var prices = PriceStore.shared
+    #else
+    private static let prices = PriceStore.shared
+    #endif
+
     static func merged(in context: ModelContext) {
         BackupStore.changed()
         pending = followUp(in: context, merged: true)
+        prices.requestRefresh(force: false)
     }
 
     // SwiftData saves and rolls back the entire context. Leave another writer's insert alone.

@@ -66,10 +66,34 @@ final class StoredCoinPrice {
     private static let limited = "Nguồn giá đang giới hạn lượt gọi. Hãy thử lại sau vài phút."
 
     private let successKey = "Prices.lastSuccess"
-    @ObservationIgnored private var pending = false
+    @ObservationIgnored private(set) var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private var pending: Bool?
     @ObservationIgnored private var pendingCoins = Set<String>()
+    @ObservationIgnored private var failure: (date: Date, limited: Bool)?
+    @ObservationIgnored private var lastDay: Date
+    private let defaults: UserDefaults
+    private let now: () -> Date
+    private let loadContext: @MainActor () throws -> ModelContext
 
-    private init() {}
+    private init() {
+        defaults = .standard
+        now = { Date() }
+        loadContext = { try NoticeStore.container().mainContext }
+        lastDay = Prices.calendar.startOfDay(for: Date())
+    }
+
+    #if DEBUG
+    @ObservationIgnored private var source: (@MainActor (Set<String>) async -> (Data, Data, Data))?
+
+    init(context: ModelContext, defaults: UserDefaults, now: @escaping () -> Date,
+         source: @escaping @MainActor (Set<String>) async -> (Data, Data, Data)) {
+        loadContext = { context }
+        lastDay = Prices.calendar.startOfDay(for: now())
+        self.defaults = defaults
+        self.now = now
+        self.source = source
+    }
+    #endif
 
     func goldHistory(_ kind: GoldKind, in context: ModelContext) throws -> [GoldDay] {
         let code = kind.rawValue
@@ -110,34 +134,55 @@ final class StoredCoinPrice {
     }
 
     func refresh(force: Bool, extraCoinIDs: Set<String> = []) async {
+        await requestRefresh(force: force, extraCoinIDs: extraCoinIDs)?.value
+    }
+
+    @discardableResult
+    func requestRefresh(force: Bool, extraCoinIDs: Set<String> = []) -> Task<Void, Never>? {
         #if DEBUG
-        if DemoScreen.current != nil { return }
+        if DemoScreen.current != nil && source == nil { return nil }
         #endif
-        if isRefreshing {
-            if force {
-                pending = true
-                pendingCoins.formUnion(extraCoinIDs)
-            }
-            return
-        }
-        if !force, let date = UserDefaults.standard.object(forKey: successKey) as? Date,
-           (0...600).contains(Date().timeIntervalSince(date)) { return }
-        isRefreshing = true
+        // A merge during a fetch needs a fresh look at holdings. Never downgrade a queued force.
+        pending = force || pending == true
         pendingCoins.formUnion(extraCoinIDs)
-        repeat {
-            pending = false
+        if let refreshTask { return refreshTask }
+        let task = Task { @MainActor in await runRefresh() }
+        refreshTask = task
+        return task
+    }
+
+    private func runRefresh() async {
+        var forced = false
+        while let force = pending {
+            pending = nil
             let extra = pendingCoins
             pendingCoins.removeAll()
+            guard canRefresh else { break }
             do {
-                let context = try NoticeStore.container().mainContext
-                try await fetchPrices(extraCoinIDs: extra, in: context)
-                if lastError == nil { UserDefaults.standard.set(Date(), forKey: successKey) }
+                let context = try loadContext()
+                guard !context.hasChanges else { continue }
+                let ids = try requestedCoinIDs(extraCoinIDs: extra, in: context)
+                let missing = try !ids.isEmpty && !ids.isSubset(of: coinPrices(in: context).keys)
+                let success = defaults.object(forKey: successKey) as? Date
+                guard Prices.refreshDue(now: now(), lastSuccess: success, missingCoin: missing,
+                                        failure: failure, force: force) else { continue }
+                isRefreshing = true
+                try await fetchPrices(ids, in: context)
+                if force && !context.hasChanges { forced = true }
             } catch {
+                failure = (now(), failure?.limited == true)
                 lastError = "Không lưu được giá trên máy."
             }
-        } while pending
-        isRefreshing = false
-        if force && DeviceSync.shared.isOn { await SheetSync.shared.sync() }
+        }
+        refreshTask = nil
+        if isRefreshing { isRefreshing = false }
+        if forced && canRefresh && !BackupEnvironment.demo && DeviceSync.shared.isOn {
+            await SheetSync.shared.sync()
+        }
+    }
+
+    private var canRefresh: Bool {
+        !AppLock.shared.isLocked && !BackupStore.shared.isWorking && BackupStore.shared.writeError == nil
     }
 
     func requestedCoinIDs(extraCoinIDs: Set<String>, in context: ModelContext) throws -> Set<String> {
@@ -216,18 +261,29 @@ final class StoredCoinPrice {
         if context.hasChanges { try AfterSave.saveOnly(context) }
     }
 
-    private func fetchPrices(extraCoinIDs: Set<String>, in context: ModelContext) async throws {
-        let ids = try requestedCoinIDs(extraCoinIDs: extraCoinIDs, in: context)
+    private func replies(for ids: Set<String>) async -> (PriceFeed, PriceFeed, PriceFeed) {
+        #if DEBUG
+        if let source {
+            let (sjc, ring, coins) = await source(ids)
+            return (.json(sjc), .json(ring), .json(coins))
+        }
+        #endif
         let client = Self.client()
         defer { client.finishTasksAndInvalidate() }
-
         async let sjc = PriceFeed.gold(.sjc, using: client)
         async let ring = PriceFeed.gold(.ring, using: client)
         async let coins = PriceFeed.coins(ids, using: client)
-        let (sjcReply, ringReply, coinReply) = await (sjc, ring, coins)
-        guard !BackupStore.shared.restorePending else { return }
+        return await (sjc, ring, coins)
+    }
+
+    private func fetchPrices(_ ids: Set<String>, in context: ModelContext) async throws {
+        let (sjcReply, ringReply, coinReply) = await replies(for: ids)
+        let limited = [sjcReply, ringReply, coinReply].contains(.limited)
+        let now = self.now()
+        failure = (now, limited)
+        // No suspension from this guard through save or rollback of the entire main context.
+        guard canRefresh, !context.hasChanges else { return }
         let gold: [GoldKind: PriceFeed] = [.sjc: sjcReply, .ring: ringReply]
-        let now = Date()
         var failed = false
         do {
             for (kind, response) in gold {
@@ -248,15 +304,23 @@ final class StoredCoinPrice {
                 }
             }
             // The SJC fallback can change at Vietnamese midnight even with unchanged quotes.
-            try AfterSave.commit(in: context, failure: nil)
+            let day = Prices.calendar.startOfDay(for: now)
+            if context.hasChanges || lastDay != day {
+                try AfterSave.commit(in: context, failure: nil)
+            }
+            lastDay = day
         } catch {
             context.rollback()
             throw error
         }
-        if [sjcReply, ringReply, coinReply].contains(.limited) {
+        if limited {
             lastError = Self.limited
+        } else if failed {
+            lastError = "Không tải được đầy đủ giá. Hãy thử lại sau."
         } else {
-            lastError = failed ? "Không tải được đầy đủ giá. Hãy thử lại sau." : nil
+            lastError = nil
+            failure = nil
+            defaults.set(now, forKey: successKey)
         }
     }
 

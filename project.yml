@@ -5,8 +5,8 @@ options:
     iOS: "18.0"
 settings:
   base:
-    MARKETING_VERSION: "1.8"
-    CURRENT_PROJECT_VERSION: "12"
+    MARKETING_VERSION: "1.8.1"
+    CURRENT_PROJECT_VERSION: "13"
 packages:
   CashCore:
     path: Packages/CashCore

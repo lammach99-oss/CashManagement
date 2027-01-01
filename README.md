@@ -13,7 +13,7 @@ Trên thẻ **Vàng** hoặc **Crypto**, chọn **Số lượng** để nhập s
 - **Vàng** dùng giá mua vào theo lượng từ [vang.today](https://www.vang.today/). Một lượng bằng 10 chỉ. Ứng dụng ưu tiên vàng miếng SJC. Nếu hôm nay và hai ngày trước theo giờ Việt Nam đều thiếu giá SJC hợp lệ, ứng dụng dùng giá nhẫn 9999 khi có giá mới hơn. Mỗi lần cập nhật lấy 30 ngày gần nhất của cả hai loại. Lịch sử cũ hơn vẫn nằm trên iPhone.
 - **Crypto** dùng giá VND từ [CoinGecko](https://www.coingecko.com/vi). Ứng dụng chỉ hỏi giá các mã đang giữ. Nếu chưa từng có giá cho một mã, thẻ chưa tính vào tổng tài sản. Ngày cập nhật của thẻ là thời điểm cũ nhất trong các giá dùng để tính tiền.
 
-Ứng dụng cập nhật khi trở lại màn hình nếu lần tải thành công gần nhất đã quá 10 phút. Bạn cũng có thể tự làm mới. Khi mất mạng, ứng dụng giữ giá cũ và ngày báo giá. Tổng trên mỗi thẻ được làm tròn xuống đến đồng. **Giá chỉ để tham khảo**, giá giao dịch thực tế có thể khác.
+Khi ứng dụng đang mở, giá vàng và giá coin tự cập nhật khoảng 10 phút một lần, còn các mã coin chưa có giá được tra cứu ngay sau khi đồng bộ. Bạn cũng có thể tự làm mới. Khi mất mạng, ứng dụng giữ giá cũ và ngày báo giá. Tổng trên mỗi thẻ được làm tròn xuống đến đồng. **Giá chỉ để tham khảo**, giá giao dịch thực tế có thể khác.
 
 Ứng dụng chỉ gửi mã loại vàng và mã coin cho nguồn giá. Số lượng, số tiền và mã định danh cá nhân không được gửi cho các nguồn này. Nếu bật Google Sheet, ứng dụng gửi sổ mua bán vàng nhưng không gửi danh sách coin và số lượng coin.
 

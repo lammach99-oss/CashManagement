@@ -87,6 +87,18 @@ public struct CoinPrice: Equatable {
 }
 
 public enum Prices {
+    public static func refreshDue(now: Date, lastSuccess: Date?, missingCoin: Bool,
+                                  failure: (date: Date, limited: Bool)?, force: Bool) -> Bool {
+        if force { return true }
+        if let failure {
+            let elapsed = now.timeIntervalSince(failure.date)
+            return elapsed < 0 || elapsed >= (failure.limited ? 300 : 60)
+        }
+        guard let lastSuccess, !missingCoin else { return true }
+        let age = now.timeIntervalSince(lastSuccess)
+        return age < 0 || age >= 600
+    }
+
     public static var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Ho_Chi_Minh")!

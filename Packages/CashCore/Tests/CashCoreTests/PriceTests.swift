@@ -5,6 +5,31 @@ import XCTest
 final class PriceTests: XCTestCase {
     private let today = Date(timeIntervalSince1970: 1_798_045_200) // 24 Dec 2026, 00:00 UTC+7
 
+    func testRefreshDue() {
+        func due(_ age: TimeInterval?, missing: Bool = false, failedAgo: TimeInterval? = nil,
+                 limited: Bool = false, force: Bool = false) -> Bool {
+            Prices.refreshDue(now: today, lastSuccess: age.map { today.addingTimeInterval(-$0) },
+                              missingCoin: missing, failure: failedAgo.map { (today.addingTimeInterval(-$0), limited) },
+                              force: force)
+        }
+
+        XCTAssertTrue(due(nil))
+        XCTAssertTrue(due(-1))
+        XCTAssertFalse(due(0))
+        XCTAssertFalse(due(599))
+        XCTAssertTrue(due(600))
+        XCTAssertTrue(due(10, missing: true))
+        XCTAssertFalse(due(nil, missing: true, failedAgo: 59))
+        XCTAssertTrue(due(nil, missing: true, failedAgo: 60))
+        XCTAssertTrue(due(120, failedAgo: 60))
+        XCTAssertFalse(due(10, missing: true, failedAgo: 1, limited: true))
+        XCTAssertFalse(due(900, failedAgo: 299, limited: true))
+        XCTAssertTrue(due(900, failedAgo: 300, limited: true))
+        XCTAssertTrue(due(-1, failedAgo: -1))
+        XCTAssertTrue(due(10, force: true))
+        XCTAssertTrue(due(10, missing: true, failedAgo: 1, limited: true, force: true))
+    }
+
     func testVietnameseQuantities() throws {
         XCTAssertEqual(Quantity.parse("0,125"), Decimal(string: "0.125"))
         XCTAssertNil(Quantity.parse("0.125"))
