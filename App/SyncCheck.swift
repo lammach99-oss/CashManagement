@@ -564,6 +564,7 @@ enum SyncCheck {
         now = now.addingTimeInterval(299)
         await prices.refreshHistory(["ethereum"], in: context)
         try expect(history.count == 2, "history 429 pauses all coins")
+        try expect(prices.historyRetry(["ethereum"]) == now.addingTimeInterval(1), "an open chart wakes when the limit ends")
         now = now.addingTimeInterval(1)
         await prices.refreshHistory(["ethereum"], in: context)
         try expect(history.count == 3, "history resumes at five minutes")
@@ -735,8 +736,8 @@ enum SyncCheck {
             try await first.device.syncNow()
             try expect(false, "unsaved edit accepted")
         } catch SheetSyncError.unsaved {}
-        try expect(try a.hasChanges && cardA.name == "Bản nháp" && StoredSyncState.read(in: a)?.cursor == unchanged &&
-                   first.status == .idle && StoredSyncState.read(in: a)?.failure == nil, "unsaved edit deferred cleanly")
+        try expect(try a.hasChanges && cardA.name == "Bản nháp" && StoredSyncState.read(in: a)?.cursor == unchanged,
+                   "unsaved edit preserved")
         a.rollback()
         let purchase = try add(701, "Vé tàu", card: cardA, in: a)
         try add(809, "Bánh", card: cardB, in: b)

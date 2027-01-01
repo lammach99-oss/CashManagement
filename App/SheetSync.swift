@@ -434,11 +434,6 @@ enum SheetSyncError: LocalizedError {
             if transport == nil && UIApplication.shared.applicationState == .active {
                 Task { await BackupStore.shared.backUpIfNeeded() }
             }
-        } catch SheetSyncError.unsaved where connection?.url == target.url {
-            status = .idle
-            device.reload()
-            if transport == nil { schedule() }
-            throw SheetSyncError.unsaved
         } catch SheetSyncError.busy where syncHeld {
             status = .idle
             device.reload()
@@ -455,6 +450,7 @@ enum SheetSyncError: LocalizedError {
             status = connection == nil ? .disconnected : .failed(failure.localizedDescription)
             if let context = try? store(), connection != nil, same || connection?.url == target.url {
                 device.failed(failure, in: context)
+                if case .unsaved = failure, transport == nil { schedule() }
             }
             throw failure
         }

@@ -220,6 +220,13 @@ final class StoredCoinPrice {
         return (0..<60).contains(date.timeIntervalSince(failed))
     }
 
+    /// When an open chart should ask again by itself; nil when nothing it needs has failed.
+    func historyRetry(_ ids: Set<String>) -> Date? {
+        let date = now()
+        let failures = ids.compactMap { historyFailures[$0] } + [historyLimited].compactMap { $0 }
+        return failures.map { $0.addingTimeInterval(300) }.filter { $0 > date }.max()
+    }
+
     func refreshHistory(_ ids: Set<String>, force: Bool = false, in context: ModelContext) async {
         #if DEBUG
         if DemoScreen.current != nil && historySource == nil { return }

@@ -82,7 +82,8 @@ struct AssetPerformanceSection: View {
                     load()
                 }
                 refresh = false
-                do { try await Task.sleep(for: .seconds(max(0, due.timeIntervalSinceNow))) }
+                let wake = ids.isEmpty ? due : min(due, PriceStore.shared.historyRetry(ids) ?? due)
+                do { try await Task.sleep(for: .seconds(max(0, wake.timeIntervalSinceNow))) }
                 catch { return }
                 load()
             }
